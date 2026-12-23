@@ -7,6 +7,7 @@
 // the measuring tools work on modelled parts unchanged.
 import { joinPart, mayJoin } from "./joined";
 import { cacheGet, cacheKey, cacheOn, cachePut } from "../buildCache";
+import { icon, iconSet, same } from "../icons";
 import { menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
 import { tApp } from "../desktop";
@@ -83,7 +84,7 @@ import { entBezier } from "../sketch/conic";
 import { bezPts } from "../sketch/spline";
 import { hoverKindOfSketch, type HoverKind } from "../hoverCursor";
 import { SketchEditor, REL_NAME, relName, trimNum, type EntityProps, type SkTool } from "../sketch/editor";
-import { relIcon, type RelIconKind } from "../sketch/relIcons";
+import { relIcon, relPic, type RelIconKind } from "../sketch/relIcons";
 import { SNAP_KINDS, parseSnaps } from "../sketch/snaps";
 import { ORIGIN, isOver, repairs, solve } from "../sketch/solver";
 import { sketchPath, sketchProfile, textPath } from "../sketch/profile";
@@ -112,7 +113,7 @@ import { WELD_ICONS, WELD_TOOLS, WELD_TOOL_SET, bindWeldPanel, cornerSpots, cutL
 import type { EndCapFeature, GussetFeature } from "../weldments/types";
 import { capDir, splitSubs } from "../weldments/types";
 import { showSheetProps } from "../sheetmetal/propsUi";
-import { bindSmPanel, smCheck, smDraft, smPanel, SM_BASES, SM_ICONS, SM_TOOLS, SM_TREE_ICONS } from "../sheetmetal/ui";
+import { bindSmPanel, smCheck, smDraft, smPanel, SM_BASES, SM_ICONS, SM_TOOLS } from "../sheetmetal/ui";
 import { isSheet, isSheetBase, type SmBaseFeature, type SmHemFeature, type SmFlangeFeature, type SmFormFeature, type SmUnfoldFeature, type SmReliefFeature, type SmGussetFeature, type SmConvertFeature, type SmInsertFeature, type SmTabSlotFeature } from "../sheetmetal/types";
 import { apply as smApply, applyDir as smApplyDir, bendOfFace, flatPatternDoc, type SheetState, reliefCorners, crossBreakLines, flatBendLines, flatFormLines, flatPointOn, panelOfFace, placedState, unfoldBendLines } from "../sheetmetal/sheet";
 import { flatDrawing, flatDxf } from "../sheetmetal/flat";
@@ -257,7 +258,18 @@ const SEED_TYPES = new Set(["extrude", "revolve", "mirror", "lpattern", "cpatter
 
 const DEFAULT_COLOR: V3 = [0.72, 0.75, 0.8];
 const STD_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
-const ICONS: Record<string, string> = { route: "⌇", custom: "ƒ", sketch3d: "⟁", curve: "〰", sweepsurf: "⤼", helix: "∿", sweep: "⤳", loft: "⏢", rib: "⊿", split: "⊘", import: "⇩", combine: "⊕", indent: "⊔", intersect: "⧇", untrimsurf: "⬚", bsplit: "◨", delbody: "⊖", movebody: "⇲", moveface: "⇧", dome: "◓", wrap: "◍", delface: "⌫", planesurf: "▢", extsurf: "⊓", offsurf: "⫽", knit: "⧉", thicken: "▤", replaceface: "⇄", revsurf: "◠", loftsurf: "⏥", trimsurf: "✂", fillsurf: "◈", extendsurf: "⇱", scale: "⤢", flex: "⌒", deform: "⦿", thread: "≋", hole: "◎", sketch: "✎", extrude: "▰", cut: "▱", revolve: "↻", fillet: "◜", chamfer: "◺", plane: "▭", axis: "⟋", point: "✳", csys: "⊹", shell: "◫", draft: "◿", mirror: "⧎", lpattern: "⋯", cpattern: "✲", spattern: "⁘", part: "◆", material: "▦", heal: "✚", member: "⌗", trimext: "⇥", endcap: "▮", gusset: "◣", weldbead: "◢", ...SM_TREE_ICONS };
+/** Tree icons by feature type. */
+const ICONS: Record<string, string> = {
+  ...iconSet(same(
+    "custom", "sketch3d", "curve", "sweepsurf", "helix", "sweep", "loft", "rib", "split", "import", "combine",
+    "indent", "intersect", "untrimsurf", "bsplit", "delbody", "movebody", "moveface", "dome", "wrap", "delface",
+    "planesurf", "extsurf", "offsurf", "knit", "thicken", "replaceface", "revsurf", "loftsurf", "trimsurf",
+    "fillsurf", "extendsurf", "scale", "flex", "deform", "thread", "hole", "sketch", "extrude", "cut", "revolve",
+    "fillet", "chamfer", "plane", "axis", "point", "csys", "shell", "draft", "mirror", "lpattern", "cpattern",
+    "spattern", "part", "material", "heal",
+  )),
+  route: icon("pipe"), ...SM_ICONS, ...WELD_ICONS,
+};
 const BASES = [...SM_BASES, "Revolve cut", "Sketch", "Extrude", "Cut", "Revolve", "Fillet", "Chamfer", "Plane", "Axis", "Point", "Coordinate system", "Shell", "Draft", "Mirror", "LPattern", "CirPattern", "Hole", "Thread", "Cut-Sweep", "Cut-Loft", "Helix", "Sweep", "Loft", "Rib", "Split Line", "Combine", "Split", "Body-Delete/Keep", "Body-Move/Copy", "Imported", "Scale", "DeleteFace", "MoveFace", "Surface-Plane", "Surface-Extrude", "Surface-Offset", "Surface-Knit", "Thicken", "ReplaceFace", "Surface-Revolve", "Surface-Loft", "Surface-Trim", "Structural Member", "Trim/Extend", "End cap", "Gusset", "Fillet Bead", "SketchPattern", "TablePattern", "CurvePattern"];
 
 const d3v = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -266,8 +278,8 @@ const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySe
 /** Selection box colours (FR-SEL-011), in box order: orange, blue, green, purple (3:1 on the model grey and the background). */
 const BOX_COLORS = [0xe8590c, 0x1971c2, 0x2b8a3e, 0x9c36b5];
 /** Eye icons for the tree's show/hide buttons (FR-HIS-013). */
-const EYE = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1 8s2.6-4.5 7-4.5S15 8 15 8s-2.6 4.5-7 4.5S1 8 1 8z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2.1" fill="currentColor"/></svg>`;
-const EYE_OFF = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1 8s2.6-4.5 7-4.5S15 8 15 8s-2.6 4.5-7 4.5S1 8 1 8z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.5 13.5l11-11" stroke="currentColor" stroke-width="1.3"/></svg>`;
+const EYE = icon("show", 16);
+const EYE_OFF = icon("hide", 16);
 const eyeButton = (hidden: boolean, name: string) => {
   const tip = hidden ? t("Show") : t("Hide");
   return `<button class="icon ft-eye${hidden ? " off" : ""}" tabindex="-1" data-a="eye" title="${esc(tip)}" aria-label="${esc(tip)}: ${esc(name)}" aria-pressed="${!hidden}">${hidden ? EYE_OFF : EYE}</button>`;
@@ -6368,7 +6380,7 @@ export class ModelController {
       if (row === 0 && flip) {
         const fb = document.createElement("button");
         fb.className = "mc-handle mc-vflip";
-        fb.textContent = "⇄";
+        fb.innerHTML = icon("flip", 16);
         fb.title = t("Reverse direction");
         fb.setAttribute("aria-label", t("Reverse direction"));
         fb.addEventListener("click", () => { flip.click(); });
@@ -8065,27 +8077,27 @@ export class ModelController {
     const pinned = loadMacros().filter(m => m.pinned);
     if (!pinned.length) return "";
     const why = t("Finish or cancel the command first.");
-    return `<div class="mc-sep"></div>` + pinned.map(m => `<button class="mc-b mc-macro" data-macro="${esc(m.id)}" title="${esc(t("Run macro {name}", { name: m.name }))}"${busy ? ` disabled data-why="${esc(why)}"` : ""}><span class="mc-i" aria-hidden="true">▶</span><span class="mc-l" translate="no">${esc(m.name)}</span></button>`).join("");
+    return `<div class="mc-sep"></div>` + pinned.map(m => `<button class="mc-b mc-macro" data-macro="${esc(m.id)}" title="${esc(t("Run macro {name}", { name: m.name }))}"${busy ? ` disabled data-why="${esc(why)}"` : ""}><span class="mc-i" aria-hidden="true">${icon("play")}</span><span class="mc-l" translate="no">${esc(m.name)}</span></button>`).join("");
   }
 
   /** The quick snap button in the quick access bar while sketching (FR-SK-046); shows the active snap. */
   private quickSnapButton(ed: SketchEditor): string {
     const on = ed.quickSnap ? SNAP_KINDS.find(k => k[0] === ed.quickSnap)![1] : null;
     const title = t("Quick snaps: pick one snap type for the next point");
-    return `<div class="mc-sep"></div><button class="mc-b mc-qsnap${on ? " on" : ""}" data-fly="qsnap" aria-haspopup="menu" title="${esc(title)}"${on ? ' aria-pressed="true"' : ""}><span class="mc-i" aria-hidden="true">⌖</span><span class="mc-l">${esc(on ? t(on) : t("Quick snaps"))} ▾</span></button>`;
+    return `<div class="mc-sep"></div><button class="mc-b mc-qsnap${on ? " on" : ""}" data-fly="qsnap" aria-haspopup="menu" title="${esc(title)}"${on ? ' aria-pressed="true"' : ""}><span class="mc-i" aria-hidden="true">${icon("quickSnap")}</span><span class="mc-l">${esc(on ? t(on) : t("Quick snaps"))} ▾</span></button>`;
   }
 
   /** Grid, snap to grid and automatic relations toggles in the quick access bar while sketching (FR-UI-055). */
   private sketchToggles(ed: SketchEditor): string {
     const tg = (k: string, icon: string, label: string, title: string, on: boolean) =>
       `<button class="mc-b mc-qt${on ? " on" : ""}" data-qt="${k}" title="${esc(title)}" aria-pressed="${on}"><span class="mc-i" aria-hidden="true">${icon}</span><span class="mc-l">${esc(label)}</span></button>`;
-    return tg("grid", "#", t("Grid"), t("Show grid"), ed.grid)
-      + tg("gridsnap", "⌗", t("Snap to grid"), t("Points that snap to nothing else go to the nearest grid point; hold Ctrl to place freely."), ed.gridSnap)
-      + tg("autorels", "⊥", t("Inferences"), t("Lines snap horizontal, vertical, perpendicular, parallel or tangent and keep that relation; hold Ctrl to draw without them."), ed.autoRels)
-      + tg("adddims", "↔", t("Add dimensions"), t("New lines, rectangles, circles and arcs get their sizes as dimensions and the Modify box opens on each."), ed.addDims)
-      + tg("shade", "▨", t("Shade"), t("Fill closed regions while sketching, so an outline that does not close shows at once."), ed.shadeRegions)
-      + tg("showdims", "⇹", t("Show dimensions"), t("Dimensions on the sketch; off hides them (a selected one still shows) to see the shape."), ed.showDims)
-      + (this.host.openSettings ? `<button class="mc-b mc-qset" data-qset="sketch" title="${esc(t("Sketch settings: relations, snaps, grid and display (Ctrl+,)"))}"><span class="mc-i" aria-hidden="true"><svg viewBox="3 3 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M17.25 10.74L19.14 11.04L19.14 12.96L17.25 13.26L16.60 14.82L17.72 16.37L16.37 17.72L14.82 16.60L13.26 17.25L12.96 19.14L11.04 19.14L10.74 17.25L9.18 16.60L7.63 17.72L6.28 16.37L7.40 14.82L6.75 13.26L4.86 12.96L4.86 11.04L6.75 10.74L7.40 9.18L6.28 7.63L7.63 6.28L9.18 7.40L10.74 6.75L11.04 4.86L12.96 4.86L13.26 6.75L14.82 7.40L16.37 6.28L17.72 7.63L16.60 9.18Z"/><circle cx="12" cy="12" r="2.6"/></svg></span><span class="mc-l">${esc(t("Settings"))}</span></button>` : "");
+    return tg("grid", icon("grid"), t("Grid"), t("Show grid"), ed.grid)
+      + tg("gridsnap", icon("gridsnap"), t("Snap to grid"), t("Points that snap to nothing else go to the nearest grid point; hold Ctrl to place freely."), ed.gridSnap)
+      + tg("autorels", icon("autorels"), t("Inferences"), t("Lines snap horizontal, vertical, perpendicular, parallel or tangent and keep that relation; hold Ctrl to draw without them."), ed.autoRels)
+      + tg("adddims", icon("adddims"), t("Add dimensions"), t("New lines, rectangles, circles and arcs get their sizes as dimensions and the Modify box opens on each."), ed.addDims)
+      + tg("shade", icon("shade"), t("Shade"), t("Fill closed regions while sketching, so an outline that does not close shows at once."), ed.shadeRegions)
+      + tg("showdims", icon("showdims"), t("Show dimensions"), t("Dimensions on the sketch; off hides them (a selected one still shows) to see the shape."), ed.showDims)
+      + (this.host.openSettings ? `<button class="mc-b mc-qset" data-qset="sketch" title="${esc(t("Sketch settings: relations, snaps, grid and display (Ctrl+,)"))}"><span class="mc-i" aria-hidden="true">${icon("settings")}</span><span class="mc-l">${esc(t("Settings"))}</span></button>` : "");
   }
 
   /** Flips one sketch toggle, remembers it, and keeps the quick bar and the sketch panel in step. */
@@ -8502,7 +8514,7 @@ export class ModelController {
         list.push({ id: "", icon: pick.edge ? "╱" : "▱", label: pick.edge ? t("Edge") : t("Face") });
         const f = this.store.feature(this.last.faceNames[fid]?.split(":")[0] ?? "");
         if (f) {
-          list.push({ id: f.id, icon: f.type === "extrude" && f.op === "cut" ? ICONS.cut : ICONS[f.type] ?? "•", label: featureLabel(f.name) });
+          list.push({ id: f.id, icon: f.type === "extrude" && f.op === "cut" ? ICONS.cut : ICONS[f.type] ?? icon("body"), label: featureLabel(f.name) });
           const sk = "sketch" in f && typeof f.sketch === "string" ? this.store.feature(f.sketch) : undefined;
           if (sk) list.push({ id: sk.id, icon: ICONS.sketch, label: featureLabel(sk.name) });
         }
@@ -8851,13 +8863,13 @@ export class ModelController {
     let html = row("part", ICONS.part, d.name, "", " ft-root");
     html += `<div class="ft-group" role="group">`;
     html += row("material", ICONS.material, d.material ? t(d.material.name) : t("Material <not specified>"), "", " ft-plane");
-    html += row("configs", "◇", t("Configuration: {name}", { name: d.config ?? "Default" }), "", " ft-plane");
-    html += row("equations", "Σ", d.vars?.length ? t("Equations ({n})", { n: d.vars.length }) : t("Equations"), "", " ft-plane");
+    html += row("configs", icon("config"), t("Configuration: {name}", { name: d.config ?? "Default" }), "", " ft-plane");
+    html += row("equations", icon("equations"), d.vars?.length ? t("Equations ({n})", { n: d.vars.length }) : t("Equations"), "", " ft-plane");
     for (const std of ["XY", "XZ", "YZ"] as const) {
       const hid = (d.stdHidden ?? []).includes(std);
-      html += row(`std:${std}`, ICONS.plane, t(STD_NAMES[std]), `<span class="ft-tools">${eyeButton(hid, t(STD_NAMES[std]))}</span>`, ` ft-plane${hid ? " hid" : ""}`);
+      html += row(`std:${std}`, icon(`plane${std}`), t(STD_NAMES[std]), `<span class="ft-tools">${eyeButton(hid, t(STD_NAMES[std]))}</span>`, ` ft-plane${hid ? " hid" : ""}`);
     }
-    html += row("origin", "⊹", t("Origin"), "", " ft-plane");
+    html += row("origin", icon("origin"), t("Origin"), "", " ft-plane");
     html += this.bodiesRows(row);
     html += cutListRows(this.cutItems(), !this.closedFolders.has("cutlist"), row, this.doc.cutProps, this.doc.subWelds);
     html += `</div>`;
@@ -8879,15 +8891,15 @@ export class ModelController {
       const rel = par.has(f.id) ? " ft-parent" : kids.has(f.id) ? " ft-child" : "";
       const relTip = par.has(f.id) ? t("Used by the selected feature") : kids.has(f.id) ? t("Uses the selected feature") : "";
       const editing = (m.kind === "sketch" && m.id === f.id) || (m.kind === "feature" && !m.isNew && m.index === i);
-      const icon = f.type === "extrude" && f.op === "cut" ? ICONS.cut : f.type === "custom" && f.icon ? f.icon : ICONS[f.type] ?? "•";
+      const glyph = f.type === "extrude" && f.op === "cut" ? ICONS.cut : f.type === "custom" && f.icon ? f.icon : ICONS[f.type] ?? icon("body");
       const badge = s && !s.ok ? `<span class="ft-err" title="${esc(statusText(s))}" role="img" aria-label="${esc(t("Error"))}: ${esc(statusText(s))}">⚠</span>`
         : s?.code === "warning" ? `<span class="ft-warn" title="${esc(statusText(s))}" role="img" aria-label="${esc(t("Warning"))}: ${esc(statusText(s))}">⚠</span>` : "";
       const hid = this.isHidden(f);
-      const tools = `<span class="ft-tools">${hid == null ? "" : eyeButton(hid, featureLabel(f.name))}<button class="icon" tabindex="-1" data-a="sup" title="${esc(f.suppressed ? t("Unsuppress") : t("Suppress"))}" aria-label="${esc(f.suppressed ? t("Unsuppress") : t("Suppress"))}">${f.suppressed ? "◌" : "●"}</button><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`;
+      const tools = `<span class="ft-tools">${hid == null ? "" : eyeButton(hid, featureLabel(f.name))}<button class="icon" tabindex="-1" data-a="sup" title="${esc(f.suppressed ? t("Unsuppress") : t("Suppress"))}" aria-label="${esc(f.suppressed ? t("Unsuppress") : t("Suppress"))}">${icon(f.suppressed ? "unsuppress" : "suppress", 16)}</button><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`;
       const runMark = this.customRunning === f.id ? `<span class="ft-run" title="${esc(t("Running the script…"))}" role="img" aria-label="${esc(t("Running the script…"))}">⟳</span>` : "";
       const relMark = rel ? `<span class="ft-rel" title="${esc(relTip)}" role="img" aria-label="${esc(relTip)}">${par.has(f.id) ? "↑" : "↓"}</span>` : "";
-      const note = f.comment ? `<span class="ft-note" data-a="note" title="${esc(f.comment)}" role="img" aria-label="${esc(t("Comment"))}: ${esc(f.comment)}">💬</span>` : "";
-      const ice = i < frozen ? `<span class="ft-ice" title="${esc(t("Frozen"))}" role="img" aria-label="${esc(t("Frozen"))}">❄</span>` : "";
+      const note = f.comment ? `<span class="ft-note" data-a="note" title="${esc(f.comment)}" role="img" aria-label="${esc(t("Comment"))}: ${esc(f.comment)}">${icon("comment", 14)}</span>` : "";
+      const ice = i < frozen ? `<span class="ft-ice" title="${esc(t("Frozen"))}" role="img" aria-label="${esc(t("Frozen"))}">${icon("freeze", 14)}</span>` : "";
       // External reference (FR-ASM-030): -> in context, ->* locked, ->? out of context (a CAD app marks).
       const xk = ctxMark(d, f);
       const xm = xk === "none" ? null : xk === "locked" ? ["->*", t("External reference (locked)")] : this.context ? ["->", t("External reference")] : ["->?", t("External reference (out of context)")];
@@ -8895,7 +8907,7 @@ export class ModelController {
       // A feature with an absorbed sketch folds it away (FR-HIS-013).
       const kidsOf = [...absorbed.values()].includes(i), open = !this.closedFeats.has(f.id);
       const twist = kidsOf ? `<button class="icon ft-twist" tabindex="-1" data-a="twist" aria-expanded="${open}" title="${esc(open ? t("Collapse") : t("Expand"))}" aria-label="${esc(open ? t("Collapse") : t("Expand"))}">${open ? "▾" : "▸"}</button>` : "";
-      return row(f.id, icon, featureLabel(f.name), runMark + ext + relMark + note + ice + badge + tools, `${hid ? " hid" : ""}${child ? " child" : ""}${inFolder ? " infolder" : ""}${f.suppressed ? " sup" : ""}${i >= end ? " rolled" : ""}${i < frozen ? " frozen" : ""}${editing ? " editing" : ""}${s && !s.ok ? " bad" : ""}${rel}${kidsOf ? " ft-parentrow" : ""}`, ` data-i="${i}"${f.comment ? ` title="${esc(`${featureLabel(f.name)}\n${f.comment}`)}"` : ""} draggable="${m.kind === "none" && i >= frozen}"${kidsOf ? ` aria-expanded="${open}"` : ""}`).replace('<span class="ft-ico"', `${twist}<span class="ft-ico"`);
+      return row(f.id, glyph, featureLabel(f.name), runMark + ext + relMark + note + ice + badge + tools, `${hid ? " hid" : ""}${child ? " child" : ""}${inFolder ? " infolder" : ""}${f.suppressed ? " sup" : ""}${i >= end ? " rolled" : ""}${i < frozen ? " frozen" : ""}${editing ? " editing" : ""}${s && !s.ok ? " bad" : ""}${rel}${kidsOf ? " ft-parentrow" : ""}`, ` data-i="${i}"${f.comment ? ` title="${esc(`${featureLabel(f.name)}\n${f.comment}`)}"` : ""} draggable="${m.kind === "none" && i >= frozen}"${kidsOf ? ` aria-expanded="${open}"` : ""}`).replace('<span class="ft-ico"', `${twist}<span class="ft-ico"`);
     };
     // Folders (FR-HIS-009): a folder row comes before its first member; closed folders hide their members.
     const frozen = this.frozenCount();
@@ -8903,7 +8915,7 @@ export class ModelController {
     for (const g of d.folders ?? []) for (const x of g.ids) folderOf.set(x, g);
     const shownFolder = new Set<string>();
     let inFolder = false;
-    const freezeBar = `<div class="ft-freeze" role="separator" aria-label="${esc(t("Freeze bar"))}" title="${esc(t("Freeze bar: the features above it are not rebuilt"))}"><span>❄ ${esc(t("Freeze bar"))}</span></div>`;
+    const freezeBar = `<div class="ft-freeze" role="separator" aria-label="${esc(t("Freeze bar"))}" title="${esc(t("Freeze bar: the features above it are not rebuilt"))}"><span>${icon("freeze", 14)} ${esc(t("Freeze bar"))}</span></div>`;
     const bar = `<div class="ft-rollback" role="treeitem" tabindex="0" aria-selected="false" aria-label="${esc(t("Rollback bar: drag, or use the arrow keys"))}" title="${esc(t("Rollback bar: drag, or use the arrow keys"))}"></div>`;
     d.features.forEach((f, i) => {
       if (i === end) html += bar;
@@ -9344,7 +9356,7 @@ export class ModelController {
       const tools = `<span class="ft-tools"><button class="icon ft-eye${hidden ? " off" : ""}" tabindex="-1" data-a="bhide" title="${esc(hidden ? t("Show body") : t("Hide body"))}" aria-label="${esc(hidden ? t("Show body") : t("Hide body"))}: ${esc(name)}">${hidden ? EYE_OFF : EYE}</button>`
         + `<input type="color" class="ft-color" tabindex="-1" data-bcolor value="${hex(st[b.key]?.color)}" title="${esc(t("Body colour"))}" aria-label="${esc(t("Body colour"))}: ${esc(name)}" />`
         + `<button class="icon" tabindex="-1" data-a="bdel" title="${esc(t("Delete body"))}" aria-label="${esc(t("Delete body"))}: ${esc(name)}">✕</button></span>`;
-      html += row(`body:${b.key}`, "▣", name, tools, ` infolder ft-body${hidden ? " sup hid" : ""}`);
+      html += row(`body:${b.key}`, icon("body"), name, tools, ` infolder ft-body${hidden ? " sup hid" : ""}`);
     }
     return html;
   }
@@ -9588,7 +9600,7 @@ export class ModelController {
       const note = document.createElement("p");
       note.className = "pm-measnote";
       note.setAttribute("role", "status");
-      note.textContent = t("Measuring: clicks in the view measure. Esc or 📏 goes back to picking.");
+      note.textContent = t("Measuring: clicks in the view measure. Esc or the ruler goes back to picking.");
       okc.closest(".pm-head")!.after(note);
     }
     const b = document.createElement("button");
@@ -9598,7 +9610,7 @@ export class ModelController {
     const tip = this.measuring ? t("Back to picking (Esc)") : t("Measure without leaving the command (M)");
     b.title = tip;
     b.setAttribute("aria-label", tip);
-    b.textContent = "📏";
+    b.innerHTML = icon("measure");
     b.addEventListener("click", () => this.setMeasuring(!this.measuring));
     okc.prepend(b);
   }
@@ -9618,7 +9630,7 @@ export class ModelController {
     const card = document.createElement("div");
     card.className = "pm-coach";
     card.setAttribute("role", "note");
-    card.innerHTML = `<div class="pm-coach-h"><span aria-hidden="true">💡</span> <b>${esc(t(title))}</b></div><p>${esc(t(how))}</p>`
+    card.innerHTML = `<div class="pm-coach-h"><span aria-hidden="true">${icon("bulb")}</span> <b>${esc(t(title))}</b></div><p>${esc(t(how))}</p>`
       + `<div class="pm-coach-a"><button class="btn small" data-coach="ok">${esc(t("Got it"))}</button><button class="btn small ghost" data-coach="off">${esc(t("Turn off tips"))}</button></div>`;
     card.addEventListener("click", e => {
       const a = (e.target as HTMLElement).closest<HTMLElement>("[data-coach]")?.dataset.coach;
@@ -10141,7 +10153,7 @@ export class ModelController {
       const focus = document.activeElement === inp;
       if (focus || inp.value !== inp.defaultValue) typing.set(key, { value: inp.value, focus, a: inp.selectionStart, b: inp.selectionEnd });
     });
-    pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(title)}</h3><span class="pm-okc"><button class="pm-pin${this.pinned ? " on" : ""}" data-k="pin" aria-pressed="${this.pinned}" title="${esc(t("Keep visible: OK starts the same command again (Ctrl+Enter does it once)"))}" aria-label="${esc(t("Keep visible"))}">📌</button><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
+    pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(title)}</h3><span class="pm-okc"><button class="pm-pin${this.pinned ? " on" : ""}" data-k="pin" aria-pressed="${this.pinned}" title="${esc(t("Keep visible: OK starts the same command again (Ctrl+Enter does it once)"))}" aria-label="${esc(t("Keep visible"))}">${icon("pushpin")}</button><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + err + `<p class="pm-help muted">${esc(m.isNew ? t("Set the values; the view shows the result. ✓ or Enter keeps it, ✕ or Esc cancels.") : t("Editing: ✓ or Enter applies the change, ✕ or Esc cancels."))}</p>`
       + name + body;
     typing.forEach((st, key) => {
@@ -11267,8 +11279,8 @@ export class ModelController {
       + `<p class="pm-help muted">${esc(t("Draw with the tools above. Double-click a dimension to change it."))}</p>`
       + `<ul class="pm-legend" aria-label="${esc(t("Sketch colours"))}"><li><i class="sw under"></i>${esc(t("Blue: under defined, can still move"))}</li><li><i class="sw full"></i>${esc(t("Black: fully defined by dimensions and relations"))}</li><li><i class="sw over"></i>${esc(t("Red: over defined, relations or dimensions conflict"))}</li><li><i class="sw cons"></i>${esc(t("Dashed: construction geometry, not in profiles"))}</li><li><i class="sw hot"></i>${esc(t("Thick turquoise: under the cursor, what a click takes"))}</li><li><i class="sw sel"></i>${esc(t("Orange: selected"))}</li><li><i class="sw fill"></i>${esc(t("Light blue fill: a closed region a feature can use"))}</li><li><i class="sw open"></i>${esc(t("Orange dot: an open end, joined to nothing"))}</li></ul>`
       + `<div class="pm-sec"><h4>${esc(t("Selected"))}: ${nSel}</h4>`
-      + (nSel ? `<div class="pm-rels">${rels.map(r => `<button class="btn small rel-btn" data-rel="${r}" title="${esc(t(REL_NAME[r]))}">${relIcon(r)}<span>${esc(t(REL_NAME[r]))}</span></button>`).join("")}</div>`
-        + `<div class="pm-rels"><button class="btn small" data-a="cons">${esc(t("Construction"))}</button>${ed.canMerge() ? `<button class="btn small rel-btn" data-a="merge" title="${esc(t("Merge the two points into one"))}">${relIcon("merge")}<span>${esc(t("Merge points"))}</span></button>` : ""}<button class="btn small danger" data-a="del">${esc(t("Delete"))}</button></div>`
+      + (nSel ? `<div class="pm-rels">${rels.map(r => `<button class="btn small rel-btn" data-rel="${r}" title="${esc(t(REL_NAME[r]))}">${relPic(r)}<span>${esc(t(REL_NAME[r]))}</span></button>`).join("")}</div>`
+        + `<div class="pm-rels"><button class="btn small" data-a="cons">${esc(t("Construction"))}</button>${ed.canMerge() ? `<button class="btn small rel-btn" data-a="merge" title="${esc(t("Merge the two points into one"))}">${relPic("merge")}<span>${esc(t("Merge points"))}</span></button>` : ""}<button class="btn small danger" data-a="del">${esc(t("Delete"))}</button></div>`
         : `<p class="muted">${esc(t("Select sketch items or model edges to add relations (Ctrl+click for more)."))}</p>`)
       + (ed.piercing ? `<p class="muted pm-pierce" role="status">${esc(t("Click a model edge that crosses the sketch plane: the point moves to where it pierces the plane."))}</p>` : "")
       + `</div>`
@@ -12354,7 +12366,7 @@ export class ModelController {
     if (points.length && !s3.sel.some(id => f.segs.some(g => g.id === id))) add += rb("fix", points.every(id => f.pts.find(p => p.id === id)?.fixed) ? t("Unfix") : t("Fix"));
     if (s3.sel.length) add += `<button class="btn small danger" data-s3a="del">${esc(t("Delete"))}</button>`;
     const relLabel = (r: Sk3Rel) => this.relLabel3d(r);
-    const rels = f.rels.map(r => `<li><span class="rel-row">${relIcon((r.t === "onLine" ? "onCurve" : r.t) as RelIconKind)}${esc(relLabel(r))}</span> <span class="muted" translate="no">${r.e.map(entName).join(", ")}</span> <button class="icon" data-s3rdel="${r.id}" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></li>`).join("");
+    const rels = f.rels.map(r => `<li><span class="rel-row">${relPic((r.t === "onLine" ? "onCurve" : r.t) as RelIconKind)}${esc(relLabel(r))}</span> <span class="muted" translate="no">${r.e.map(entName).join(", ")}</span> <button class="icon" data-s3rdel="${r.id}" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></li>`).join("");
     const dims = f.dims.map((d, i) => `<li class="s3dim"><label class="pm-field"><span translate="no">D${i + 1} (${d.t === "fillet" ? `<span translate="yes">${esc(t("Fillet"))}</span> ` : ""}${esc(d.e.map(entName).join(", "))}${d.t === "planeDist" || d.t === "planeAngle" ? ` – ${d.plane ?? "XY"}` : ""})</span><input type="text" inputmode="decimal" class="pm-n" data-s3dim="${d.id}" value="${esc(d.val.expr ?? (d.t === "angle" || d.t === "planeAngle" ? trimNum((d.val.v * 180) / Math.PI, 4) : trimNum(d.val.v * u, 4)))}" />${d.t === "angle" || d.t === "planeAngle" ? "°" : ""}</label> <button class="icon" data-s3ddel="${d.id}" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></li>`).join("");
     // The status line says what a click does now (FR-SK-080).
     const ms = document.getElementById("mc-status");
@@ -12640,7 +12652,7 @@ export class ModelController {
     const sel = ed.selection;
     const shown = sel.size ? rels.filter(r => sel.has(r.id) || r.e.some(x => sel.has(x))) : rels;
     return (sel.size ? `<p class="muted">${esc(t("Relations of the selection:"))}</p>` : "")
-      + `<ul class="pm-rel-list">${shown.map(r => `<li${bad.has(r.id) ? ' class="pm-err"' : r.dangling ? ' class="pm-dangling"' : ""}><span class="rel-row">${relIcon(r.ext ? "edge" : r.t)}<button class="link" data-selrel="${r.id}">${esc(t(relName(r)))}</button>${bad.has(r.id) ? ` · ${esc(t("conflicting"))}` : r.dangling ? ` · ${esc(t("dangling"))} <button class="link" data-reattach="${r.id}">${esc(t("Re-attach"))}</button>` : ""}</span><button class="icon" data-delrel="${r.id}" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))} ${esc(t(relName(r)))}">✕</button></li>`).join("")}</ul>`;
+      + `<ul class="pm-rel-list">${shown.map(r => `<li${bad.has(r.id) ? ' class="pm-err"' : r.dangling ? ' class="pm-dangling"' : ""}><span class="rel-row">${relPic(r.ext ? "edge" : r.t)}<button class="link" data-selrel="${r.id}">${esc(t(relName(r)))}</button>${bad.has(r.id) ? ` · ${esc(t("conflicting"))}` : r.dangling ? ` · ${esc(t("dangling"))} <button class="link" data-reattach="${r.id}">${esc(t("Re-attach"))}</button>` : ""}</span><button class="icon" data-delrel="${r.id}" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))} ${esc(t(relName(r)))}">✕</button></li>`).join("")}</ul>`;
   }
 
   /** Exact body properties from the last rebuild (density 1). */
@@ -12735,7 +12747,6 @@ function sketchSegments(sk: SketchFeature, f: Frame, cons = false): number[] {
   return out;
 }
 
-const S = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 /** Whether a feature uses a sketch up (a CAD app hides it once used). */
 /** Whether view face i belongs to one of the bodies `keys` (the worker lists shown faces body by body). */
 function bodyFaces(bodies: { key: string; faces?: number }[], keys: string[]): (i: number) => boolean {
@@ -12879,142 +12890,32 @@ const SURF_TOOLS = (): [SurfTool, string, string][] => [
   ["replaceface", t("Replace Face"), t("Replace faces of a solid with a surface")],
 ];
 
+/** The command icons (icons/set.ts has the pictures): most commands carry their picture's name. */
 const ICON_SVG: Record<string, string> = {
   ...SM_ICONS,
-  extsurf: S('<path d="M2 12c2-3 4-3 6 0s4 3 6 0"/><path d="M2 7c2-3 4-3 6 0s4 3 6 0"/><path d="M2 7v5M14 7v5"/>'),
-  planesurf: S('<path d="M2 11l4-7h8l-4 7z" fill="currentColor" fill-opacity=".2"/>'),
-  offsurf: S('<path d="M2 13c3-4 9-4 12 0"/><path d="M2 8c3-4 9-4 12 0" stroke-dasharray="2 1.5"/><path d="M8 10V6"/>'),
-  knit: S('<path d="M2 4h5v8H2zM9 4h5v8H9z"/><path d="M7 6h2M7 8h2M7 10h2"/>'),
-  revsurf: S('<path d="M8 1v14" stroke-dasharray="2 1.5"/><path d="M12 3c2 3 2 7 0 10M4 3c-2 3-2 7 0 10"/>'),
-  loftsurf: S('<path d="M2 13l4-3M14 13l-4-3M2 13h12M6 10h4"/><path d="M5 4h6M5 4l1 6M11 4l-1 6"/>'),
-  trimsurf: S('<path d="M2 11l4-7h8l-4 7z"/><path d="M9 2v13" stroke-dasharray="2 1.5"/>'),
-  fillsurf: S('<path d="M3 5l5-3 5 3v6l-5 3-5-3z"/><path d="M5 6l3-2 3 2v4l-3 2-3-2z" fill="currentColor" fill-opacity=".3" stroke="none"/>'),
-  extendsurf: S('<path d="M2 12l3-6h6l-3 6z"/><path d="M11 6h4M8 12h4l3-6" stroke-dasharray="2 1.5"/>'),
-  untrimsurf: S('<path d="M2 12l3-6h9l-3 6z" stroke-dasharray="2 1.5"/><path d="M5 11l2-4h4l-2 4z" fill="currentColor" fill-opacity=".3"/>'),
-  intersect: S('<rect x="2" y="3" width="8" height="8"/><rect x="6" y="6" width="8" height="8"/><path d="M6 6h4v5H6z" fill="currentColor" fill-opacity=".35" stroke="none"/>'),
-  replaceface: S('<path d="M2 14V7h10v7z"/><path d="M1 6c4-3 9-3 14 0" stroke-dasharray="2 1.5"/><path d="M7 9V5"/>'),
-  thicken: S('<path d="M2 9c3-3 9-3 12 0v3c-3-3-9-3-12 0z" fill="currentColor" fill-opacity=".2"/>'),
-  sweep: S('<path d="M3 13c0-6 4-10 10-10"/><circle cx="3" cy="13" r="1.8"/><circle cx="13" cy="3" r="1.8"/>'),
-  sweepcut: S('<path d="M2 6h12v8H2z"/><path d="M4 12c2-4 5-5 8-5" stroke-dasharray="2 1.5"/>'),
-  loft: S('<path d="M3 13h6v-2H3zM9 4h4v3H9z"/><path d="M3 11l6-7M9 11l4-4"/>'),
-  loftcut: S('<path d="M2 6h12v8H2z"/><path d="M5 12h3l3-4H9z" fill="currentColor" fill-opacity=".3"/>'),
-  boundary: S('<path d="M3 13h7M6 4h7"/><path d="M3 13c0-4 1-7 3-9M10 13c1-3 2-6 3-9" stroke-dasharray="2 1.5"/>'),
-  boundarycut: S('<path d="M2 6h12v8H2z"/><path d="M4 12h5l2-4H7z" fill="currentColor" fill-opacity=".3" stroke-dasharray="2 1.5"/>'),
-  import: S('<path d="M8 2v8M5 7l3 3 3-3"/><path d="M3 11v3h10v-3"/>'),
-  combine: S('<circle cx="6" cy="8" r="4"/><circle cx="10" cy="8" r="4"/>'),
-  indent: S('<path d="M2 7h4v3h4V7h4v4H2z"/><path d="M6 2h4v8H6z" stroke-dasharray="2 1.5"/>'),
-  bsplit: S('<path d="M2 4h12v9H2z"/><path d="M9 2l-2 13"/>'),
-  movebody: S('<path d="M2 9h6v5H2z"/><path d="M8 9l3-3h3v5l-3 3M9 3h5v5"/>'),
-  scale: S('<path d="M2 14V8h6v6z"/><path d="M8 8l6-6M10 2h4v4"/>'),
-  flex: S('<path d="M2 14h3a7 7 0 0 0 7-7V2"/><path d="M5 14v-3M12 7h-3" stroke-dasharray="1.5 1.5"/>'),
-  deform: S('<path d="M1 12h3c2 0 2-6 4-6s2 6 4 6h3"/><path d="M8 1v3M6.5 2.8 8 4.3l1.5-1.5"/>'),
-  delbody: S('<path d="M3 5h10v9H3z"/><path d="M5 7l6 6M11 7l-6 6"/>'),
-  dome: S('<path d="M2 13h12v-3H2z"/><path d="M3 10a5 4 0 0 1 10 0"/>'),
-  wrap: S('<ellipse cx="8" cy="3.5" rx="5" ry="1.5"/><path d="M3 3.5v9c0 .8 2.2 1.5 5 1.5s5-.7 5-1.5v-9"/><path d="M6 7h4v4H6z"/>'),
-  moveface: S('<path d="M2 8h9v6H2z"/><path d="M6 8V3M4 5l2-2 2 2"/><path d="M2 8l3-3h9l-3 3M14 5v6l-3 3"/>'),
-  savebodies: S('<path d="M3 3h8l2 2v8H3z"/><path d="M5 3v4h5V3M5 13V9h6v4"/>'),
-  heal: S('<path d="M3 13l7-7 3 3-7 7H3z"/><path d="M9 3l4 4M12 2l2 2"/>'),
-  recognize: S('<path d="M2 5h12v8H2z"/><circle cx="8" cy="9" r="2.2"/><path d="M5 2l-2 2M11 2l2 2"/>'),
-  recblend: S('<path d="M2 13V7a5 5 0 0 1 5-5h7v11z"/><path d="M5 2l-2 2M11 2l2 2"/>'),
-  recall: S('<path d="M2 7h12v7H2z"/><path d="M6 7V4h4v3"/><circle cx="5" cy="10.5" r="1.3"/><path d="M8 1.5l1 1.6 1.8.3-1.3 1.3.3 1.8L8 5.6 6.2 6.5l.3-1.8-1.3-1.3 1.8-.3z"/>'),
-  recext: S('<path d="M2 6h12v7H2z"/><path d="M6 6V3h4v3"/><path d="M5 1l-2 2M11 1l2 2"/>'),
-  delface: S('<path d="M2 6h9v8H2z"/><path d="M2 6l3-3h9l-3 3M14 3v8l-3 3"/><path d="M12 1l3 3M15 1l-3 3"/>'),
-  split: S('<path d="M2 4h12v9H2z"/><path d="M8 1v14" stroke-dasharray="2 1.5"/>'),
-  rib: S('<path d="M2 14h12M3 14V3"/><path d="M3 5l9 9" stroke-width="2.6"/>'),
-  sketch3d: S('<path d="M2 12l5 2 7-4M7 14V7l7-4M7 7L2 5"/><path d="M2 12V5" stroke-dasharray="1.5 1.5"/>'),
-  xyzcurve: S('<path d="M2 13c3-1 3-7 6-7s3 5 6 3"/><circle cx="2" cy="13" r="1"/><circle cx="8" cy="6" r="1"/><circle cx="14" cy="9" r="1"/>'),
-  compcurve: S('<path d="M2 12h5l3-6h4"/><circle cx="7" cy="12" r="1"/><circle cx="10" cy="6" r="1"/>'),
-  projcurve: S('<path d="M3 3h10M5 3v6M11 3v6" stroke-dasharray="1.5 1.5"/><path d="M2 13c2-3 4-3 6-3s4 0 6 3"/>'),
-  sweepsurf: S('<path d="M2 12c3 0 4-8 8-8h4"/><path d="M2 12l3 2M14 4l-2 3M5 14c3 0 4-7 7-7"/>'),
-  helix: S('<path d="M4 14c4 0 8-1 8-2s-8-1-8-2 8-1 8-2-8-1-8-2 8-1 8-2"/>'),
-  sketch: S('<path d="M2.5 13.5 4 9.5l7-7 2.5 2.5-7 7z"/><path d="M9.5 4 12 6.5"/>'),
-  extrude: S('<path d="M3 11h7v3H3z"/><path d="M3 11l3-3h7l-3 3M13 8v3l-3 3"/><path d="M8 7V2M6 4l2-2 2 2"/>'),
-  cut: S('<path d="M2 6h12v8H2z"/><path d="M6 6v4h4V6" fill="currentColor" fill-opacity=".3"/><path d="M8 4V1M6.5 2.5 8 4l1.5-1.5"/>'),
-  revolve: S('<path d="M8 1.5v13" stroke-dasharray="2 1.5"/><path d="M12.5 8a4.5 2 0 1 1-9 0"/><path d="M3.5 8a4.5 2 0 0 1 8-1.2M11.5 6.8l.4-1.6M11.5 6.8l-1.6-.2"/>'),
-  fillet: S('<path d="M2.5 13.5V8a5.5 5.5 0 0 1 5.5-5.5h5.5"/>'),
-  chamfer: S('<path d="M2.5 13.5V7l4.5-4.5h6.5"/>'),
-  undo: S('<path d="M5 3 2 6l3 3"/><path d="M2 6h7.5a4 4 0 0 1 0 8H6"/>'),
-  redo: S('<path d="m11 3 3 3-3 3"/><path d="M14 6H6.5a4 4 0 0 0 0 8H10"/>'),
-  save: S('<path d="M2.5 2.5h9l2 2v9h-11z"/><path d="M5 2.5v3.5h5V2.5M5 13.5V9h6v4.5"/>'),
-  step: S('<path d="M8 10V2M5 5l3-3 3 3M3 9.5v4h10v-4"/>'),
-  exit: S('<path d="m3 8.5 3 3 7-7"/>'),
-  normal: S('<path d="M1.5 12 4.5 7h10l-3 5z"/><path d="M8 9.5V1.5M6 3.5l2-2 2 2"/>'),
-  edit: S('<path d="M2.5 2.5h7v4"/><path d="M2.5 2.5v11h5"/><path d="m8.5 13.5.5-2.5 4.5-4.5 2 2-4.5 4.5z"/>'),
-  editsk: S('<path d="M2 12.5h7M2 12.5 6 5"/><path d="m9 13.5.5-2.5 4-4 2 2-4 4z"/>'),
-  thread: S('<path d="M4 2.5h8M4 13.5h8M4 2.5v11M12 2.5v11"/><path d="M4 5.5l8-1.5M4 8.5l8-1.5M4 11.5l8-1.5" stroke-dasharray="1.6 1.2"/>'),
-  hole: S('<ellipse cx="8" cy="4.5" rx="5" ry="2"/><path d="M3 4.5v7M13 4.5v7"/><path d="M3 11.5a5 2 0 0 0 10 0"/><ellipse cx="8" cy="4.5" rx="2.2" ry=".9" fill="currentColor"/>'),
-  shell: S('<path d="M2.5 5 8 2l5.5 3v6L8 14l-5.5-3z"/><path d="M5 6.3 8 4.6l3 1.7v3.4L8 11.4 5 9.7z" fill="currentColor" fill-opacity=".3"/>'),
-  draft: S('<path d="M3 13.5h10"/><path d="M4.5 13.5 6.5 3h4l1 10.5" fill="currentColor" fill-opacity=".3"/><path d="M8 2.5v4" stroke-dasharray="1.5 1.2"/>'),
-  mirror: S('<path d="M8 1.5v13" stroke-dasharray="2 1.5"/><path d="M6 4 2.5 11H6z"/><path d="M10 4l3.5 7H10z" opacity=".55"/>'),
-  lpattern: S('<rect x="1.5" y="6" width="3.5" height="3.5"/><rect x="6.25" y="6" width="3.5" height="3.5" opacity=".7"/><rect x="11" y="6" width="3.5" height="3.5" opacity=".45"/><path d="M2 13h12M12 11.5l2 1.5-2 1.5"/>'),
-  spattern: S('<path d="M2 13 14 3" stroke-dasharray="1.5 1.5"/><rect x="1" y="11" width="3.5" height="3.5"/><rect x="6.25" y="6.25" width="3.5" height="3.5" opacity=".7"/><rect x="11.5" y="1.5" width="3.5" height="3.5" opacity=".45"/>'),
-  tpattern: S('<path d="M1.5 2.5h13v11h-13zM1.5 6h13M1.5 9.5h13M6 2.5v11"/>'),
-  fpattern: S('<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><circle cx="5" cy="5" r="1.3"/><circle cx="11" cy="5" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="5" cy="11" r="1.3"/><circle cx="11" cy="11" r="1.3"/>'),
-  cvpattern: S('<path d="M1.5 13C4 4 10 12 14.5 3" stroke-dasharray="1.5 1.5"/><circle cx="2.5" cy="11" r="1.6"/><circle cx="8" cy="8.3" r="1.6" opacity=".7"/><circle cx="13" cy="5" r="1.6" opacity=".45"/>'),
-  cpattern: S('<circle cx="8" cy="8" r="1"/><circle cx="8" cy="3" r="1.6"/><circle cx="12.5" cy="10.5" r="1.6" opacity=".7"/><circle cx="3.5" cy="10.5" r="1.6" opacity=".45"/>'),
-  filter: S('<path d="M2 3h12l-4.5 5.5V13l-3 1.5v-6z"/>'),
-  "sel:faces": S('<path d="M2.5 5.5 8 2.5l5.5 3v6L8 14.5l-5.5-3z" fill="currentColor" fill-opacity=".35"/>'),
-  "sel:edges": S('<path d="M2.5 5.5 8 2.5l5.5 3v6L8 14.5l-5.5-3z" opacity=".35"/><path d="M8 8.5v6" stroke-width="2.4"/>'),
-  "sel:vertices": S('<path d="M2.5 5.5 8 2.5l5.5 3v6L8 14.5l-5.5-3z" opacity=".35"/><circle cx="8" cy="8.5" r="2" fill="currentColor"/>'),
-  skdynmirror: S('<path d="M8 1.5v13" stroke-dasharray="1.6 1.4"/><path d="M2.5 12 6 4"/><path d="M13.5 12 10 4" opacity=".55"/><circle cx="6" cy="4" r="1.1" fill="currentColor"/>'),
-  skmirror: S('<path d="M8 1.5v13" stroke-dasharray="1.6 1.4"/><path d="M6 4 2.5 12H6z"/><path d="M10 4l3.5 8H10z" opacity=".55"/>'),
-  sklpat: S('<rect x="1.5" y="6" width="3" height="4"/><rect x="6.5" y="6" width="3" height="4" opacity=".6"/><rect x="11.5" y="6" width="3" height="4" opacity=".35"/>'),
-  skcpat: S('<circle cx="8" cy="8" r="1"/><circle cx="8" cy="2.8" r="1.6"/><circle cx="12.5" cy="10.6" r="1.6" opacity=".6"/><circle cx="3.5" cy="10.6" r="1.6" opacity=".35"/>'),
-  skmove: S('<path d="M8 1.5v13M1.5 8h13"/><path d="M6 3.5 8 1.5l2 2M6 12.5l2 2 2-2M3.5 6 1.5 8l2 2M12.5 6l2 2-2 2"/>'),
-  skrot: S('<path d="M13 8a5 5 0 1 1-1.5-3.5"/><path d="M12 1.8v2.9H9.1"/>'),
-  skscale: S('<rect x="1.5" y="8.5" width="6" height="6"/><rect x="1.5" y="1.5" width="13" height="13" stroke-dasharray="1.6 1.4"/><path d="M8.5 7.5l4-4M9.5 3.5h3v3"/>'),
-  skstretch: S('<path d="M1.5 3.5h6l3 4.5-3 4.5h-6z" stroke-dasharray="1.6 1.4"/><path d="M1.5 3.5h9l3 4.5-3 4.5h-9z"/><path d="M9 8h5M12 6l2 2-2 2"/>'),
-  sksec: S('<path d="M2 12 8 9l6 3-6 3z"/><path d="M8 1.5v7.5M3 6.5l5-2.5 5 2.5"/>'),
-  skblock: S('<path d="M2.5 2.5h11v11h-11z" stroke-dasharray="2 1.5"/><path d="M5 10l3-5 3 5z"/>'),
-  skinsblk: S('<path d="M5.5 5.5h8v8h-8z"/><path d="M8 11.5l1.5-3 1.5 3z"/><path d="M2.5 10.5v-8h8"/>'),
-  skpic: S('<path d="M1.5 2.5h13v11h-13z"/><path d="M1.5 11.5l4-4 3 3 2-2 4 4"/><circle cx="11" cy="5.5" r="1.2"/>'),
-  skdxf: S('<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3"/><path d="M5.5 9.5h5M5.5 12h5"/>'),
-  cons: S('<path d="M2 14 14 2" stroke-dasharray="2.2 1.8"/>'),
-  "sk:select": S('<path d="M3 2l9 5-4 1.2L6.5 13z"/>'),
-  "sk:line": S('<path d="M3 13 13 3"/><circle cx="3" cy="13" r="1.3" fill="currentColor"/><circle cx="13" cy="3" r="1.3" fill="currentColor"/>'),
-  "sk:rect": S('<path d="M2.5 4h11v8h-11z"/>'),
-  "sk:crect": S('<path d="M2.5 4h11v8h-11z"/><circle cx="8" cy="8" r=".9" fill="currentColor"/>'),
-  "sk:circle": S('<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r=".9" fill="currentColor"/>'),
-  "sk:arc": S('<path d="M2.5 11a5.5 5.5 0 0 1 11 0"/><circle cx="8" cy="11" r=".9" fill="currentColor"/>'),
-  "sk:point": S('<circle cx="8" cy="8" r="2" fill="currentColor"/>'),
-  "sk:text": S('<path d="M3 13L8 3l5 10M5 9h6"/>'),
-  axis: S('<path d="M2 14 14 2" stroke-dasharray="4 1.5 1 1.5"/>'),
-  point: S('<path d="M8 3v10M3 8h10M4.5 4.5l7 7M11.5 4.5l-7 7"/>'),
-  csys: S('<path d="M3 13h10M3 13V3M3 13l-1.5 1.5"/><path d="M11 11l2 2-2 2M1.5 5 3 3l1.5 2"/>'),
-  plane: S('<path d="M1.5 11 5 4h9.5L11 11z"/><path d="M8 7.5v-6M6.5 3 8 1.5 9.5 3" />'),
-  "sk:pcircle": S('<circle cx="8" cy="8" r="4.5"/><path d="M1.5 3.5h13M1.5 12.5h13M3.5 1.5v13"/>'),
-  "sk:circle3": S('<circle cx="8" cy="8" r="5.5"/><circle cx="2.5" cy="8" r="1.1" fill="currentColor"/><circle cx="12" cy="4.3" r="1.1" fill="currentColor"/><circle cx="11" cy="12.6" r="1.1" fill="currentColor"/>'),
-  "sk:tarc": S('<path d="M1.5 12.5h6"/><path d="M7.5 12.5a5 5 0 0 0 5-5"/><circle cx="7.5" cy="12.5" r="1.1" fill="currentColor"/><circle cx="12.5" cy="7.5" r="1.1" fill="currentColor"/>'),
-  "sk:cline": S('<path d="M2 14 14 2" stroke-dasharray="3 1.5 1 1.5"/>'),
-  "sk:mline": S('<path d="M2 12 14 4"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/>'),
-  "sk:arc3": S('<path d="M2.5 11a5.5 5.5 0 0 1 11 0"/><circle cx="2.5" cy="11" r="1.1" fill="currentColor"/><circle cx="13.5" cy="11" r="1.1" fill="currentColor"/><circle cx="8" cy="5.5" r="1.1" fill="currentColor"/>'),
-  "sk:polygon": S('<path d="M8 2 13.7 6.1 11.5 12.9h-7L2.3 6.1z"/>'),
-  "sk:trim": S('<path d="M2 13 13 2" stroke-dasharray="2 2"/><path d="M2 8h12"/><circle cx="5" cy="11" r="1.6"/><circle cx="11" cy="11" r="1.6"/><path d="M6.2 9.9 9.8 6M9.8 9.9 6.2 6"/>'),
-  "sk:spline": S('<path d="M2 12c2.5-8 5-8 6-4s3.5 4 6-4"/><circle cx="2" cy="12" r="1" fill="currentColor"/><circle cx="8" cy="8" r="1" fill="currentColor"/><circle cx="14" cy="4" r="1" fill="currentColor"/>'),
-  "sk:ellipse": S('<ellipse cx="8" cy="8" rx="6" ry="3.5" transform="rotate(-25 8 8)"/><circle cx="8" cy="8" r="0.9" fill="currentColor"/>'),
-  "sk:sspline": S('<path d="M2 13 5 3 11 13 14 3" stroke-dasharray="1.2 1.4"/><path d="M2 13C4 6 7 6 8 8S12 10 14 3"/>'),
-  "sk:parabola": S('<path d="M2.5 2.5Q8 20 13.5 2.5"/><circle cx="8" cy="7" r="0.9" fill="currentColor"/>'),
-  "sk:conic": S('<path d="M2.5 13Q3 3 13 2.5"/><path d="M2.5 13 2.5 2.5 13 2.5" stroke-dasharray="1.2 1.4"/>'),
-  "sk:eqn": S('<path d="M1.5 9c2-5 3.5-5 5 0s3 5 5 0 2.5-3 3-3"/><path d="M1.5 14.5h13M1.5 1.5v13" stroke-width="1"/>'),
-  "sk:earc": S('<path d="M2.6 10.5A6 3.5 -25 0 1 13.4 5.5"/><circle cx="8" cy="8" r="0.9" fill="currentColor"/><path d="M8 8 13.4 5.5" stroke-dasharray="1.2 1.4"/>'),
-  "sk:slot": S('<path d="M5 4.5h6a3.5 3.5 0 0 1 0 7H5a3.5 3.5 0 0 1 0-7z"/><path d="M5 8h6" stroke-dasharray="1.5 1.5"/>'),
-  "sk:rect3": S('<path d="M3 9.5 9.5 3l3.5 3.5L6.5 13z"/><circle cx="3" cy="9.5" r="1.1" fill="currentColor"/><circle cx="9.5" cy="3" r="1.1" fill="currentColor"/><circle cx="13" cy="6.5" r="1.1" fill="currentColor"/>'),
-  "sk:crect3": S('<path d="M3 9.5 9.5 3l3.5 3.5L6.5 13z"/><circle cx="8" cy="8" r="1.1" fill="currentColor"/><circle cx="11.25" cy="4.75" r="1.1" fill="currentColor"/>'),
-  "sk:pgram": S('<path d="M5 4h9l-3 8H2z"/>'),
-  "sk:cslot": S('<path d="M5 4.5h6a3.5 3.5 0 0 1 0 7H5a3.5 3.5 0 0 1 0-7z"/><path d="M5 8h6" stroke-dasharray="1.5 1.5"/><circle cx="8" cy="8" r="1.1" fill="currentColor"/>'),
-  "sk:aslot": S('<path d="M2.5 12.5a5.5 5.5 0 0 1 11 0M5.5 12.5a2.5 2.5 0 0 1 5 0M2.5 12.5a1.5 1.5 0 0 0 3 0M10.5 12.5a1.5 1.5 0 0 0 3 0"/><circle cx="8" cy="12.5" r="1" fill="currentColor"/>'),
-  "sk:aslot3": S('<path d="M2.5 12.5a5.5 5.5 0 0 1 11 0M5.5 12.5a2.5 2.5 0 0 1 5 0M2.5 12.5a1.5 1.5 0 0 0 3 0M10.5 12.5a1.5 1.5 0 0 0 3 0"/><circle cx="4" cy="12.5" r="1" fill="currentColor"/><circle cx="12" cy="12.5" r="1" fill="currentColor"/><circle cx="8" cy="5.5" r="1" fill="currentColor"/>'),
-  "sk:extend": S('<path d="M2 12 9 5"/><path d="M9 5l3.5-3.5" stroke-dasharray="1.5 1.5"/><path d="M10 14 14 2"/>'),
-  "sk:split": S('<path d="M2 12 7 7M9 5l5-5"/><circle cx="8" cy="6" r="1.4"/>'),
-  "sk:segment": S('<path d="M1.5 12.5l13-9"/><circle cx="5.8" cy="9.5" r="1.2" fill="currentColor"/><circle cx="10.2" cy="6.5" r="1.2" fill="currentColor"/><path d="M1.5 14.5v-2M14.5 5.5v-2"/>'),
-  "sk:jog": S('<path d="M1.5 11.5h4v-6h5v6h4"/><circle cx="5.5" cy="11.5" r="1" fill="currentColor"/><circle cx="10.5" cy="11.5" r="1" fill="currentColor"/>'),
-  "sk:chamfer": S('<path d="M2.5 13.5V7l4.5-4.5h6.5"/>'),
-  "sk:offset": S('<path d="M2.5 13.5V5.5a3 3 0 0 1 3-3h8"/><path d="M6 13.5V8a2 2 0 0 1 2-2h5.5" stroke-dasharray="1.5 1.5"/>'),
-  "sk:intersect": S('<path d="M2 11.5 8 8.5l6 3" opacity=".5"/><path d="M2 6h12" /><path d="M4.5 3.5v5M11.5 3.5v5" opacity=".5"/><circle cx="4.5" cy="6" r="1.2" fill="currentColor"/><circle cx="11.5" cy="6" r="1.2" fill="currentColor"/>'),
-  "sk:convert": S('<path d="M3 11 8 3l5 8z" opacity=".5"/><path d="M3 13.5h10"/><path d="M8 7v4m-2-2 2 2 2-2"/>'),
-  "sk:fillet": S('<path d="M2.5 13.5V8a5.5 5.5 0 0 1 5.5-5.5h5.5"/><path d="M2.5 2.5h3M2.5 2.5v3" stroke-dasharray="1.5 1.5"/>'),
-  "sk:dim": S('<path d="M2.5 4v8M13.5 4v8M2.5 8h11M5 6 2.5 8 5 10M11 6l2.5 2L11 10"/>'),
-  "sk:hord": S('<path d="M3 13V4M8 13V4M13 13V4"/><path d="M2 13h12" opacity=".5"/><path d="M2.5 2.5h1M7 2.5h2M12 2.5h2"/>'),
-  "sk:vord": S('<path d="M3 3h9M3 8h9M3 13h9"/><path d="M3 2v12" opacity=".5"/><path d="M13.5 2.5v1M13.5 7v2M13.5 12v2"/>'),
+  ...iconSet(same(
+    "extsurf", "planesurf", "offsurf", "knit", "revsurf", "loftsurf", "trimsurf", "fillsurf", "extendsurf",
+    "untrimsurf", "intersect", "replaceface", "thicken", "sweep", "sweepcut", "loft", "loftcut", "boundary",
+    "boundarycut", "import", "combine", "indent", "bsplit", "movebody", "scale", "flex", "deform", "delbody", "dome",
+    "wrap", "moveface", "savebodies", "heal", "recognize", "recblend", "recall", "recext", "delface", "split", "rib",
+    "sketch3d", "compcurve", "projcurve", "sweepsurf", "helix", "sketch", "extrude", "cut", "revolve", "fillet",
+    "chamfer", "undo", "redo", "save", "exit", "normal", "edit", "editsk", "thread", "hole", "shell", "draft",
+    "mirror", "lpattern", "spattern", "tpattern", "fpattern", "cvpattern", "cpattern", "filter", "skdynmirror",
+    "skmirror", "sklpat", "skcpat", "skscale", "skstretch", "sksec", "skinsblk", "axis", "point", "csys", "plane",
+  )),
+  ...iconSet({
+    xyzcurve: "curve", step: "export", "sel:faces": "face", "sel:edges": "edge", "sel:vertices": "vertex",
+    skmove: "move", skrot: "rotate", skblock: "block", skpic: "picture", skdxf: "dxf", cons: "construction",
+    "sk:select": "select", "sk:line": "skline", "sk:rect": "skrect", "sk:crect": "skcrect", "sk:circle": "skcircle",
+    "sk:arc": "skarc", "sk:point": "skpoint", "sk:text": "sktext", "sk:pcircle": "skpcircle",
+    "sk:circle3": "skcircle3", "sk:tarc": "sktarc", "sk:cline": "skcline", "sk:mline": "skmline",
+    "sk:arc3": "skarc3", "sk:polygon": "skpolygon", "sk:trim": "trim", "sk:spline": "skspline",
+    "sk:ellipse": "skellipse", "sk:sspline": "sksspline", "sk:parabola": "skparabola", "sk:conic": "skconic",
+    "sk:eqn": "skeqn", "sk:earc": "skearc", "sk:slot": "skslot", "sk:rect3": "skrect3", "sk:crect3": "skcrect3",
+    "sk:pgram": "skpgram", "sk:cslot": "skcslot", "sk:aslot": "skaslot", "sk:aslot3": "skaslot3",
+    "sk:extend": "skextend", "sk:split": "splitEnt", "sk:segment": "sksegment", "sk:jog": "skjog",
+    "sk:chamfer": "skchamfer", "sk:offset": "skoffset", "sk:intersect": "skintersect", "sk:convert": "skconvert",
+    "sk:fillet": "skfillet", "sk:dim": "dim", "sk:hord": "skhord", "sk:vord": "skvord",
+  }),
 };
 Object.assign(ICON_SVG, WELD_ICONS);

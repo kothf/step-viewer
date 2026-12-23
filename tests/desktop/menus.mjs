@@ -31,7 +31,7 @@ row("D2-list", items.length > 20, `${items.length} items: ${(menu?.menus || []).
 console.log(JSON.stringify(menu?.menus?.map(m => [m.label, m.items.map(i => (i.id ? `${i.id}${i.on === false ? "(off)" : ""}` : "-"))]), null, 0));
 
 // D14: every command has an icon with something drawn in it (headings, `v:-<n>`, have none)
-const bare = items.filter(i => i.id && !i.id.startsWith("v:-") && !(i.icon?.length === 256 && i.icon.some(v => v > 100)));
+const bare = items.filter(i => i.id && !i.id.startsWith("v:-") && !(i.icon?.length === 1024 && i.icon.some((v, k) => k % 4 === 3 && v > 100)));
 row("D14", bare.length === 0, bare.length ? `no icon: ${bare.map(i => i.label).join(", ")}` : `${items.length} items, each command with an icon`);
 
 // D2: each File item that is on opens something visible (dialog, toast, new tab) or is a known action

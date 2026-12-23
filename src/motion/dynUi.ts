@@ -1,6 +1,7 @@
 // The dynamics side of a motion study (FRS-mechanisms DY1): set-up rows (gravity, springs, forces, torques, masses),
 // the run in a worker with progress and Stop, and the results (motor torque and power, spring and joint forces,
 // energies) as plots and CSV. The manager owns the pane and playback; it asks this panel for the frames to show.
+import { iconSet } from "../icons";
 import * as THREE from "three";
 import { t, tAs } from "../i18n";
 
@@ -25,7 +26,7 @@ const fmt = (v: number, d = 2) => String(Math.round(v * 10 ** d) / 10 ** d);
 const num = (s: string) => Number(s.trim().replace(",", "."));
 /** Three significant digits, for results whose size is not known beforehand. */
 const sig = (v: number) => (v === 0 || !Number.isFinite(v) ? String(v) : String(Number(v.toPrecision(3))));
-const ICON: Record<DynItem["kind"], string> = { spring: "⌇", force: "➔", torque: "⟲", contact: "◫" };
+const ICON: Record<DynItem["kind"], string> = iconSet({ spring: "spring", force: "force", torque: "moment", contact: "contact" }, 16);
 const KIND: Record<DynItem["kind"], string> = { spring: "Spring", force: "Force", torque: "Torque", contact: "Contact" };
 
 /** What the panel needs from the motion study manager. */

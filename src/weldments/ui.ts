@@ -1,5 +1,6 @@
 // Weldments in the part modeller (FR-FT-121): the Weldments ▾ commands, their property panels,
 // picking in the view, and the cut list dialog. The controller calls these through a small context.
+import { icon, iconSet, same } from "../icons";
 import type { FaceRef, Feature, Num, PartDoc, SketchFeature, Sketch3dFeature, V3 } from "../model/types";
 import type { Rebuild } from "../model/kernelClient";
 import { recallWeld } from "./defaults";
@@ -34,7 +35,6 @@ export interface WeldCtx {
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-const S = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 
 /** Weldments ▾ (the last item opens the cut list). */
 export const WELD_TOOLS = (): [string, string, string][] => [
@@ -46,14 +46,7 @@ export const WELD_TOOLS = (): [string, string, string][] => [
   ["cutlist", t("Cut List…"), t("Cut list: members with lengths and end angles, plates and welds, with quantities and mass")],
 ];
 
-export const WELD_ICONS: Record<string, string> = {
-  member: S('<path d="M2 13L13 2"/><path d="M4 14l10-10M2 11l9-9"/><rect x="1.5" y="10.5" width="4" height="4" fill="currentColor" fill-opacity=".25"/>'),
-  trimext: S('<path d="M11 2v12"/><path d="M2 6h7M2 10h7"/><path d="M9 6l2 2-2 2" stroke-dasharray="1.5 1.2"/>'),
-  endcap: S('<path d="M2 5h8v6H2"/><path d="M10 3.5h3v9h-3z" fill="currentColor" fill-opacity=".3"/>'),
-  gusset: S('<path d="M3 2v12h11"/><path d="M3 6l0 8h8z" fill="currentColor" fill-opacity=".3"/>'),
-  weldbead: S('<path d="M2 14h12M6 14V2"/><path d="M6 10l4 4H6z" fill="currentColor" fill-opacity=".45"/>'),
-  cutlist: S('<path d="M3 3h10M3 6.5h10M3 10h10M3 13.5h6"/>'),
-};
+export const WELD_ICONS: Record<string, string> = iconSet({ ...same("member", "trimext", "endcap", "gusset", "cutlist"), weldbead: "weld" });
 
 /** Sketches and 3D sketches with lines (member paths), before the edited feature. */
 /** Trim/Extend types that join two members (End miter, End butt). */
@@ -654,13 +647,13 @@ export function cutListRows(items: CutItem[] | undefined, open: boolean, row: (i
   const item = (i: number) => {
     const r = rows[i], c = items[i];
     const len = r.length ? ` × ${r.length} ${units.current}` : "";
-    return row(`cut:${i}`, c.kind === "member" ? "▭" : c.kind === "plate" ? "▱" : c.kind === "body" ? "◼" : "◣", `${r.desc}${len} (${r.qty})${r.excl ? ` · ${t("excluded")}` : ""}`, "", ` infolder ft-body${c.sub ? " child" : ""}${r.excl ? " wld-excl" : ""}`);
+    return row(`cut:${i}`, icon(c.kind === "member" ? "member" : c.kind === "plate" ? "plateBody" : c.kind === "body" ? "body" : "weld"), `${r.desc}${len} (${r.qty})${r.excl ? ` · ${t("excluded")}` : ""}`, "", ` infolder ft-body${c.sub ? " child" : ""}${r.excl ? " wld-excl" : ""}`);
   };
   items.forEach((c, i) => { if (!c.sub) html += item(i); });
   // Sub-weldment folders (a CAD app): each with its items under it; one with no current items still shows, so it can be dissolved.
   for (const sw of subs ?? []) {
     const mine = items.map((c, i) => c.sub === sw.id ? i : -1).filter(i => i >= 0);
-    html += row(`wsub:${sw.id}`, "▣", t("{name} ({n})", { name: sw.name, n: mine.length }), "", " infolder ft-bodies wld-sub");
+    html += row(`wsub:${sw.id}`, icon("subasm"), t("{name} ({n})", { name: sw.name, n: mine.length }), "", " infolder ft-bodies wld-sub");
     for (const i of mine) html += item(i);
   }
   return html;

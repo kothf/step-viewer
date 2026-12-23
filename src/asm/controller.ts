@@ -2,6 +2,7 @@
 // view or type the pose), fixed/floating, hide, delete, save and open .mcadasm. The kernel places the
 // components (src/kernel/assembly.ts) and the viewer shows one part per component, so the measuring
 // tools work across components as for an imported assembly.
+import { icon, iconSet } from "../icons";
 import { settleJoins } from "../model/joined";
 import { menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
@@ -124,7 +125,13 @@ const MATE_TYPES: MateType[] = ["coincident", "parallel", "perpendicular", "tang
 const STD_PLANE_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
 const ADV_TYPES: MateType[] = ["symmetric", "width", "limitdist", "limitangle"];
 const MECH_TYPES: MateType[] = ["hinge", "slot", "gear", "screw", "rack", "coupler", "ujoint", "path", "cam", "pcentre"];
-const MATE_ICON: Record<MateType, string> = { coincident: "⊼", parallel: "∥", perpendicular: "⊥", tangent: "◠", concentric: "◎", lock: "🔒", distance: "↔", angle: "∠", symmetric: "⧓", width: "⇹", limitdist: "⟷", limitangle: "⦣", hinge: "⌒", slot: "⊂", gear: "⚙", screw: "⫰", rack: "⚟", coupler: "⇉", ujoint: "✣", path: "⤳", cam: "◔", pcentre: "⊡" };
+const MATE_ICON: Record<MateType, string> = iconSet<MateType>({
+  coincident: "mCoincident", parallel: "mParallel", perpendicular: "mPerpendicular", tangent: "mTangent",
+  concentric: "mConcentric", lock: "lock", distance: "mDistance", angle: "mAngle", symmetric: "mSymmetric",
+  width: "mWidth", limitdist: "mLimitDist", limitangle: "mLimitAngle", hinge: "mHinge", slot: "mSlot", gear: "gear",
+  screw: "thread", rack: "mRack", coupler: "mCoupler", ujoint: "mUjoint", path: "mPath", cam: "mCam",
+  pcentre: "mPcentre",
+});
 /** Mates that take a third (and fourth) reference after the first two. */
 /** Names of a component's origin references in the mate panel. */
 const ORIGIN_LABEL: Record<OriginRef, string> = { XY: "Origin plane XY", YZ: "Origin plane YZ", ZX: "Origin plane ZX", X: "Origin axis X", Y: "Origin axis Y", Z: "Origin axis Z", O: "Origin point" };
@@ -5597,22 +5604,22 @@ export class AsmController {
     const row = (id: string, icon: string, label: string, cls = "", extra = "") =>
       `<div class="ft-row${cls}${isSel(id) ? " sel" : ""}" role="treeitem" aria-selected="${isSel(id)}" tabindex="${this.selected === id ? 0 : -1}" data-id="${esc(id)}"><span class="ft-ico" aria-hidden="true">${icon}</span><span class="ft-name" translate="no">${esc(label)}</span>${extra}</div>`;
     const lt = t("Lightweight: shown from the saved display meshes. Parts are built when a command needs them.");
-    let html = row("asm", "◆", this.doc.name, " ft-root", this.light ? `<span class="ft-flex muted" data-v="light" title="${esc(lt)}">${esc(t("lightweight"))}</span>` : "");
-    html += `<div class="ft-group" role="group">${row("origin", "⊹", t("Origin"), " ft-plane")}</div>`;
+    let html = row("asm", icon("assembly"), this.doc.name, " ft-root", this.light ? `<span class="ft-flex muted" data-v="light" title="${esc(lt)}">${esc(t("lightweight"))}</span>` : "");
+    html += `<div class="ft-group" role="group">${row("origin", icon("origin"), t("Origin"), " ft-plane")}</div>`;
     for (const c of this.doc.components) {
       const s = st.get(c.id);
       // A CAD app marks: (f) fixed, (-) under defined, (+) over defined, none when fully defined.
       const sv = this.solved, over = !!sv && (doc.mates ?? []).some(m => (sv.bad.includes(m.id) || sv.missing.includes(m.id)) && (m.a.comp === c.id || m.b.comp === c.id));
       const mark = c.fixed ? "(f) " : over ? "(+) " : sv && sv.dof[c.id] === 0 ? "" : "(-) ";
       const err = s && !s.ok ? `<span class="ft-err" title="${esc(s.message ?? "")}" role="img" aria-label="${esc(t("Error"))}: ${esc(s.message ?? "")}">⚠</span>` : "";
-      const tools = `<span class="ft-tools"><button class="icon${c.hidden ? " off" : ""}" tabindex="-1" data-a="hide" title="${esc(c.hidden ? t("Show component") : t("Hide component"))}" aria-label="${esc(c.hidden ? t("Show component") : t("Hide component"))}">${c.hidden ? "◌" : "◉"}</button><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`;
+      const tools = `<span class="ft-tools"><button class="icon${c.hidden ? " off" : ""}" tabindex="-1" data-a="hide" title="${esc(c.hidden ? t("Show component") : t("Hide component"))}" aria-label="${esc(c.hidden ? t("Show component") : t("Hide component"))}">${icon(c.hidden ? "hide" : "show", 16)}</button><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`;
       const sub = !!doc.parts[c.part]?.asm;
       const lk = doc.parts[c.part]?.link, gone = this.missingLinks.has(c.part), why = this.refWhy.get(c.part);
       const ltxt = lk ? (!gone ? t("Linked to {file}", { file: lk.path })
         : why === "foreign" ? t("{file} now holds another part. The last loaded copy is shown.", { file: lk.path })
         : why === "damaged" ? t("{file} could not be read. The last loaded copy is shown.", { file: lk.path })
         : t("Linked file not found: {file}. The last loaded copy is shown.", { file: lk.path })) : "";
-      const link = lk ? `<span class="ft-link${gone ? " ft-err" : " muted"}" title="${esc(ltxt)}" role="img" aria-label="${esc(ltxt)}">${gone ? "⚠" : "⛓"}</span>` : "";
+      const link = lk ? `<span class="ft-link${gone ? " ft-err" : " muted"}" title="${esc(ltxt)}" role="img" aria-label="${esc(ltxt)}">${gone ? "⚠" : icon("link", 14)}</span>` : "";
       const rt = sub ? null : routeOf(doc.parts[c.part]?.doc);
       const rlost = (rt?.f.ends.some(e => e.lost) || rt?.f.via?.some(e => e.lost)) ? `<span class="ft-err" data-v="rlost" title="${esc(t("A connection point of this route is gone, so that end stays where it was. Edit the route and pick it again."))}" role="img" aria-label="${esc(t("A connection point of this route is gone, so that end stays where it was. Edit the route and pick it again."))}">⚠</span>` : "";
       const flex = sub && c.flexible ? `<span class="ft-flex muted" title="${esc(t("Flexible: its own mates solve in this assembly"))}">${esc(t("flexible"))}</span>` : "";
@@ -5621,10 +5628,10 @@ export class AsmController {
       const xm = !sub && doc.parts[c.part] ? asmCtxMark(doc.parts[c.part].doc, c.id, id => this.anyComp(id)?.name) : null;
       const xt = !xm ? "" : xm.kind === "out" ? t("External references out of context") : xm.kind === "locked" ? t("External references (locked) to {names}", { names: xm.names.join(", ") }) : t("External references to {names}", { names: xm.names.join(", ") });
       const ext = xm ? `<span class="ft-ext" title="${esc(xt)}" role="img" aria-label="${esc(xt)}" translate="no">${xm.kind === "out" ? "->?" : xm.kind === "locked" ? "->*" : "->"}</span>` : "";
-      html += row(c.id, sub ? (c.flexible ? "⬚" : "◫") : "▣", mark + c.name + pcfg, `${c.hidden || c.suppressed ? " sup" : ""}${this.light ? " ft-light" : ""} ft-comp${sub ? " ft-sub" : ""}${sub && c.flexible ? " ft-flexible" : ""}`, ext + link + flex + rlost + err + tools);
+      html += row(c.id, icon(sub ? "subasm" : "part"), mark + c.name + pcfg, `${c.hidden || c.suppressed ? " sup" : ""}${this.light ? " ft-light" : ""} ft-comp${sub ? " ft-sub" : ""}${sub && c.flexible ? " ft-flexible" : ""}`, ext + link + flex + rlost + err + tools);
       if (sub) {
         const kids = (this.expanded?.doc.components ?? []).filter(k => k.id.startsWith(`${c.id}/`) && !k.id.slice(c.id.length + 1).includes("/"));
-        if (kids.length) html += `<div class="ft-group" role="group">${kids.map(k => row(k.id, "▣", k.name, " ft-inst")).join("")}</div>`;
+        if (kids.length) html += `<div class="ft-group" role="group">${kids.map(k => row(k.id, icon("part"), k.name, " ft-inst")).join("")}</div>`;
       }
     }
     if (this.viewMates && !doc.components.some(c => c.id === this.viewMates)) this.viewMates = null;
@@ -5632,7 +5639,7 @@ export class AsmController {
       const vm = this.viewMates, of = vm ? doc.components.find(c => c.id === vm) : null;
       const shown = vm ? doc.mates.filter(m => topOf(m.a.comp) === vm || topOf(m.b.comp) === vm) : doc.mates;
       const clear = of ? `<span class="ft-tools ft-vm"><button class="icon" tabindex="-1" data-a="vmclear" title="${esc(t("Show all mates"))}" aria-label="${esc(t("Show all mates"))}">✕</button></span>` : "";
-      html += row("folder:mates", "⧉", of ? t("Mates of {name}", { name: of.name }) : t("Mates"), ` ft-mates${of ? " ft-vmates" : ""}`, clear);
+      html += row("folder:mates", icon("mate"), of ? t("Mates of {name}", { name: of.name }) : t("Mates"), ` ft-mates${of ? " ft-vmates" : ""}`, clear);
       html += `<div class="ft-group" role="group">`;
       if (of && !shown.length) html += `<div class="ft-row ft-empty muted" role="treeitem" aria-selected="false">${esc(t("No mates on this component."))}</div>`;
       for (const m of shown) {
@@ -5650,34 +5657,34 @@ export class AsmController {
       for (const p of doc.patterns) {
         const err = bad.has(p.id) ? `<span class="ft-err" title="${esc(t("The pattern direction is missing or does not fit."))}" role="img" aria-label="${esc(t("Error"))}">⚠</span>` : "";
         const tools = `<span class="ft-tools"><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`;
-        html += row(p.id, p.kind === "circular" ? "✺" : p.kind === "mirror" ? "⇋" : "⁂", p.name, `${p.suppressed ? " sup" : ""} ft-pattern`, err + tools);
+        html += row(p.id, icon(p.kind === "circular" ? "cpattern" : p.kind === "mirror" ? "mirror" : "lpattern"), p.name, `${p.suppressed ? " sup" : ""} ft-pattern`, err + tools);
         const inst = [...(this.expanded?.instances ?? [])].filter(([, v]) => v.pattern === p.id).map(([id]) => this.anyComp(id)).filter((c): c is Component => !!c);
-        if (inst.length) html += `<div class="ft-group" role="group">${inst.map(c => row(c.id, "▣", c.name, " ft-inst")).join("")}</div>`;
+        if (inst.length) html += `<div class="ft-group" role="group">${inst.map(c => row(c.id, icon("part"), c.name, " ft-inst")).join("")}</div>`;
       }
     }
     if (doc.features?.length) {
-      html += row("folder:features", "⌀", t("Assembly features"), " ft-mates");
+      html += row("folder:features", icon("afeat"), t("Assembly features"), " ft-mates");
       html += `<div class="ft-group" role="group">`;
       for (const f of doc.features) {
         const fs = this.featStatus.find(x => x.id === f.id), bad = !!fs && !fs.ok && !f.suppressed;
         const msg = fs?.message ? t(fs.message) : "";
         const err = bad ? `<span class="ft-err" title="${esc(msg)}" role="img" aria-label="${esc(t("Error"))}: ${esc(msg)}">⚠</span>` : "";
         const tools = `<span class="ft-tools"><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`;
-        html += row(f.id, f.type === "hole" ? "⌀" : "▭", f.name, `${f.suppressed ? " sup" : ""} ft-afeat${bad ? " bad" : ""}`, err + tools);
+        html += row(f.id, icon(f.type === "hole" ? "hole" : "cut"), f.name, `${f.suppressed ? " sup" : ""} ft-afeat${bad ? " bad" : ""}`, err + tools);
       }
       html += `</div>`;
     }
     if (doc.explodes?.length) {
-      html += row("folder:explodes", "⇱", t("Exploded views"), " ft-mates");
-      html += `<div class="ft-group" role="group">${doc.explodes.map(v => row(v.id, "⇱", v.name, ` ft-explode${this.exploded === v.id ? " on" : ""}`, `<span class="ft-tools"><button class="icon" tabindex="-1" data-a="xp" title="${esc(this.exploded === v.id ? t("Collapse") : t("Explode"))}" aria-label="${esc(this.exploded === v.id ? t("Collapse") : t("Explode"))}">${this.exploded === v.id ? "⇲" : "⇱"}</button><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`)).join("")}</div>`;
+      html += row("folder:explodes", icon("explode"), t("Exploded views"), " ft-mates");
+      html += `<div class="ft-group" role="group">${doc.explodes.map(v => row(v.id, icon("explode"), v.name, ` ft-explode${this.exploded === v.id ? " on" : ""}`, `<span class="ft-tools"><button class="icon" tabindex="-1" data-a="xp" title="${esc(this.exploded === v.id ? t("Collapse") : t("Explode"))}" aria-label="${esc(this.exploded === v.id ? t("Collapse") : t("Explode"))}">${icon(this.exploded === v.id ? "collapse" : "explode", 16)}</button><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`)).join("")}</div>`;
     }
     if (doc.configs?.length) {
-      html += row("folder:configs", "⚙", t("Configurations"), " ft-mates");
-      html += `<div class="ft-group" role="group">${doc.configs.map(s => row(s.id, s.id === doc.activeConfig ? "●" : "○", s.id === "cf_default" && s.name === "Default" ? t("Default") : s.name, ` ft-config${s.id === doc.activeConfig ? " on" : ""}`, `<span class="ft-tools"><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`)).join("")}</div>`;
+      html += row("folder:configs", icon("config"), t("Configurations"), " ft-mates");
+      html += `<div class="ft-group" role="group">${doc.configs.map(s => row(s.id, s.id === doc.activeConfig ? icon("radioOn") : icon("radioOff"), s.id === "cf_default" && s.name === "Default" ? t("Default") : s.name, ` ft-config${s.id === doc.activeConfig ? " on" : ""}`, `<span class="ft-tools"><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`)).join("")}</div>`;
     }
     if (doc.states?.length) {
-      html += row("folder:states", "◐", t("Display states"), " ft-mates");
-      html += `<div class="ft-group" role="group">${doc.states.map(s => row(s.id, s.id === doc.activeState ? "●" : "○", s.id === "ds_default" && s.name === "Default" ? t("Default") : s.name, ` ft-state${s.id === doc.activeState ? " on" : ""}`, `<span class="ft-tools"><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`)).join("")}</div>`;
+      html += row("folder:states", icon("state"), t("Display states"), " ft-mates");
+      html += `<div class="ft-group" role="group">${doc.states.map(s => row(s.id, s.id === doc.activeState ? icon("radioOn") : icon("radioOff"), s.id === "ds_default" && s.name === "Default" ? t("Default") : s.name, ` ft-state${s.id === doc.activeState ? " on" : ""}`, `<span class="ft-tools"><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`)).join("")}</div>`;
     }
     if (!this.doc.components.length) html += `<p class="pm-help muted pad">${esc(t("Insert a part or a STEP model to start."))}</p>`;
     box.innerHTML = html;
@@ -5959,7 +5966,7 @@ export class AsmController {
     const val = m.type === "distance" || deg ? Math.round((deg ? ((m.value ?? 0) * 180) / Math.PI : m.value ?? 0) * 1e6) / 1e6 : null;
     bar.innerHTML = types.map(k => `<button class="mb-t${m.type === k ? " on" : ""}" data-mbt="${k}" aria-pressed="${m.type === k}" title="${esc(t(MATE_LABEL[k]))}" aria-label="${esc(t(MATE_LABEL[k]))}">${MATE_ICON[k]}</button>`).join("")
       + (val != null ? `<span class="mb-val"><input type="text" inputmode="decimal" data-mb="val" value="${esc(String(val))}" spellcheck="false" aria-label="${esc(t(deg ? "Angle" : "Distance"))}" /><span class="muted">${deg ? "°" : "mm"}</span></span>` : "")
-      + (canAlign && m.type ? `<button data-mb="flip" title="${esc(t("Flip mate alignment"))}" aria-label="${esc(t("Flip mate alignment"))}">⇅</button>` : "")
+      + (canAlign && m.type ? `<button data-mb="flip" title="${esc(t("Flip mate alignment"))}" aria-label="${esc(t("Flip mate alignment"))}">${icon("flip")}</button>` : "")
       + `<button class="mb-ok" data-mb="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="mb-x" data-mb="cancel" title="${esc(t("Clear selections"))}" aria-label="${esc(t("Clear selections"))}">✕</button>`;
     const r = vp.getBoundingClientRect(), [cx, cy] = this.mateAt;
     const w = bar.offsetWidth || 240, h = bar.offsetHeight || 34;
@@ -6491,32 +6498,15 @@ function needsSolve(d: AsmDoc) {
   return !!d.mates?.length || d.components.some(c => c.flexible && !!d.parts[c.part]?.asm?.mates?.length);
 }
 
-/** Assembly command icons (FR-UI-015): MöbiusCAD's own stroke icons, 16 px, currentColor. */
+/** Assembly command icons (FR-UI-015; icons/set.ts has the pictures). */
 /** Drag data type of a Toolbox library card (its standard). */
 export const TOOLBOX_MIME = "application/x-mcad-toolbox";
 
-const AI = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-const ASM_ICONS: Record<string, string> = {
-  insert: AI('<path d="M2.5 5.5 8 2.5l5.5 3v5L8 13.5l-5.5-3z"/><path d="M8 7v4M6 9h4"/>'),
-  newpart: AI('<path d="M2.5 5.5 8 2.5l5.5 3v5L8 13.5l-5.5-3z" stroke-dasharray="2 1.4"/><path d="M8 5.5v5M5.5 8h5"/>'),
-  fastener: AI('<path d="M5 2.5h6v3H5z"/><path d="M6.5 5.5v8M9.5 5.5v8M6.5 7.5l3 1M6.5 10l3 1"/>'),
-  mcmaster: AI('<path d="M2 3h2l1.6 7.5h6.4L13.5 5H5"/><circle cx="6.5" cy="13" r="1"/><circle cx="11" cy="13" r="1"/>'),
-  route: AI('<path d="M2 12.5h5a3 3 0 0 0 3-3v-3a3 3 0 0 1 3-3h1" stroke-width="2.2"/>'),
-  mate: AI('<path d="M2 10h5v4H2zM9 2h5v4H9z"/><path d="M7 10 9 6"/>'),
-  move: AI('<path d="M8 1.5v13M1.5 8h13M8 1.5 6.5 3M8 1.5 9.5 3M8 14.5 6.5 13M8 14.5 9.5 13M1.5 8 3 6.5M1.5 8 3 9.5M14.5 8 13 6.5M14.5 8 13 9.5"/>'),
-  fix: AI('<path d="M5 7V5a3 3 0 0 1 6 0v2"/><path d="M3.5 7h9v7h-9z"/>'),
-  pattern: AI('<path d="M2 5h3v3H2zM6.5 5h3v3h-3zM11 5h3v3h-3z"/><path d="M2 11h12" stroke-dasharray="2 1.5"/>'),
-  amirror: AI('<path d="M8 1.5v13" stroke-dasharray="2 1.5"/><path d="M6 4L2 6.5v4L6 12zM10 4l4 2.5v4L10 12z"/>'),
-  afeat: AI('<path d="M2 4h12v8H2z"/><circle cx="8" cy="8" r="2"/><path d="M8 1v3M8 12v3"/>'),
-  explode: AI('<path d="M6 6h4v4H6z"/><path d="M2 2l2.5 2.5M14 2l-2.5 2.5M2 14l2.5-2.5M14 14l-2.5-2.5"/>'),
-  motion: AI('<circle cx="8" cy="8" r="6"/><path d="M6.5 5.5v5l4-2.5z"/>'),
-  interfere: AI('<path d="M2 3h7v7H2zM7 6h7v7H7z"/><path d="M7 6h2v4H7z" fill="currentColor" fill-opacity=".35"/>'),
-  bom: AI('<path d="M3 2.5h10v11H3z"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/>'),
-  undo: AI('<path d="M5 3 2 6l3 3"/><path d="M2 6h7.5a4 4 0 0 1 0 8H7"/>'),
-  redo: AI('<path d="M11 3l3 3-3 3"/><path d="M14 6H6.5a4 4 0 0 0 0 8H9"/>'),
-  save: AI('<path d="M2.5 2.5h9l2 2v9h-11z"/><path d="M5 2.5v3.5h5V2.5M5 13.5v-4h6v4"/>'),
-  step: AI('<path d="M8 10V2.5M5 5.5l3-3 3 3"/><path d="M2.5 9.5v4h11v-4"/>'),
-};
+const ASM_ICONS: Record<string, string> = iconSet({
+  insert: "insert", newpart: "newpart", fastener: "fastener", route: "pipe", mate: "mate", move: "move", fix: "lock",
+  pattern: "pattern", amirror: "mirror", afeat: "afeat", explode: "explode", motion: "motion",
+  interfere: "interfere", bom: "bom", undo: "undo", redo: "redo", save: "save", step: "export", mcmaster: "buy",
+});
 
 /** True when two mates differ only in `value` (and it did change). */
 function onlyValue(a: Mate, b: Mate) {

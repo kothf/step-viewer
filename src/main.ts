@@ -3,6 +3,7 @@ import "./keyLayout";
 import "./userConfig";
 import { isSnapOf } from "./undoSnap";
 import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from "./sim/resultsFile";
+import { icon, iconVars, type IconName } from "./icons";
 import { MI, iconSlot, menuIcon } from "./menuIcons";
 import { rgbOf } from "./colorPick";
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
@@ -600,6 +601,7 @@ const gerber = new GerberView($("#gerber"), {
 const panels = initPanels($("#app"));
 initModals();
 initConfirmCorners();
+iconVars();
 // the desktop app opens files through a native dialog, so they keep their paths (Save goes back to them)
 const openPicker = () => {
   if (!isDesktop()) { $<HTMLInputElement>("#file-input").click(); return; }
@@ -2089,7 +2091,7 @@ function buildTree() {
     if (hasKids) row.setAttribute("aria-expanded", "true");
     row.tabIndex = depth === 0 ? 0 : -1;
     const sw = leafPart ? `<span class="swatch" aria-hidden="true" style="background:#${leafPart.baseColor.getHexString()}"></span>` : "";
-    row.innerHTML = `<span class="caret" aria-hidden="true">${hasKids ? "▾" : ""}</span><button class="eye" title="${esc(t("Show/hide"))}" aria-label="${esc(t("Show or hide {name}", { name: n.name }))}" tabindex="-1">●</button>${sw}<span class="nm" translate="no" title="${esc(n.name)}">${esc(n.name)}</span><span class="cnt">${count > 1 ? count : ""}</span>`;
+    row.innerHTML = `<span class="caret" aria-hidden="true">${hasKids ? "▾" : ""}</span><button class="eye" title="${esc(t("Show/hide"))}" aria-label="${esc(t("Show or hide {name}", { name: n.name }))}" tabindex="-1">${icon("show", 16)}</button>${sw}<span class="nm" translate="no" title="${esc(n.name)}">${esc(n.name)}</span><span class="cnt">${count > 1 ? count : ""}</span>`;
     el.appendChild(row);
     const kids = document.createElement("div");
     kids.className = "kids";
@@ -2140,7 +2142,7 @@ function refreshTreeVisibility() {
     const vis = ps.filter(p => p.visible).length;
     el.classList.toggle("hidden-part", vis === 0);
     const eye = el.querySelector(":scope > .row-n .eye") as HTMLElement;
-    eye.textContent = vis === 0 ? "○" : vis < ps.length ? "◐" : "●";
+    eye.innerHTML = icon(vis === 0 ? "hide" : vis < ps.length ? "fade" : "show", 16);
     el.classList.toggle("sel", n === state.selectedNode);
     el.querySelector(":scope > .row-n")!.setAttribute("aria-selected", String(n === state.selectedNode));
   }
@@ -2988,22 +2990,22 @@ function renderReadout() {
   box.querySelectorAll<HTMLElement>("[data-cmode]").forEach(b => b.addEventListener("click", () => setCircleMode(b.dataset.cmode as CircleMode | "custom")));
   box.querySelectorAll<HTMLSelectElement>("[data-amode]").forEach(el => el.addEventListener("change", () => setArcMode(Number(el.dataset.amode) as 0 | 1, el.value as CircleMode)));
   const acts = box.querySelector(".acts")!;
-  const add = (label: string, fn: () => void) => {
+  const add = (pic: IconName, label: string, fn: () => void) => {
     const b = document.createElement("button");
     b.className = "btn small";
-    b.textContent = t(label);
+    b.innerHTML = `${icon(pic, 16)} ${esc(t(label))}`;
     b.addEventListener("click", fn);
     acts.appendChild(b);
   };
   if (m === state.live) {
-    add("📌 Pin", pinLive);
+    add("pushpin", "Pin", pinLive);
     const e = state.selection;
-    if (e && !state.livePair && e.kind === "face" && e.face?.type === "plane") add("✂ Section here", () => addSectionFromFace(e));
-    if (e && !state.livePair) add("⬚ Whole part", () => showBody(e.part));
+    if (e && !state.livePair && e.kind === "face" && e.face?.type === "plane") add("section", "Section here", () => addSectionFromFace(e));
+    if (e && !state.livePair) add("bbox", "Whole part", () => showBody(e.part));
     const frame = e && !state.livePair ? csysFrom(e) : null;
-    if (frame) add("⌖ CSYS here", () => setCsys(frame));
+    if (frame) add("csys", "CSYS here", () => setCsys(frame));
   }
-  if (csys.active) add("⌖ Global CSYS", () => setCsys(null));
+  if (csys.active) add("csys", "Global CSYS", () => setCsys(null));
   box.hidden = false;
   placeReadout();
 }
@@ -3168,7 +3170,7 @@ function refreshMeasurements() {
       el.style.setProperty("--c", m.color);
       const title = `${i + 1}. ${f.title}` + (m.stale ? ` (${t("out of date")})` : "");
       el.innerHTML = `<span class="dot" aria-hidden="true"></span><button class="m-main" aria-pressed="${m.id === state.selectedMeasurement}" title="${esc(`${title}: ${f.value}`)}"><span class="t">${esc(title)}</span><span class="val">${esc(f.value)}</span></button>
-        <span class="acts"><input type="color" value="${m.color}" title="${t("Colour")}" aria-label="${t("Colour of measurement {n}", { n: i + 1 })}"><button title="${t("Show/hide")}" aria-label="${t(m.visible ? "Hide measurement {n}" : "Show measurement {n}", { n: i + 1 })}" aria-pressed="${m.visible}">${m.visible ? "👁" : "◌"}</button><button title="${t("Delete")}" aria-label="${t("Delete measurement {n}", { n: i + 1 })}">✕</button></span>`;
+        <span class="acts"><input type="color" value="${m.color}" title="${t("Colour")}" aria-label="${t("Colour of measurement {n}", { n: i + 1 })}"><button title="${t("Show/hide")}" aria-label="${t(m.visible ? "Hide measurement {n}" : "Show measurement {n}", { n: i + 1 })}" aria-pressed="${m.visible}">${icon(m.visible ? "show" : "hide", 16)}</button><button title="${t("Delete")}" aria-label="${t("Delete measurement {n}", { n: i + 1 })}">✕</button></span>`;
       el.querySelector(".m-main")!.addEventListener("click", () => { state.selectedMeasurement = m.id; refreshMeasurements(); });
       const [color, vis, del] = el.querySelectorAll<HTMLElement>(".acts input, .acts button");
       color.addEventListener("click", e => e.stopPropagation());
@@ -3671,11 +3673,11 @@ const sessionViews = new Map<string, NamedView[]>();
   hud.setAttribute("role", "group");
   hud.setAttribute("aria-label", t("View"));
   hud.hidden = true;
-  hud.innerHTML = `<div class="seg" role="group"><button type="button" data-hud="area" title="${t("Zoom to area")}" aria-label="${t("Zoom to area")}">⬚</button>`
-    + `<button type="button" data-hud="prev" title="${t("Previous view (Alt+Z)")}" aria-label="${t("Previous view (Alt+Z)")}">↶</button>`
-    + `<button type="button" data-hud="section" aria-pressed="false" title="${t("Section view")}" aria-label="${t("Section view")}">◫</button>`
+  hud.innerHTML = `<div class="seg" role="group"><button type="button" data-hud="area" title="${t("Zoom to area")}" aria-label="${t("Zoom to area")}">${icon("zoomArea")}</button>`
+    + `<button type="button" data-hud="prev" title="${t("Previous view (Alt+Z)")}" aria-label="${t("Previous view (Alt+Z)")}">${icon("prevView")}</button>`
+    + `<button type="button" data-hud="section" aria-pressed="false" title="${t("Section view")}" aria-label="${t("Section view")}">${icon("section")}</button>`
     // Lasso selection (FR-SEL-008 P2): while on, a left drag from empty space draws a lasso instead of a box.
-    + `<button type="button" data-hud="lasso" aria-pressed="${lassoMode()}" title="${t("Lasso selection: drag clockwise for what is wholly inside, anticlockwise for what it touches")}" aria-label="${t("Lasso selection")}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2.5c3.6 0 6 1.7 6 3.8S11.6 10 8 10 2 8.4 2 6.3 4.4 2.5 8 2.5zM4.6 9.2c-.9 1.3-.6 2.9.9 3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>`;
+    + `<button type="button" data-hud="lasso" aria-pressed="${lassoMode()}" title="${t("Lasso selection: drag clockwise for what is wholly inside, anticlockwise for what it touches")}" aria-label="${t("Lasso selection")}">${icon("lasso")}</button></div>`;
   hud.querySelector('[data-hud="lasso"]')!.addEventListener("click", e => { const b = e.currentTarget as HTMLElement, on = !lassoMode(); setLassoMode(on); b.setAttribute("aria-pressed", String(on)); b.classList.toggle("on", on); });
   hud.querySelector('[data-hud="lasso"]')!.classList.toggle("on", lassoMode());
   hud.querySelector('[data-hud="section"]')!.addEventListener("click", () => toggleSectionView());
@@ -3686,7 +3688,7 @@ const sessionViews = new Map<string, NamedView[]>();
     const seg = hud.querySelector(".seg")!;
     const btn = document.createElement("button");
     btn.type = "button"; btn.dataset.hud = "items"; btn.setAttribute("aria-haspopup", "true"); btn.setAttribute("aria-expanded", "false");
-    btn.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>▾`;
+    btn.innerHTML = `${icon("show")}▾`;
     seg.append(btn);
     const menu = document.createElement("div");
     menu.className = "hud-items"; menu.hidden = true; menu.setAttribute("role", "group");
@@ -4174,9 +4176,9 @@ function renderSections() {
     const g = section.active === sp ? section.gizmoMode : null;
     el.innerHTML = `<div class="hd"><input type="checkbox" ${sp.enabled ? "checked" : ""} title="Enable"><span>${esc(sp.label)}</span>
       <span class="spacer"></span>
-      <button class="btn tiny ${g === "translate" ? "on" : ""}" data-a="move" title="Show the drag arrows">↕</button>
-      <button class="btn tiny ${g === "rotate" ? "on" : ""}" data-a="rot" title="Rotate gizmo (drag the rings)">⟳</button>
-      <button class="btn tiny" data-a="flip" title="Flip the kept side">⇅</button>
+      <button class="btn tiny ${g === "translate" ? "on" : ""}" data-a="move" title="Show the drag arrows">${icon("move", 16)}</button>
+      <button class="btn tiny ${g === "rotate" ? "on" : ""}" data-a="rot" title="Rotate gizmo (drag the rings)">${icon("rotate", 16)}</button>
+      <button class="btn tiny" data-a="flip" title="Flip the kept side">${icon("flip", 16)}</button>
       <button class="btn tiny" data-a="del" title="Remove">✕</button></div>
       <div class="ctl"><input type="range" data-k="range" min="${lo}" max="${hi}" step="${(hi - lo) / 1000 || 0.001}" value="${sp.offset}">
       <input type="number" data-k="off" step="any" value="${(sp.offset / f).toFixed(4)}" title="${t("Offset along the normal ({u})", { u: units.current })}"></div>

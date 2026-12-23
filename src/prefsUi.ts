@@ -2,6 +2,7 @@
 // left, a search over all of them, the page on the right. OK stores, Cancel leaves everything as it was;
 // Reset page / Reset all fill the fields with the defaults (OK still stores them). Values live in prefs.ts
 // (localStorage) or, for language, theme, tips, units and decimals, behind the host.
+import { icon, type IconName } from "./icons";
 import { assistantPage, bindAssistant } from "./ai/settingsPage";
 import { t } from "./i18n";
 import { trapFocus } from "./ui";
@@ -57,20 +58,20 @@ const SK_COLOURS: [string, string, string][] = [
 type HostKey = "lang" | "theme" | "tips" | "units" | "decimals";
 const HOST_DEFAULTS: Record<HostKey, string> = { lang: "en", theme: "light", tips: "1", units: "mm", decimals: "" };
 
-const PAGES: [SettingsPage, string, string][] = [
-  ["general", "General", ""],
-  ["units", "Units", "M2 11h12M4 11V8M6 11V9M8 11V7M10 11V9M12 11V8"],
-  ["view", "View and selection", "M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"],
-  ["mouse", "Mouse", "M5 2.5h6v6a3 3 0 0 1-6 0zM8 2.5v3"],
-  ["keys", "Keyboard", "M1.5 4.5h13v7h-13zM4 7h.01M6.5 7h.01M9 7h.01M11.5 7h.01M5 9.5h6"],
-  ["modelling", "Modelling", "M3 5.5 8 3l5 2.5v5L8 13l-5-2.5zM3 5.5 8 8l5-2.5M8 8v5"],
-  ["sketch", "Sketch", "M2.5 13.5 12 4l1.5 1.5L4 15H2.5zM10.5 5.5l1.5 1.5"],
-  ["materials", "Materials", "M3 3.5h10v9H3zM3 6.5h10M3 9.5h10M6.5 3.5v9"],
-  ["drawings", "Drawings", "M2.5 2.5h11v11h-11zM8.5 10.5h5M8.5 10.5v3M4.5 4.5h4v4h-4z"],
-  ["assemblies", "Assemblies", "M2.5 2.5h5v5h-5zM8.5 8.5h5v5h-5zM7.5 5h3.5v3.5"],
-  ["analysis", "Analysis", "M2 13.5h12M3.5 11l3-4 3 2 4-6"],
-  ["assistant", "Assistant", "M8 1.5l1.4 3.6 3.6 1.4-3.6 1.4L8 11.5 6.6 7.9 3 6.5l3.6-1.4zM12.5 10.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"],
-  ["performance", "Performance", "M2.5 11.5a5.5 5.5 0 1 1 11 0M8 11.5l2.5-3.5M4.5 11.5h.01M11.5 11.5h.01"],
+const PAGES: [SettingsPage, string, IconName][] = [
+  ["general", "General", "settings"],
+  ["units", "Units", "units"],
+  ["view", "View and selection", "show"],
+  ["mouse", "Mouse", "mouse"],
+  ["keys", "Keyboard", "keyboard"],
+  ["modelling", "Modelling", "extrude"],
+  ["sketch", "Sketch", "sketch"],
+  ["materials", "Materials", "material"],
+  ["drawings", "Drawings", "drawing"],
+  ["assemblies", "Assemblies", "assembly"],
+  ["analysis", "Analysis", "results"],
+  ["assistant", "Assistant", "ai"],
+  ["performance", "Performance", "gauge"],
 ];
 
 /** A size in MB as shown: "500 MB", "2 GB". */
@@ -239,8 +240,6 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
         + `<span class="set-c"><button type="button" class="btn" data-a="matlibs">${esc(t("Open material libraries…"))}</button></span></div><ul class="set-libs" data-v="libs"></ul>`),
   };
 
-  const GEAR = `<svg viewBox="3 3 18 18" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M17.25 10.74L19.14 11.04L19.14 12.96L17.25 13.26L16.60 14.82L17.72 16.37L16.37 17.72L14.82 16.60L13.26 17.25L12.96 19.14L11.04 19.14L10.74 17.25L9.18 16.60L7.63 17.72L6.28 16.37L7.40 14.82L6.75 13.26L4.86 12.96L4.86 11.04L6.75 10.74L7.40 9.18L6.28 7.63L7.63 6.28L9.18 7.40L10.74 6.75L11.04 4.86L12.96 4.86L13.26 6.75L14.82 7.40L16.37 6.28L17.72 7.63L16.60 9.18Z"/><circle cx="12" cy="12" r="2.6"/></svg>`;
-  const icon = (d: string) => d ? `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>` : GEAR;
   dlg.innerHTML = `<div class="modal-head set-head"><h3 id="prefs-title">${esc(t("Settings"))}</h3>`
     + `<input type="search" id="set-q" class="set-q" placeholder="${esc(t("Search settings"))}" aria-label="${esc(t("Search settings"))}" autocomplete="off" />`
     + `<button type="button" class="icon" data-a="cancel" aria-label="${esc(t("Close"))}" title="${esc(t("Close (Esc)"))}">✕</button></div>`

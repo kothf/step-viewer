@@ -370,12 +370,12 @@ details > :last-child { margin-bottom: 12px; }
 .empty-start { display: flex; flex-direction: column; gap: 6px; }
 .empty-act { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 12px; text-align: left; font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
 .empty-act:hover { border-color: var(--accent); background: var(--accent-soft); }
-.empty-act svg { flex: none; width: 24px; height: 24px; fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.empty-act svg { flex: none; width: 30px; height: 30px; }
+.empty-act.primary svg { background: #fff; border-radius: 7px; box-shadow: 0 0 0 3px #fff; }
 .empty-act span { display: flex; flex-direction: column; min-width: 0; }
 .empty-act b { font-weight: 600; }
 .empty-act small { color: var(--muted); font-size: var(--fs-caption); }
 .empty-act.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: #fff; }
-.empty-act.primary svg { stroke: #fff; }
 .empty-act.primary small { color: rgba(255, 255, 255, 0.85); }
 .empty-act.primary:hover { filter: brightness(1.1); background: var(--accent-fill); }
 .empty-side { min-width: 0; }
@@ -757,12 +757,18 @@ input.drop-val { outline: 2px solid var(--accent) !important; background: var(--
 .mc-fly .mc-b { border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 3px; }
 .mc-caret { width: 24px; min-height: 24px; padding: 0; border: 1px solid transparent; border-radius: 0 7px 7px 0; background: none; color: var(--muted); font-size: 10px; cursor: pointer; }
 .mc-caret:hover, .mc-caret[aria-expanded=true] { background: var(--panel-2); border-color: var(--line); color: var(--text); }
-.mc-menu .mc-i { display: inline-grid; width: 18px; margin-right: 6px; vertical-align: -3px; }
+.mc-menu .mc-i { display: inline-grid; width: 18px; margin-right: 8px; vertical-align: -4px; }
 .mc-b { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 46px; padding: 4px 5px; border: 1px solid transparent; border-radius: 7px; background: none; cursor: pointer; color: var(--text); }
 .mc-b:hover:not(:disabled) { background: var(--panel-2); border-color: var(--line); }
 .mc-b.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
 .mc-b:disabled { opacity: .45; cursor: default; }
-.mc-i { display: grid; place-items: center; height: 16px; }
+.mc-i { display: grid; place-items: center; height: 24px; }
+/* 3D icons (src/icons): 24 px on command bars, 18 px in menus, trees and the quick bar. */
+svg.i3 { flex: none; display: inline-block; vertical-align: middle; }
+.mc-i > svg.i3 { width: 24px; height: 24px; }
+.mc-menu .mc-i, .file-menu .mc-i, .cm-quick .mc-i, .mc-cmdk .mc-i { height: 18px; }
+.mc-menu .mc-i > svg.i3, .file-menu .mc-i > svg.i3, .cm-quick .mc-i > svg.i3, .mc-cmdk .mc-i > svg.i3 { width: 18px; height: 18px; }
+:is(button, [role=menuitem]):is(:disabled, [aria-disabled="true"]) svg.i3 { filter: grayscale(.85); }
 .mc-l { font-size: 11px; white-space: nowrap; }
 .mc-line { display: flex; gap: 8px; align-items: center; }
 .mc-status:not(:empty), .mc-busy { pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 3px 9px; font-size: 12px; box-shadow: var(--shadow); }
@@ -773,9 +779,8 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 .mc-confirm { position: absolute; right: 132px; top: 10px; z-index: 4; display: flex; gap: 6px; }
 #viewport:has(.mc-confirm:not([hidden])) .mc-bar { right: 228px; }
 .mc-confirm button { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); box-shadow: var(--shadow); font-size: 20px; cursor: pointer; display: grid; place-items: center; }
-.mc-ok { color: #1f7a35; }
-.mc-cancel { color: var(--danger); }
-:root[data-theme="dark"] .mc-ok { color: #51cf66; }
+.mc-confirm :is(.mc-ok, .mc-cancel) { font-size: 0; background: var(--panel) var(--i3-ok) center / 26px no-repeat; }
+.mc-confirm .mc-cancel { background-image: var(--i3-cancel); }
 .mc-confirm button:hover { border-color: var(--accent); }
 #app.model .tool-hint { top: 88px; }
 #app.sketching .tool-hint, #app.sketching #snap-marker { display: none !important; }
@@ -830,6 +835,7 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 .ft-root { font-weight: 600; }
 .ft-group { margin-left: 14px; border-left: 1px solid var(--line); padding-left: 4px; margin-bottom: 4px; }
 .ft-ico { width: 18px; text-align: center; flex: none; color: var(--muted); }
+.ft-ico > svg.i3 { display: block; }
 .ft-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ft-err { color: var(--danger); }
 .ft-tools { display: none; gap: 2px; }
@@ -842,7 +848,7 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 #asm-tree .ft-vmates { background: var(--accent-soft); }
 #asm-tree .ft-row:not(:hover):not(.sel):not(:focus-within) .ft-tools > [data-a=hide]:not(.off) { color: var(--muted); }
 /* FR-HIS-013: hidden items have an outlined icon; parents of an absorbed sketch fold it with a twisty. */
-.ft-row.hid > .ft-ico { color: transparent; -webkit-text-stroke: 1px var(--muted); }
+.ft-row.hid > .ft-ico, .ft-row.sup > .ft-ico { opacity: .45; filter: grayscale(.8); }
 .ft-tools .ft-eye svg { display: block; margin: auto; }
 .ft-tools .ft-eye.off { color: var(--muted); }
 .ft-twist.icon { width: 14px; height: 18px; min-width: 0; padding: 0; margin-left: -4px; border: 0; background: none; font-size: 10px; color: var(--muted); flex: none; }
@@ -1040,9 +1046,9 @@ html.desktop .drw-right [data-a="help"] { display: none; }
 .pm-top h3 { flex: 1; }
 .pm-okc { display: flex; gap: 4px; }
 .pm-okc button { width: 30px; height: 28px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; font-size: 16px; display: grid; place-items: center; }
-.pm-okc .pm-ok { color: #1f7a35; }
-.pm-okc .pm-cancel { color: var(--danger); }
-:root[data-theme="dark"] .pm-okc .pm-ok { color: #51cf66; }
+/* The ✓ and ✕ signs are drawn as 3D icons. */
+.pm-okc .pm-ok, .pm-okc .pm-cancel { font-size: 0; background: var(--panel) var(--i3-ok) center / 20px no-repeat; }
+.pm-okc .pm-cancel { background-image: var(--i3-cancel); }
 .pm-okc button:hover { border-color: var(--accent); }
 .pm-group { min-width: 0; border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; padding: 4px 10px 8px; background: var(--panel); }
 .pm-group legend { font-size: 12px; font-weight: 600; padding: 0 4px; }
@@ -1321,7 +1327,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .nav-vname { flex: 1; min-width: 0; min-height: 30px; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
 .nav-pick button:hover, .nav-pick button:focus-visible { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); outline: none; }
 /* Keep visible pushpin in the feature panel (FR-UI-106): faded until pinned. */
-.pm-okc .pm-pin { font-size: 13px; filter: grayscale(1); opacity: .55; }
+.pm-okc .pm-pin { filter: grayscale(1); opacity: .55; }
 .pm-okc .pm-pin.on { filter: none; opacity: 1; background: var(--accent-soft); border-color: var(--accent); }
 .pm-okc .pm-pin:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* What's wrong (FR-HIS-022): the error count opens a list of failing features above the tree. */
@@ -1407,7 +1413,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 /* ---------- Command bar (FRS 13.2, FR-UI-010..013): the buttons of the selected tab, the tabs below them ---------- */
 .cm { grid-area: cm; position: relative; display: flex; flex-direction: column; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; }
 .cm[hidden] { display: none; }
-.cm-body { display: flex; align-items: stretch; min-height: 48px; /* one height for every tab set, so the view does not jump between a part and its sketch */ padding: 3px 8px 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.cm-body { display: flex; align-items: stretch; min-height: 60px; /* one height for every tab set, so the view does not jump between a part and its sketch */ padding: 3px 8px 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .cm-pane { display: flex; align-items: stretch; gap: 2px; flex: none; }
 .cm-pane[hidden] { display: none !important; }
 .cm .mc-tools { flex-wrap: nowrap; background: none; border: 0; border-radius: 0; box-shadow: none; padding: 0; max-width: none; }
@@ -2344,3 +2350,6 @@ dl.pm-kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
 .ai-btn[data-state="busy"] .ai-dot { background: #1c7ed6; animation: ai-pulse 1s ease-in-out infinite; }
 @keyframes ai-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .ai-btn[data-state="busy"] .ai-dot { animation: none; } }
+
+/* the view bar over the model is narrow beside the view cube */
+#hud svg.i3 { width: 16px; height: 16px; }

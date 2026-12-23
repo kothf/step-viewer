@@ -1267,7 +1267,7 @@ try {
       layer: document.querySelector("#g-layers .g-name b")?.textContent, stats: document.querySelector("#g-stats .k")?.textContent, doc: document.querySelector("#doc-status").getAttribute("aria-label"),
     }));
     check(en.lang === "en" && en.btn === "EN" && en.open === "File" && tip1.shown && /Tip/.test(tip1.text) && tip1.btns === 2, `i18n: English by default, first-use tip on the first board (${JSON.stringify([en, tip1.text.slice(0, 30)])})`);
-    check(ru.lang === "ru" && ru.btn === "RU" && ru.label.startsWith("RU") && ru.open === "Файл" && ru.layers === "Слои" && ru.tool === "✦ Умное" && /Медь|Контур|Сверловка|Маска|Шелкография/.test(ru.layer) && ru.stats === "Плата" && /Состояние/.test(ru.doc),
+    check(ru.lang === "ru" && ru.btn === "RU" && ru.label.startsWith("RU") && ru.open === "Файл" && ru.layers === "Слои" && ru.tool.trim() === "Умное" && /Медь|Контур|Сверловка|Маска|Шелкография/.test(ru.layer) && ru.stats === "Плата" && /Состояние/.test(ru.doc),
       `i18n: RU switches header, panels, layer names and stats at once (${JSON.stringify(ru)})`);
     // Results and the empty measurement list in Russian, then a scan for anything left in English.
     await pg.evaluate(() => {
@@ -10222,7 +10222,7 @@ try {
       const m = window.__sv.motion;
       m.pause(); m.time = 0; m.frames = [];
       m.play();
-      const waiting = document.querySelector("#motion [data-mo=play]")?.textContent;
+      const waiting = document.querySelector("#motion [data-mo=play] svg.i3")?.dataset.i3;
       const t0 = performance.now();
       while (!m.playing && performance.now() - t0 < 60000) await new Promise(r => setTimeout(r, 20));
       const played = m.playing, n = m.frames.length;
@@ -10232,7 +10232,7 @@ try {
       await new Promise(r => setTimeout(r, 200));
       return { waiting, played, n, want: Math.round(m.study.duration * m.study.fps) + 1, cancelled: !m.playing && !m.calculating, span: !!document.querySelector("#motion [data-mo=calc]") };
     });
-    check(calc.played && calc.n >= calc.want && calc.waiting === "⏸" && calc.cancelled && calc.span, `motion 1.330: Play solves the study's frames first, with progress, then plays; Play again cancels (${JSON.stringify(calc)})`);
+    check(calc.played && calc.n >= calc.want && calc.waiting === "pause" && calc.cancelled && calc.span, `motion 1.330: Play solves the study's frames first, with progress, then plays; Play again cancels (${JSON.stringify(calc)})`);
     await mp.evaluate(() => window.__sv.motion.seek(0.5));
     // Motor profiles from its panel: Distance 180° over the study (half way at 2.5 s), Data points 0 → 90° in 1 s.
     const setP = (sel, v) => mp.evaluate(([sel, v]) => { const el = document.querySelector(`#motion ${sel}`); el.value = v; el.dispatchEvent(new Event("change", { bubbles: true })); }, [sel, v]);
@@ -14291,8 +14291,8 @@ try {
       return { folder: document.querySelector('#mc-tree .ft-row[data-id="folder:cutlist"]')?.textContent, rows: [...document.querySelectorAll('#mc-tree .ft-row[data-id^="cut:"] .ft-name')].map(e => e.textContent), tris: hl.reduce((n, o) => n + o.geometry.getAttribute("position").count / 3, 0), faces: window.__sv.model.last().bodies.map(b => b.faces) };
     });
     check(/Cut list \(2\)/.test(ct.folder ?? "") && JSON.stringify(ct.rows) === '["Top rail × 650 mm (2)","SHS 50x50x4 × 450 mm (2)"]' && ct.tris > 0 && ct.faces.every(n => n > 0), `weldments: Cut list folder in the tree highlights an item's bodies (${JSON.stringify(ct)})`);
-    const icons = await mp.evaluate(() => [...document.querySelectorAll("#mc-tree .ft-row[data-i] .ft-ico")].map(e => e.textContent));
-    check(icons.includes("⌗") && icons.every(x => x && x !== "undefined"), `weldments: every feature row has an icon (${JSON.stringify(icons)})`);
+    const icons = await mp.evaluate(() => [...document.querySelectorAll("#mc-tree .ft-row[data-i] .ft-ico")].map(e => e.querySelector("svg.i3")?.dataset.i3 ?? ""));
+    check(icons.includes("member") && icons.every(Boolean), `weldments: every feature row has an icon (${JSON.stringify(icons)})`);
     // Sub-weldments: Create sub-weldment on a cut list item puts it in a folder of its own; one body of the other item added
     // to it splits that item (1 + 1); the dialog heads the sub-weldment's rows; Dissolve puts everything back.
     const menuPick = async (sel, label) => {
@@ -20319,7 +20319,7 @@ try {
     await fp.click("#sim-pm .pm-ok");
     await fp.waitForTimeout(300);
     const tools = await fp.evaluate(() => [...document.querySelectorAll("#sim-tools [data-s]")].map(b => b.dataset.s));
-    const icons = await fp.evaluate(() => [...document.querySelectorAll("#sim-tools .mc-i")].filter(i => !i.textContent.trim() || /undefined/.test(i.textContent)).map(i => i.closest("[data-s]")?.dataset.s));
+    const icons = await fp.evaluate(() => [...document.querySelectorAll("#sim-tools .mc-i")].filter(i => !i.querySelector("svg.i3")).map(i => i.closest("[data-s]")?.dataset.s));
     await fp.click('#sim-tools [data-s="fan"]');
     await fp.waitForTimeout(200);
     const fresh = await fp.evaluate(() => ({ film: document.querySelector('#sim-pm [data-k="film"]')?.value, speed: document.querySelector('#sim-pm [data-q="speed"]')?.value, flow: document.querySelector('#sim-pm [data-k="flow"]')?.value }));
@@ -24548,6 +24548,34 @@ return res.maxDisplacement;`);
     const part = await look();
     check(!start.header && start.top === 0 && !step.header && step.row && step.styles && !part.header && part.row && part.styles && !errs.length,
       `desktop row 1.1027: no header row in the desktop app; panels, Display and Assistant in the row of tabs, display styles over the model (${JSON.stringify({ start, step, part, errs })})`);
+    await ctx.close();
+  }
+
+  // ---------- 3D icons: every command and tree row shows a picture that is in the page's sprite ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    const errs = [];
+    dp.on("pageerror", e => errs.push(e.message));
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    const raw = await dp.evaluate(() => document.querySelectorAll("i3").length);
+    await dp.evaluate(() => void window.__sv.modeller.newPart("Icons"));
+    await dp.waitForFunction(() => document.querySelector("#app").classList.contains("model") && document.querySelector("#mc-tree .ft-row"), null, { timeout: 60000 });
+    const seen = [];
+    for (const b of await dp.$$("#cm .cm-tabs button")) {
+      if (!(await b.isVisible())) continue;
+      await b.click();
+      await dp.waitForTimeout(150);
+      seen.push(await dp.evaluate(() => {
+        const els = [...document.querySelectorAll(".cm-pane:not([hidden]) .mc-b, .cm-pane:not([hidden]) #tools button, #mc-tree .ft-row:not(.ft-folder):not(.ft-bodies)")];
+        const shown = s => { const u = s.querySelector("use"); return u ? !!document.querySelector(u.getAttribute("href"))?.childElementCount : s.childElementCount > 0; };
+        const bare = els.filter(e => ![...e.querySelectorAll("svg.i3")].some(shown)).map(e => e.dataset.c ?? e.dataset.id ?? e.textContent.trim());
+        return { n: els.length, bare, h: document.querySelector("#cm").offsetHeight };
+      }));
+    }
+    check(raw === 0 && seen.length >= 6 && seen.every(s => s.n > 5 && !s.bare.length && s.h === seen[0].h) && !errs.length,
+      `3D icons: every command on every tab and every tree row has its picture, and the bar keeps one height (${JSON.stringify({ raw, seen, errs })})`);
     await ctx.close();
   }
 

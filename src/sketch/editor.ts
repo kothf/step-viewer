@@ -33,7 +33,7 @@ import { ellDist, earcDist, ellLocal, ellOf, ellParam, ellPt, ellPts, ellSweep, 
 import { textBox, textKey, textOutline, textPolys } from "./text";
 import { inPolygon, textPath } from "./profile";
 import { sketchRegions } from "./regions";
-import { relIcon } from "./relIcons";
+import { relIcon, relPic } from "./relIcons";
 import { quadCorners, perimeterCircle, type PerimItem } from "./shapes";
 import { conicBezier, conicShoulder, entBezier, eqBezier, hasControl, parabolaFrom, rhoAt, styleBezier, type CurveEq } from "./conic";
 import { DEFAULT_SNAPS, SNAP_KINDS, arcCurve, intersections, perpendicularFoot, quadrants, tangentPoints, type SnapCurve, type SnapKind } from "./snaps";
@@ -753,8 +753,8 @@ export class SketchEditor {
 
   /** Add relation rows for the selection (FR-SK-054): the relations valid for it, then Merge points when it can. */
   relationRows(): [string, () => void, string?][] {
-    const rows: [string, () => void, string?][] = this.validRelations().map(k => [t(REL_NAME[k]), () => this.addRelation(k), relIcon(k)]);
-    if (this.canMerge()) rows.push([t("Merge points"), () => this.mergePoints(), relIcon("merge")]);
+    const rows: [string, () => void, string?][] = this.validRelations().map(k => [t(REL_NAME[k]), () => this.addRelation(k), relPic(k)]);
+    if (this.canMerge()) rows.push([t("Merge points"), () => this.mergePoints(), relPic("merge")]);
     return rows;
   }
 

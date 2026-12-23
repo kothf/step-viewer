@@ -1,6 +1,7 @@
 // Shared UI building blocks: toasts, modal dialogs (focus trap, Esc, backdrop),
 // collapsible side panels, bottom-sheet navigation on phones, tabs, busy buttons
 // and empty states. Used by both the 3D view (main.ts) and the PCB view (gerber/panel.ts).
+import { icon, type IconName } from "./icons";
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -327,15 +328,11 @@ export async function busy<T>(btn: HTMLElement | null, work: () => T | Promise<T
 
 // ---------- empty states ----------
 
-const ICONS = {
-  ruler: `<svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true"><path d="M6 34 34 6l8 8-28 28z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M13 27l3 3M18 22l4 4M23 17l3 3M28 12l4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`,
-  layers: `<svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true"><path d="M24 8 42 17 24 26 6 17z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M6 25l18 9 18-9M6 33l18 9 18-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" opacity=".6"/></svg>`,
-  model: `<svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true"><path d="M24 5 41 15v18L24 43 7 33V15z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M24 5v38M7 15l17 10 17-10" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".6"/></svg>`,
-};
+const ICONS = { ruler: "measure", layers: "layers", model: "body" } satisfies Record<string, IconName>;
 
 /** Illustration, short description and one call-to-action button. */
 export function emptyState(host: HTMLElement, o: { icon: keyof typeof ICONS; title: string; text: string; cta: string; action: () => void }) {
-  host.innerHTML = `<div class="empty-state">${ICONS[o.icon]}<h3>${esc(o.title)}</h3><p>${esc(o.text)}</p><button class="btn primary">${esc(o.cta)}</button></div>`;
+  host.innerHTML = `<div class="empty-state">${icon(ICONS[o.icon], 48)}<h3>${esc(o.title)}</h3><p>${esc(o.text)}</p><button class="btn primary">${esc(o.cta)}</button></div>`;
   host.querySelector("button")!.addEventListener("click", o.action);
 }
 

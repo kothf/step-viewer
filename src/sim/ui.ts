@@ -2,6 +2,7 @@
 // support and load panels with face picking), Solve with progress, and the result plot on the model.
 // The study lives in `PartDoc.studies` (undo steps like any edit); results are view-only and go out of
 // date when the model, the material or the study changes.
+import { iconSet } from "../icons";
 import { askFiles } from "../pickFile";
 import { getPref, studyDefaults } from "../prefs";
 import { airBalance, type AirBalance } from "./airBalance";
@@ -205,7 +206,19 @@ const LOADS: LoadType[] = ["force", "pressure", "moment", "torque", "bearing", "
 const MORE: Record<"sup" | "load" | "cool", string[]> = { sup: ["dirs", "elastic", "disp"], load: ["torque", "bearing", "remote", "hydro", "centrifugal", "temperature", "flowp"], cool: ["radx", "chassis", "insul"] };
 const FLY_TITLE: Record<string, string> = { sup: "More supports", load: "More loads", cool: "More cooling conditions" };
 const TOPO_TIP = "New topology study: a lighter shape for this part under its supports and loads";
-const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", newbuckling: "⌇", newtopology: "◇", keep: "▣", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", newtunnel: "⇉", fromthermal: "℃", wind: "↠", tzoom: "▭", fluid: "◍", wallheat: "♨", inflow: "⇥", invel: "⇥", fanin: "✣", vent: "▦", air: "◌", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ", flowp: "⤋", porous: "⁘", rotor: "⟲" };
+const ICON: Record<string, string> = iconSet({
+  spot: "spot", weld: "weld", connector: "connector", mass: "mass", newmodal: "modal", newbuckling: "buckling",
+  newtopology: "topology", keep: "keep", new: "new", mat: "material", fixed: "fixed", sliding: "sliding",
+  hinge: "hinge", dirs: "dirs", elastic: "elastic", disp: "disp", centrifugal: "centrifugal", torque: "torque",
+  bearing: "bearing", hydro: "hydro", remote: "remote", refine: "refine", force: "force", pressure: "pressure",
+  moment: "moment", gravity: "gravity", solve: "play", stop: "stop", results: "results", report: "report",
+  probe: "probe", "mode-structural": "study", "mode-thermal": "thermal", "mode-flow": "flow", newflow: "new",
+  newtunnel: "tunnel", fromthermal: "thermal", wind: "wind", tzoom: "fit", fluid: "fluid", wallheat: "wallheat",
+  inflow: "inflow", invel: "wind", fanin: "fan", vent: "vent", air: "air", region: "region", newthermal: "new",
+  ambient: "ambient", heat: "heat", vheat: "vheat", pkgheat: "pkgheat", hflux: "hflux", temp: "temp", conv: "conv",
+  fan: "fan", rad: "rad", radx: "radx", chassis: "chassis", insul: "insul", transient: "transient",
+  temperature: "temp", flowp: "flowp", porous: "porous", rotor: "rotor",
+});
 /** A forced air condition's speed, m/s (from the fan when it has one). */
 const forcedSpeed = (f: ForcedAir) => (f.fan ? fanSpeed(f.fan.q, f.fan.a) : f.speed);
 /** The flow direction's label (+X…−Z), or the nearest. */

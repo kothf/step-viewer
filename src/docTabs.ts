@@ -2,6 +2,7 @@
 // at the bottom of the window, as in other CAD apps. Only one document is live at a time; the others are parked
 // with their undo history (`park`) and come back on a click (`resume`). A drawing is shown over the 3D view,
 // so while a drawing tab is active the 3D document under it stays live (`under`).
+import { icon, type IconName } from "./icons";
 import { t } from "./i18n";
 import { confirmModal } from "./ui";
 
@@ -49,14 +50,7 @@ export interface ExtraTab {
   hide(): void;
 }
 
-const VAULT_ICON = '<path d="M2.5 3h11v10h-11z M8 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4 M3.5 13v1 M12.5 13v1"/>';
-
-const ICON: Record<DocKind, string> = {
-  part: '<path d="M8 2l5 3v6l-5 3-5-3V5z M8 8l5-3 M8 8v6 M8 8L3 5"/>',
-  asm: '<path d="M2 5l4-2 4 2v4l-4 2-4-2z M10 7l4 2v4l-4 2-4-2v-2"/>',
-  drawing: '<path d="M3 2h7l3 3v9H3z M10 2v3h3 M5 9h6 M5 11.5h4"/>',
-  model: '<path d="M2 4h12v9H2z M2 7h12 M6 7v6"/>',
-};
+const ICON: Record<DocKind, IconName> = { part: "part", asm: "assembly", drawing: "drawing", model: "model" };
 const KIND: Record<DocKind, string> = { part: "Part", asm: "Assembly", drawing: "Drawing", model: "Model" };
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
@@ -246,7 +240,7 @@ export class DocTabs {
     const extra = ex ? (() => {
       const name = ex.label();
       return `<div class="dt dt-extra${exOn ? " on" : ""}"><button type="button" class="dt-b" data-dt="@extra"${exOn ? ' aria-current="page"' : ""} title="${esc(name)}">`
-        + `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">${VAULT_ICON}</svg>`
+        + icon("vault", 16)
         + `<span class="dt-l">${esc(name)}</span></button>`
         + `<button type="button" class="dt-x" data-dtx="@extra" aria-label="${esc(t("Close {name}", { name }))}" title="${esc(t("Close {name}", { name }))}">×</button></div>`;
     })() : "";
@@ -256,7 +250,7 @@ export class DocTabs {
       const dirty = this.host.dirty(tab);
       return `<div class="dt${on ? " on" : ""}${tab === this.under ? " under" : ""}">`
         + `<button type="button" class="dt-b" data-dt="${tab.id}"${on ? ' aria-current="page"' : ""} title="${esc(`${t(KIND[tab.kind])}: ${name}`)}">`
-        + `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">${ICON[tab.kind]}</svg>`
+        + icon(ICON[tab.kind], 16)
         + `<span class="dt-l" translate="no">${esc(name)}</span>${dirty ? '<span class="dt-dirty" aria-hidden="true">•</span>' : ""}</button>`
         + `<button type="button" class="dt-x" data-dtx="${tab.id}" aria-label="${esc(t("Close {name}", { name }))}" title="${esc(t("Close {name}", { name }))}">×</button></div>`;
     }).join("");

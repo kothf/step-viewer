@@ -2,6 +2,7 @@
 // The package's own surfaces are drawn in colour in place of the matched bodies, which stay in the scene for
 // picking, measuring and sections. One map per model file (by its file key), kept while the tab is parked.
 // With "Colour the model's faces" (FR-TMAP-002) the bodies' own triangles take the nearest package point's colour instead.
+import { iconSet } from "../icons";
 import * as THREE from "three";
 import { cmTab, onCmTab } from "../commandBar";
 import { lang, onLangChange, t } from "../i18n";
@@ -124,22 +125,11 @@ const setting = (v: string) => (SETTING_LABEL[v] ? t(SETTING_LABEL[v]) : v);
 const PALETTE_LABEL: Record<PaletteName, string> = { heat: "Heat colours", rainbow: "Rainbow", grey: "Grey" };
 const PATH_LABEL: Record<string, string> = { board: "board", air: "air", heatsink: "heatsink", chassis: "chassis" };
 const KIND_LABEL: Record<string, string> = { body: "body", case: "case", junction: "junction", bulb: "bulb" };
-const ICON: Record<string, string> = {
-  simulate: `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.2v9.6L12.5 8z"/></svg>`,
-  map: `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 9.6V3a1.5 1.5 0 0 1 3 0v6.6a3 3 0 1 1-3 0z"/><path d="M8 6v5"/><circle cx="8" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>`,
-  flip: `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.5h11l-2-3h-7zM2.5 10.5h11l-2 3h-7z"/><path d="M8 7v2"/></svg>`,
-  labels: `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3h8l3 3-3 3h-8z"/><path d="M5 13.5h6"/><circle cx="5" cy="6" r=".8" fill="currentColor" stroke="none"/></svg>`,
-  probe: `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="3.2"/><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3"/></svg>`,
-  parts: `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>`,
-  add: `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v10M3 8h10"/></svg>`,
-  remove: `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>`,
-  isolate: `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="6" height="6" rx="1" fill="currentColor" stroke="none"/><path d="M2 5V2h3M11 2h3v3M14 11v3h-3M5 14H2v-3" opacity=".6"/></svg>`,
-  pcbview: `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="1.2"/><path d="M2 9.5c2-2 4 1 6-1s4-3 6-1"/><path d="M5 5.5h2"/></svg>`,
-  gerber: `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="1.2"/><path d="M5 5.5h3l2 2v3"/><circle cx="5" cy="5.5" r=".9" fill="currentColor" stroke="none"/><circle cx="10" cy="10.5" r=".9" fill="currentColor" stroke="none"/></svg>`,
-  png: `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="6" cy="6.5" r="1.2"/><path d="M2.5 12l4-4 3 3 2-2 2.5 2.5"/></svg>`,
-  report: `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 1.8h5.5L12.5 5v9.2H4z"/><path d="M9.5 1.8V5h3M6 8h4.5M6 10.5h4.5M6 13h2.5"/></svg>`,
-  csv: `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8M5 7l3 3 3-3M3 13.5h10"/></svg>`,
-};
+const ICON: Record<string, string> = iconSet({
+  simulate: "play", map: "thmap", flip: "flipSides", labels: "labels", probe: "probe", parts: "tree", add: "add",
+  remove: "delete", isolate: "isolate", pcbview: "pcbview", gerber: "layers", png: "picture", report: "report",
+  csv: "csv",
+});
 
 /** Reads a package from its files in a worker (the error is a `ThermalError`). */
 export function readPackageInWorker(files: Map<string, Uint8Array>, name: string, field?: string): Promise<ThermalPackage> {
