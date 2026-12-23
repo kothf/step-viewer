@@ -13,7 +13,7 @@ times of model work (edit, undo, build) are compared.
 
 Pass numbers were set before any fix was written.
 
-First run (2026-12-23, 1.1019.0): A1–A5, B1–B4, C1, C3–C5 at 500 and 2000 components, E1–E3, F2 (part and assembly), G1–G3 pass after the fixes of 1.1019.0. Before them B2 grew by the body's size per step (a 4 MB body: 180 → 912 MB after 200 edits) and B4 failed (a rename on a 5 MB multi-body STEP part took 7.8 s; now about 0.4 s). Not in the runner yet: B5, C2, D1–D3, F1, F3.
+First run (2026-12-23, 1.1020.0): A1–A5, B1–B4, C1, C3–C5 at 500 and 2000 components, E1–E3, F2 (part and assembly), G1–G3 pass after the fixes of 1.1020.0. Before them B2 grew by the body's size per step (a 4 MB body: 180 → 912 MB after 200 edits) and B4 failed (a rename on a 5 MB multi-body STEP part took 7.8 s; now about 0.4 s). Not in the runner yet: B5, C2, D1–D3, F1, F3.
 
 ## A. Long part session
 

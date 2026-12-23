@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1019.0] - 2026-12-23
+## [1.1020.0] - 2026-12-23
 
 ### Fixed
 
@@ -15,6 +15,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Test list for long work on big projects (`docs/long-work-tests.md`) and its hands-on runner `tests/human/longwork.mjs`: hundreds of edits, undo and redo of all of them, assemblies of 500 and 2000 parts, several open documents and repeated open and close, with the memory measured as it goes.
+
+## [1.1019.0] - 2026-12-23
+
+### Fixed
+
+- The list of unsaved work on the start screen named an unsaved drawing like its part ("Recover Part1" twice): an assembly or drawing that has no file yet now shows its kind's extension ("Recover Part1.mcaddrw").
 
 ## [1.1018.0] - 2026-12-23
 
@@ -7327,7 +7333,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1019.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1020.0...HEAD
+[1.1020.0]: https://github.com/kothf/step-viewer/compare/v1.1019.0...v1.1020.0
 [1.1019.0]: https://github.com/kothf/step-viewer/compare/v1.1018.0...v1.1019.0
 [1.1018.0]: https://github.com/kothf/step-viewer/compare/v1.1017.0...v1.1018.0
 [1.1017.0]: https://github.com/kothf/step-viewer/compare/v1.1016.0...v1.1017.0
