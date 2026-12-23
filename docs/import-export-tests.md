@@ -131,12 +131,25 @@ Each row: what is checked, what must hold, and what to change when it does not.
 
 ## Known, not fixed yet
 
-- SLDPRT CTC 02: 4 faces (two spline faces closed in one direction, two fillets along intersection curves) still
-  have no area: volume 4.7 % light, with a warning. CTC 03 is 0.16 % light against the STEP with every surface
-  within 0.07 mm of it; the cause is not found.
-- The McMaster fasteners in the NIST box assembly are SLDPRT files whose X_T stream embeds its own schema
-  (`schema.unknown_base_type` in `native/xt-core`): they are not read (the assembly opens with 4 of 8 parts and a
-  warning). Reading them needs the embedded schema decoded in xt-core.
+Looked at again after 1.1022.0 (K-cutprofile passes: 182,571.44 mm³ against 182,570.30, 6e-6):
+
+- SLDPRT CTC 02, volume 4.7 % light, with a warning. Cause: the four rolling-ball fillets that run all the way
+  round a boss along an intersection curve or an ellipse (near x = ±250 mm). Their blend surface is built as an
+  OCCT pipe of the radius round the spine, and round such a spine the pipe neither closes nor trims to the two
+  faces' loops, so two faces have no area and two read negative. The fillets round the boss at x = 0 come out
+  right. Healing the faces (ShapeFix, seam edges on the ring faces) made the volume worse, not better. A fix means
+  building these closed blends from the two faces they join (a real rolling-ball blend, or the pipe cut to the
+  contact curves): about one to two days.
+- SLDPRT CTC 03, 0.16 % light against the NIST STEP: not a reader fault. All 139 faces are there and each face's
+  area is within about 2 mm² of the STEP's; the box differs by about 6 µm and the two NIST STEP files of this part
+  differ from each other by 0.056 % in volume. The SLDPRT is a remodel whose sizes differ by microns.
+- The catalogue fasteners in the NIST box assembly (four SLDPRT files, a vendor's downloads) are not read; the
+  assembly opens with 4 of 8 parts and a warning. Three carry an embedded schema change of node type 184, the last
+  type of the 13006 base schema, whose field layout no public source gives: `native/xt-core` refuses to guess it
+  (`schema.unknown_base_type`). The nut's stream names node type 2879, above the embedded schema's own maximum
+  (`node.invalid_type`). Their other streams hold only one-face sheet bodies, not the parts. Reading them needs the
+  layout of type 184 found from such files and checked against parts whose geometry is known: several days, and
+  only these vendor files are known to need it.
 - The desktop app's native reader (`native/occt-import/main.cpp`) has the same volume and area changes; it is built
   in CI only.
 

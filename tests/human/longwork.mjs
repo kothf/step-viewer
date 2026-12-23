@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync, existsSync } from "node:fs";
 import { open, snap, check, idle, results, OUT, finish, makeBlock, openFiles, saveModel } from "./lib.mjs";
 import { num } from "./funclib.mjs";
 
-const ONLY = (process.env.ONLY ?? "ABCEFG").toUpperCase();
+const ONLY = (process.env.ONLY ?? "AB5C2D3EFG").toUpperCase();
 const N = +(process.env.N ?? 120);
 const BIG = process.env.BIG ?? "/mnt/project-files/improvements/bigasm";
 const PLATE = process.env.PLATE ?? "/tmp/lw/large/big-many.step";
@@ -228,6 +228,177 @@ async function sectionF() {
   await finish(browser, pg);
 }
 
+/** A component's row menu item, through a right-click on its tree row. */
+async function compMenu(pg, id, item) {
+  const row = pg.locator(`#asm-tree .ft-row[data-id="${id}"]`);
+  await row.scrollIntoViewIfNeeded();
+  await row.click({ button: "right" });
+  await pg.locator("#asm-menu [role=menuitem]", { hasText: item }).first().click();
+  await idle(pg);
+}
+/** The OS colour picker cannot be driven: answer it with a colour, as a person picking one would. */
+const colourPicker = (pg, hex) => pg.evaluate(h => {
+  const old = HTMLInputElement.prototype.click;
+  HTMLInputElement.prototype.click = function () {
+    if (this.type !== "color") return old.call(this);
+    HTMLInputElement.prototype.click = old;
+    this.value = h; this.dispatchEvent(new Event("change"));
+  };
+}, hex);
+async function waitAsm(pg) {
+  await pg.waitForFunction(() => window.__sv.asm?.active && window.__sv.asm.doc?.components?.length > 0 && window.__sv.viewer.parts?.length > 0, null, { timeout: 900000 });
+  await idle(pg);
+}
+
+/** B5: a part made from STEP, saved, closed and opened again. */
+async function sectionB5() {
+  if (!existsSync(PLATE)) return;
+  const { browser, pg } = await open("lw-b5");
+  await openFiles(pg, [PLATE]);
+  await pg.waitForFunction(() => window.__sv.viewer.parts?.length > 0, null, { timeout: 300000 });
+  await idle(pg);
+  await pg.click("#file-btn");
+  await pg.click('#file-menu [data-f="part-model"]');
+  await pg.waitForFunction(() => window.__sv.model.store?.doc?.features?.some(f => f.type === "import") && window.__sv.model.last(), null, { timeout: 300000 });
+  await idle(pg);
+  for (let i = 0; i < 5; i++) {
+    const fid = await pg.evaluate(() => window.__sv.model.store.doc.features.find(f => f.type === "import").id);
+    await pg.locator(`#mc-tree .ft-row[data-id="${fid}"]`).click();
+    await pg.keyboard.press("F2");
+    await pg.locator("#mc-tree input.ft-ren").fill(`Kept ${i}`); await pg.keyboard.press("Enter");
+    await idle(pg);
+  }
+  const before = await partJson(pg), vol = await pg.evaluate(() => window.__sv.model.last().props.volume);
+  const file = await saveModel(pg, `${OUT}/lw-saved`, "Imported plate");
+  const clean = await pg.evaluate(() => !window.__sv.model.store.dirty);
+  // Save as… names the part after its file: compare with the document as saved.
+  const saved = await partJson(pg);
+  await pg.click("#file-btn"); await pg.click('#file-menu [data-f="close-all"]');
+  await pg.waitForTimeout(800);
+  if (await pg.isVisible("dialog[open] [data-a=ok]")) await pg.click("dialog[open] [data-a=ok]");
+  await pg.waitForFunction(() => !window.__sv.model.store || !window.__sv.modeller.active, null, { timeout: 30000 });
+  await openFiles(pg, [file]);
+  await pg.waitForFunction(() => window.__sv.modeller.active && window.__sv.model.last()?.props, null, { timeout: 300000 });
+  await idle(pg);
+  const after = await partJson(pg), vol2 = await pg.evaluate(() => window.__sv.model.last().props.volume);
+  const st = await pg.evaluate(() => ({ undo: window.__sv.model.store.canUndo, dirty: window.__sv.model.store.dirty }));
+  const strip = j => { const d = JSON.parse(j); for (const f of d.features) if (f.brep) f.brep = f.brep.length; return d; };
+  const diffs = [];
+  const walk = (a, b, path) => { if (JSON.stringify(a) === JSON.stringify(b)) return; if (a && b && typeof a === "object" && typeof b === "object") { for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) walk(a[k], b[k], `${path}.${k}`); } else diffs.push(`${path}: ${JSON.stringify(a)} → ${JSON.stringify(b)}`); };
+  walk(strip(saved), strip(after), "doc");
+  const ba = JSON.parse(saved).features.map(f => f.brep).filter(Boolean), bb = JSON.parse(after).features.map(f => f.brep).filter(Boolean);
+  const firstAt = (x, y) => { for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return i; return -1; };
+  const at = firstAt(saved, after), bodiesSame = ba.length === bb.length && ba.every((x, i) => x === bb[i]);
+  note(`B5 bodies equal: ${ba.every((x, i) => x === bb[i])}; first different character at ${at}: ${JSON.stringify(saved.slice(Math.max(0, at - 60), at + 60))} → ${JSON.stringify(after.slice(Math.max(0, at - 60), at + 60))}`);
+  note(`B5 differences after reopening: ${diffs.slice(0, 8).join("; ") || "none"}`);
+  const btn = await pg.evaluate(() => { const b = document.querySelector('#mc-quick [data-c="undo"]'); return b ? b.disabled || b.getAttribute("aria-disabled") === "true" : null; });
+  // The file keeps its keys in its own order: compare values, and the bodies character for character.
+  check("B5", clean && diffs.length === 0 && bodiesSame && Math.abs(vol2 - vol) < 1e-6 * vol && !st.undo && !st.dirty && btn,
+    "save, close and reopen a part made from STEP: same document and volume, Undo off", { clean, same: diffs.length === 0 && bodiesSame, renamed: JSON.parse(saved).name, lens: [saved.length, after.length], vol: [vol, vol2], ...st, undoOff: btn }, await snap(pg, "b5"));
+  await finish(browser, pg);
+}
+
+/** C2: colour, transparency and suppression from the tree, each one step, undone and redone. */
+async function sectionC2() {
+  const { browser, pg } = await open("lw-c2", "&nolight");
+  await openFiles(pg, [`${BIG}/big-a.mcadasm`]);
+  await waitAsm(pg);
+  const start = await asmJson(pg);
+  const ids = await pg.evaluate(() => window.__sv.asm.doc.components.slice(0, 60).map(c => c.id));
+  let steps = 0;
+  for (let i = 0; i < 10; i++) { await colourPicker(pg, i % 2 ? "#cc3322" : "#2255cc"); await compMenu(pg, ids[i], "Component colour"); steps++; }
+  for (let i = 10; i < 20; i++) { await compMenu(pg, ids[i], "Suppress"); steps++; }
+  for (let i = 20; i < 25; i++) { await compMenu(pg, ids[i], "Change transparency"); steps++; }
+  const d = await pg.evaluate(() => { const c = window.__sv.asm.doc.components; return { col: c.filter(x => x.color).length, sup: c.filter(x => x.suppressed).length, op: c.filter(x => x.opacity !== undefined && x.opacity < 1).length }; });
+  const shown = await pg.evaluate(() => window.__sv.viewer.parts.length);
+  const last = await asmJson(pg);
+  check("C2", d.col === 10 && d.sup === 10 && d.op === 5 && pg.errors.length === 0, "10 colours, 10 suppressions and 5 transparencies from the tree", { ...d, shown, errors: pg.errors.slice(0, 3) }, await snap(pg, "c2"));
+  for (let i = 0; i < steps; i++) { await key(pg, "Control+z"); await idle(pg); }
+  const back = await asmJson(pg);
+  for (let i = 0; i < steps; i++) { await key(pg, "Control+y"); await idle(pg); }
+  const fwd = await asmJson(pg);
+  check("C2b", back === start && fwd === last, "each of the 25 is one undo step: undo all and redo all come back byte for byte", { back: back === start, fwd: fwd === last }, await snap(pg, "c2b"));
+  await finish(browser, pg);
+}
+
+/** D: an assembly of imported STEP parts (Insert component), 40 steps, undo and redo, memory. */
+async function sectionD() {
+  const tf = "node_modules/occt-import-js/test/testfiles/cax-if";
+  const files = ["as1-oc-214.stp", "dm1-oc-214.stp", "as1-tu-203.stp", "as1_pe_203.stp"].map(f => `${process.cwd()}/${tf}/${f}`);
+  const { browser, pg } = await open("lw-d", "&nolight");
+  await pg.click("#file-btn"); await pg.click('#file-menu [data-f="new-asm"]');
+  await pg.waitForFunction(() => window.__sv.asm?.active && window.__sv.asm.doc);
+  for (const f of files) {
+    const n = await pg.evaluate(() => window.__sv.asm.doc.components.length);
+    const fc = pg.waitForEvent("filechooser", { timeout: 20000 });
+    await pg.click('#asm-tools [data-ac="insert"]');
+    if (await pg.locator("#asm-menu [role=menuitem]", { hasText: "Browse" }).count()) await pg.locator("#asm-menu [role=menuitem]", { hasText: "Browse" }).click();
+    await (await fc).setFiles(f);
+    await pg.waitForFunction(k => window.__sv.asm.doc.components.length > k, n, { timeout: 300000 });
+    // a click in the view places the component where it was inserted
+    if (await pg.evaluate(() => !!window.__sv.asm.placing)) { const b = await pg.locator("#viewport canvas").first().boundingBox(); await pg.mouse.click(b.x + b.width / 2, b.y + b.height / 2); }
+    await idle(pg);
+  }
+  await pg.waitForTimeout(1500); await idle(pg);
+  const docMB = (await asmJson(pg)).length / 1e6, h0 = await heap(pg), start = await asmJson(pg);
+  const ids = await pg.evaluate(() => window.__sv.asm.doc.components.map(c => c.id));
+  const parts = await pg.evaluate(() => Object.values(window.__sv.asm.doc.parts).filter(p => p.doc?.features?.some(f => f.type === "import")).length);
+  note(`D ${ids.length} components of imported parts, document ${docMB.toFixed(2)} MB, heap ${h0} MB`);
+  const N = 40;
+  for (let i = 0; i < N; i++) {
+    const id = ids[i % ids.length], row = pg.locator(`#asm-tree .ft-row[data-id="${id}"]`);
+    await row.hover(); await row.locator('[data-a="hide"]').click(); await idle(pg);
+  }
+  check("D1", ids.length === files.length && parts === files.length && pg.errors.length === 0, `${N} steps on an assembly of ${files.length} imported STEP parts`, { comps: ids.length, imported: parts, errors: pg.errors.slice(0, 3) }, await snap(pg, "d1"));
+  const h1 = await heap(pg), hist = await pg.evaluate(() => window.__sv.asm.historySize());
+  check("D2", h1 - h0 < 3 * docMB + 20 && hist.long < 1.5 * docMB * 1e6, "the steps keep one copy of the imported bodies", { before: h0, after: h1, docMB: +docMB.toFixed(2), history: hist, rss: rss() });
+  const last = await asmJson(pg);
+  for (let i = 0; i < N; i++) { await key(pg, "Control+z"); await idle(pg); }
+  const back = await asmJson(pg);
+  for (let i = 0; i < N; i++) { await key(pg, "Control+y"); await idle(pg); }
+  const fwd = await asmJson(pg);
+  check("D3", back === start && fwd === last, "undo all and redo all on it, byte for byte", { back: back === start, fwd: fwd === last }, await snap(pg, "d3"));
+  await finish(browser, pg);
+}
+
+/** F1: big-a saved after a session of hides, closed and opened from the saved file. F3: Close all asks for the unsaved part. */
+async function sectionF13() {
+  const { browser, pg } = await open("lw-f1", "&nolight");
+  await openFiles(pg, [`${BIG}/big-a.mcadasm`]);
+  await waitAsm(pg);
+  const ids = await pg.evaluate(() => window.__sv.asm.doc.components.slice(0, 30).map(c => c.id));
+  for (const id of ids.slice(0, 20)) { const row = pg.locator(`#asm-tree .ft-row[data-id="${id}"]`); await row.scrollIntoViewIfNeeded(); await row.hover(); await row.locator('[data-a="hide"]').click(); await idle(pg); }
+  for (let i = 0; i < 5; i++) { await key(pg, "Control+z"); await idle(pg); }
+  const want = await pg.evaluate(() => window.__sv.asm.doc.components.map(c => [c.id, !!c.hidden, c.tf.map(x => +x.toFixed(6)).join()]));
+  const file = await saveModel(pg, `${OUT}/lw-saved`, "Big A after a session");
+  await pg.click("#file-btn"); await pg.click('#file-menu [data-f="close-all"]');
+  await pg.waitForTimeout(800);
+  const asked = await pg.isVisible("dialog[open] [data-a=ok]");
+  if (asked) await pg.click("dialog[open] [data-a=ok]");
+  await pg.waitForFunction(() => !window.__sv.asm?.active, null, { timeout: 60000 });
+  await openFiles(pg, [file]);
+  await waitAsm(pg);
+  const got = await pg.evaluate(() => window.__sv.asm.doc.components.map(c => [c.id, !!c.hidden, c.tf.map(x => +x.toFixed(6)).join()]));
+  check("F1", JSON.stringify(got) === JSON.stringify(want) && !asked && pg.errors.length === 0, "the saved assembly opens with the same components, placements and hidden ones; closing it saved asked nothing",
+    { comps: got.length, hidden: got.filter(x => x[1]).length, same: JSON.stringify(got) === JSON.stringify(want), asked, errors: pg.errors.slice(0, 3) }, await snap(pg, "f1"));
+  // F3: one unsaved part beside the saved assembly
+  await makeBlock(pg, 40, 30, 10);
+  await editDepth(pg, 14);
+  const tabs0 = await pg.$$eval("#doc-tabs [data-dt]", els => els.filter(e => !e.dataset.dt.startsWith("@")).length);
+  await pg.click("#file-btn"); await pg.click('#file-menu [data-f="close-all"]');
+  await pg.waitForSelector("dialog[open] [data-a=cancel]", { timeout: 15000 });
+  const text = await pg.locator("dialog[open]").innerText();
+  await snap(pg, "f3-ask");
+  await pg.click("dialog[open] [data-a=cancel]");
+  await pg.waitForTimeout(800); await idle(pg);
+  const again = await pg.isVisible("dialog[open]");
+  const tabs1 = await pg.$$eval("#doc-tabs [data-dt]", els => els.filter(e => !e.dataset.dt.startsWith("@")).length);
+  const st = await pg.evaluate(() => ({ live: window.__sv.modeller.active, undo: window.__sv.model.store?.canUndo, label: window.__sv.model.store?.undoLabel, dirty: window.__sv.model.store?.dirty }));
+  check("F3", /unsaved changes/.test(text) && !again && tabs1 >= 1 && st.live && st.undo && st.dirty, "Close all asks once for the unsaved part; Cancel keeps it open with its undo history",
+    { text: text.split("\n")[0], tabs: [tabs0, tabs1], ...st }, await snap(pg, "f3"));
+  await finish(browser, pg);
+}
+
 async function sectionG() {
   const { browser, pg } = await open("lw-g", "&nolight&nocache");
   const heaps = [], rs = [], times = [];
@@ -254,6 +425,10 @@ async function sectionG() {
 try {
   if (ONLY.includes("A")) await sectionA();
   if (ONLY.includes("B")) await sectionB();
+  if (ONLY.includes("5")) await sectionB5();
+  if (ONLY.includes("2")) await sectionC2();
+  if (ONLY.includes("D")) await sectionD();
+  if (ONLY.includes("3")) await sectionF13();
   if (ONLY.includes("C")) { await sectionC("big-a", "C", 40); if (!process.env.NOBIG) await sectionC("big-b", "C6", 30); }
   if (ONLY.includes("E")) await sectionE();
   if (ONLY.includes("F")) await sectionF();
