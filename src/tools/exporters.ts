@@ -124,7 +124,13 @@ export async function exportMesh(v: Viewer, format: "stl" | "obj" | "glb" | "3mf
   } else if (format === "obj") {
     download(new Blob([new OBJExporter().parse(scene)], { type: "text/plain" }), `${baseName}.obj`);
   } else {
-    const glb = (await new GLTFExporter().parseAsync(scene, { binary: true })) as ArrayBuffer;
+    // glTF lengths are metres: written in millimetres, a 200 mm part came into web and AR viewers 200 m long
+    // (import tests 2026-12-23). Opening a .glb here scales it back (meshLoad.ts).
+    const root = new THREE.Group();
+    root.scale.setScalar(0.001);
+    root.add(scene);
+    root.updateMatrixWorld(true);
+    const glb = (await new GLTFExporter().parseAsync(root, { binary: true })) as ArrayBuffer;
     download(new Blob([glb], { type: "model/gltf-binary" }), `${baseName}.glb`);
   }
   return tris;

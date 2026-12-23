@@ -10,7 +10,7 @@
 // 9 MB and would slow every type check down.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { massOf, memoOf } from "./memo";
+import { exactArea, massOf, memoOf } from "./memo";
 import { covOfTensor, type Sym } from "../tools/inertia";
 
 export type V3 = [number, number, number];
@@ -61,6 +61,8 @@ export interface PartPatch {
   inertia?: Sym;
   faces?: (FacePatch | null)[];
   edges?: (EdgePatch | null)[];
+  /** The shape holds no solid (loose faces, shells, a file's supplemental geometry): it has no volume. */
+  sheet?: boolean;
 }
 
 const P = (p: any): V3 => [p.X(), p.Y(), p.Z()];
@@ -131,14 +133,23 @@ export class Kernel {
         this.root = shape;
         this.enumerateShape(shape, "", null);
       } else {
-        const doc = new oc.Handle_TDocStd_Document_2(new oc.TDocStd_Document(new oc.TCollection_ExtendedString_2("XmlXCAF", false)));
-        oc.XCAFDoc_DocumentTool.SetLengthUnit_2(doc, 1, oc.UnitsMethods_LengthUnit.UnitsMethods_LengthUnit_Millimeter);
-        const reader = ext === "igs" || ext === "iges" ? new oc.IGESCAFControl_Reader_1() : new oc.STEPCAFControl_Reader_1();
-        reader.SetColorMode(true);
-        reader.SetNameMode(true);
-        if (reader.ReadFile(path) !== oc.IFSelect_ReturnStatus.IFSelect_RetDone) throw new Error("Could not read the file");
-        const ok = ext === "igs" || ext === "iges" ? reader.Transfer(doc, new oc.Message_ProgressRange_1()) : reader.Transfer_1(doc, new oc.Message_ProgressRange_1());
-        if (!ok) throw new Error("Could not transfer the file");
+        const iges = ext === "igs" || ext === "iges";
+        const read = (plain: boolean) => {
+          const doc = new oc.Handle_TDocStd_Document_2(new oc.TDocStd_Document(new oc.TCollection_ExtendedString_2("XmlXCAF", false)));
+          oc.XCAFDoc_DocumentTool.SetLengthUnit_2(doc, 1, oc.UnitsMethods_LengthUnit.UnitsMethods_LengthUnit_Millimeter);
+          const reader = iges ? new oc.IGESCAFControl_Reader_1() : new oc.STEPCAFControl_Reader_1();
+          reader.SetColorMode(true);
+          reader.SetNameMode(true);
+          // Semantic PMI, validation properties and saved views are not used here, and OpenCASCADE 7.6 throws
+          // while transferring some AP242 edition 3 PMI (NIST STC 07, import tests 2026-12-23): read without them.
+          if (plain && !iges) { reader.SetGDTMode(false); reader.SetPropsMode(false); reader.SetViewMode(false); }
+          if (reader.ReadFile(path) !== oc.IFSelect_ReturnStatus.IFSelect_RetDone) throw new Error("Could not read the file");
+          const ok = iges ? reader.Transfer(doc, new oc.Message_ProgressRange_1()) : reader.Transfer_1(doc, new oc.Message_ProgressRange_1());
+          if (!ok) throw new Error("Could not transfer the file");
+          return doc;
+        };
+        let doc;
+        try { doc = read(false); } catch (err) { if (iges || err instanceof Error) throw err; doc = read(true); }
         this.doc = doc;
         const main = doc.get().Main();
         this.shapeTool = oc.XCAFDoc_DocumentTool.ShapeTool(main).get();
@@ -149,6 +160,42 @@ export class Kernel {
       try { oc.FS.unlink(path); } catch { /* already gone */ }
     }
     return this.meshes.map(m => m.faces.length);
+  }
+
+  /**
+   * The meshes of the last `load` in occt-import-js's result format (face ranges in `brep_faces`), meshed with a chord
+   * deviation of `ratio` × the model's box diagonal and `ang` radians. For a file occt-import-js cannot read (it
+   * throws while transferring AP242 edition 3 PMI): the import then shows these, and `exact` matches them.
+   */
+  tessellate(ratio: number, ang: number) {
+    const oc = this.oc;
+    const box = new oc.Bnd_Box_1();
+    for (const m of this.meshes) oc.BRepBndLib.Add(m.shape, box, false);
+    const lo = box.CornerMin(), hi = box.CornerMax();
+    const diag = box.IsVoid() ? 1 : Math.hypot(hi.X() - lo.X(), hi.Y() - lo.Y(), hi.Z() - lo.Z());
+    const lin = Math.max(ratio * diag, 1e-4);
+    const meshes = this.meshes.map(m => {
+      new oc.BRepMesh_IncrementalMesh_2(m.shape, lin, false, Math.max(ang, 0.005), false);
+      const pos: number[] = [], idx: number[] = [], faces: { first: number; last: number; color: number[] | null }[] = [];
+      for (const face of m.faces) {
+        const first = idx.length / 3;
+        const loc = new oc.TopLoc_Location_1();
+        const h = oc.BRep_Tool.Triangulation(face, loc, 0);
+        if (!h.IsNull()) {
+          const tri = h.get(), trsf = loc.Transformation(), base = pos.length / 3;
+          for (let i = 1; i <= tri.NbNodes(); i++) { const p = tri.Node(i).Transformed(trsf); pos.push(p.X(), p.Y(), p.Z()); }
+          const rev = face.Orientation_1() === oc.TopAbs_Orientation.TopAbs_REVERSED;
+          for (let t = 1; t <= tri.NbTriangles(); t++) {
+            const T = tri.Triangle(t), a = T.Value(1) - 1, b = T.Value(2) - 1, c = T.Value(3) - 1;
+            if (rev) idx.push(base + b, base + a, base + c); else idx.push(base + a, base + b, base + c);
+          }
+        }
+        // a face with no triangles keeps its place (an empty range), so face j stays face j
+        faces.push({ first, last: idx.length / 3 - 1, color: null });
+      }
+      return { name: m.name || "Part", color: m.color, attributes: { position: { array: new Float32Array(pos) } }, index: { array: new Uint32Array(idx) }, brep_faces: faces };
+    });
+    return { meshes, root: { name: "", meshes: meshes.map((_, i) => i), children: [] } };
   }
 
   private isFree(label: any) {
@@ -287,10 +334,9 @@ export class Kernel {
     // The faces' areas add up to the part's; integrate the whole shape only when a face failed.
     if (faces.every(f => f)) out.area = faces.reduce((s, f) => s + f!.area, 0);
     else {
-      const props = new oc.GProp_GProps_1();
-      oc.BRepGProp.SurfaceProperties_1(m.shape, props, false, false);
-      out.area = props.Mass();
+      out.area = exactArea(oc, m.shape);
     }
+    if (!m.solid) out.sheet = true;
     if (m.solid && this.allSolid(m.shape)) {
       const mass = massOf(oc, m.shape), vol = mass.volume;
       if (vol !== 0) {
@@ -314,9 +360,7 @@ export class Kernel {
   private face(face: any): FacePatch | null {
     const oc = this.oc;
     try {
-      const props = new oc.GProp_GProps_1();
-      oc.BRepGProp.SurfaceProperties_1(face, props, false, false);
-      const out: FacePatch = { area: props.Mass() };
+      const out: FacePatch = { area: exactArea(oc, face) };
       const s = new oc.BRepAdaptor_Surface_2(face, true);
       const T = oc.GeomAbs_SurfaceType;
       const t = s.GetType();

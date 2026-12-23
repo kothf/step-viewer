@@ -17559,6 +17559,56 @@ try {
     await ctx.close();
   }
 
+  // --- import accuracy (1.1017.0, docs/import-export-tests.md): spline faces measured to 1e-7, surfaces have no
+  // volume, a STEP of facets only opens. Reference values from OpenCASCADE's adaptive integration. ---
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const ip = await ctx.newPage();
+    ip.on("pageerror", e => errors.push(e.message));
+    ip.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await ip.goto(`${origin}/index.html?debug&nocache`);
+    await ip.waitForFunction(() => window.__sv);
+    const read = async (file, exact = true) => {
+      await ip.setInputFiles("#file-input", file);
+      const stem = file.split("/").pop().replace(/\.\w+$/, "");
+      await ip.waitForFunction(s => document.title.startsWith(s) && window.__sv.viewer.parts.length > 0, stem, { timeout: 120000 });
+      if (exact) await ip.waitForFunction(() => ["ready", "error"].includes(document.querySelector("#st-kernel").dataset.state), null, { timeout: 120000 });
+      return ip.evaluate(() => ({ parts: window.__sv.viewer.parts.map(p => ({ v: p.data.volume, a: p.data.area, exact: !!p.data.exact, closed: p.data.closed })), t: window.__sv.timings() }));
+    };
+    // as1: B-spline nuts read 7e-5 heavy by the quick integration; dm1: threaded bolts, area 0.1 % large and 160 s to open
+    const as1 = await read(join(fixtures, "cax-if/as1-oc-214.stp"));
+    const dm1 = await read(join(fixtures, "cax-if/dm1-id-214.stp"));
+    const sum = (ps, k) => ps.reduce((a, p) => a + p[k], 0);
+    const rel = (a, b) => Math.abs(a - b) / b;
+    check(rel(sum(as1.parts, "v"), 764518.0282016) < 1e-9 && rel(sum(dm1.parts, "v"), 109159.914028) < 1e-8 && rel(sum(dm1.parts, "a"), 31841.39262713) < 1e-7 && dm1.t.exact < 30000,
+      `import 1.1017: spline faces' volume and area as OpenCASCADE's adaptive integration (as1 ${sum(as1.parts, "v").toFixed(4)} mm³, dm1 ${sum(dm1.parts, "v").toFixed(4)} mm³ ${sum(dm1.parts, "a").toFixed(4)} mm²), exact values of dm1 in ${(dm1.t.exact / 1000).toFixed(1)} s`);
+    const shell = await read(resolve("tests/fixtures/step/block-and-sheet.stp"));
+    const vols = shell.parts.map(p => +p.v.toFixed(6)).sort((a, b) => a - b);
+    check(shell.parts.length === 2 && vols[0] === 0 && near(vols[1], 1000, 1e-9) && shell.parts.every(p => p.exact),
+      `import 1.1017: a loose face beside a solid is shown with no volume, the solid with its own (${JSON.stringify(vols)})`);
+    const tess = await read(resolve("tests/fixtures/step/tess-cube.stp"));
+    check(tess.parts.length === 1 && near(tess.parts[0].v, 1000, 1e-6) && near(tess.parts[0].a, 600, 1e-6) && tess.parts[0].closed && tess.t.tessellated === 1,
+      `import 1.1017: a STEP holding only tessellated faces opens as a closed part (${tess.parts[0]?.v} mm³, ${tess.parts[0]?.a} mm²)`);
+    // glTF is in metres: the 10 mm cube is written 0.01 long and opens again at 10 mm
+    await ip.click("#file-btn");
+    await ip.click("#file-menu [data-f=export]");
+    await ip.waitForSelector("#export-dlg[open]");
+    await ip.check("#export-dlg input[value=glb]");
+    const [dl] = await Promise.all([ip.waitForEvent("download"), ip.click("#export-dlg [data-a=ok]")]);
+    const glb = (await import("node:fs")).readFileSync(await dl.path()), jl = glb.readUInt32LE(12), json = JSON.parse(glb.subarray(20, 20 + jl).toString());
+    // the position accessors' extent (min/max are required for POSITION), scaled by any node scale above them
+    const pos = new Set(json.meshes.flatMap(m => m.primitives.map(p => p.attributes.POSITION)));
+    const scale = (json.nodes ?? []).reduce((a, n) => a * (n.scale?.[0] ?? n.matrix?.[0] ?? 1), 1);
+    const maxX = scale * Math.max(...[...pos].map(i => json.accessors[i].max[0] - json.accessors[i].min[0]));
+    await ip.setInputFiles("#file-input", { name: "tess-back.glb", mimeType: "model/gltf-binary", buffer: glb });
+    await ip.waitForFunction(() => document.title.startsWith("tess-back") && window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    const back = await ip.evaluate(() => ({ parts: window.__sv.viewer.parts.map(p => ({ v: p.data.volume })) }));
+    const bsize = await ip.evaluate(() => { const p = window.__sv.viewer.parts[0].data; return p.bboxMax.map((x, k) => x - p.bboxMin[k]); });
+    check(maxX < 0.0101 && maxX > 0.0099 && back.parts.length === 1 && near(back.parts[0].v, 1000, 1e-3) && bsize.every(x => near(x, 10, 1e-6)),
+      `import 1.1017: GLB written in metres (${maxX} m across) opens again as the 10 mm cube (${back.parts[0]?.v?.toFixed(3)} mm³, ${bsize.map(x => x.toFixed(3))})`);
+    await ctx.close();
+  }
+
   // --- Buckling study (1.936.0): a 20 × 20 × 200 steel bar held at one end and pushed on the other with 10 kN.
   // Euler, fixed-free: P = π² E I / (4 L²) = π² · 210 000 · 13 333 / 160 000 = 172.7 kN, so the lowest load factor is 17.3. ---
   if (inShard(7)) {
