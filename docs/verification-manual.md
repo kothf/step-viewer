@@ -26,7 +26,7 @@ held to, its reference, the settings used, the result, the margin and how to run
 | Analysis | What is checked | Typical agreement | Weakest point |
 | --- | --- | --- | --- |
 | Structural, parts | 3 engine parts against CalculiX; beams, plates, Lamé, thermal stress in closed form | displacement within 1.8 %, peak stress within 1.5 % | stress at sharp inside corners grows with every pass (true singularity) |
-| Structural, assemblies | bonded lap, post, pin, heated lap against CalculiX; bolts, welds, connectors in closed form | within 1.4 % (static and modes); contact and friction within 1 % | a thin part bearing on a small area reads up to 10 % soft |
+| Structural, assemblies | bonded lap, post, pin, heated lap, rigid part, large deflection and plasticity against CalculiX, also at the app's 3 passes; buckling of joined bodies; bolts, welds, connectors in closed form | within 1.4 % at 6 passes, displacement within 1.2 % at 3 passes; nonlinear within 1.2 %; contact and friction within 1 % | a thin part bearing on a small area reads up to 10 % soft; peak stress in a thin plate up to 6 % high at 3 passes |
 | Modal | cantilever, free plate benchmark, assemblies against CalculiX | frequencies within 1.4 % | — |
 | Thermal, steady | fins, cylinders, slabs in closed form; heatsink and boards against CalculiX | 0.01 to 0.1 % in closed form; hottest body within 4 % (3 passes), 3 % (6 passes) | thin boards at default passes run a few per cent cool |
 | Thermal, transient | lumped bodies, Fourier slabs | within 2 % of the rise | — |
@@ -84,6 +84,12 @@ held to, its reference, the settings used, the result, the margin and how to run
 | VM-S38 | Upper block pressed and pushed while the lower block is held at one end only (it bends under the shear) | settles, no error | slip spreads from the most loaded places; 60 % of the face slips at 0.1 μN | | pass | CI `sim-friction.test.ts` |
 | VM-S39 | Buckling: fixed-free square column under an end push, degrees 2 to 4; the same column pulled | Euler π² E I / (4 L²) | lowest load factor 11.07, 10.85, 10.82 against 10.80; a pull gives no positive factor | | pass (3 %) | CI `sim-buckling.test.ts` |
 | VM-S40 | Fatigue: S-N curves and mean stress on hand values (steel estimate 0.9 Sut / 0.5 Sut, EN 1993-1-9 category 71, a typed table; Goodman, Gerber) | Shigley's Mechanical Engineering Design 11th ed. 6-7, 6-8, 6-12; EN 1993-1-9 7.1 | lives and factors equal to the formulas (1e-9); in the app 217,000 against 216,882 cycles at the stress shown | | pass | CI `sim-fatigue.test.ts`, hands-on `fatigue.mjs` |
+| VM-S41 | Lap, post, pin, heated lap at the app's own level (3 passes, stop at 2 %) | CalculiX as VM-S24 to S27 | largest displacement −0.32, −0.84, −1.13, +1.18 %; peaks steel −0.04 %, aluminium +5.1 %, +4.3 % (thin plate and bore) | | pass (displacement 2 %); aluminium peaks: limit (5 %) | `simvalasm.bench.ts` with `SIMVAL_PASSES=3 SIMVAL_TOL=2`, 1.1023.0 |
+| VM-S42 | Lap joint with the aluminium plate rigid | CalculiX `*RIGID BODY` | steel end −0.23 %, field 0.23 %, peak −0.04 % | | pass (3 %) | `simvalasm.bench.ts lap-rigid`, 3 passes |
+| VM-S43 | Lap joint pushed down 600 N, large deflection (tip 14 % of the length) | CalculiX `NLGEOM`, dead load | tip −0.29 % (23.255 vs 23.323 mm); small deflection gives 23.59 | | pass (3 %) | `simvalasm.bench.ts lap-large`, 3 passes |
+| VM-S44 | Lap joint pushed down 2.5 kN, large deflection (tip about a third of the length) | CalculiX `NLGEOM` | BEND | | BENDV | `simvalasm.bench.ts lap-bend`, 3 passes |
+| VM-S45 | Aluminium post (yield 150 MPa, tangent 700 MPa) bonded on a steel plate, 2.5 kN sideways: the foot yields | CalculiX `*PLASTIC`, linear hardening | top −1.12 % (0.3728 vs 0.3770 mm), field 1.32 %, peak −0.02 %; full load in 8 steps, 414 s in node | | pass (5 %) | `simvalasm.bench.ts post-plastic`, 3 passes; CI `sim-nlround.test.ts` |
+| VM-S46 | Buckling of a column of two bonded bodies: steel + steel, steel + aluminium | Euler; stepped cantilever tan(k₁a)·tan(k₂b) = k₂/k₁ | 10.803 vs 10.795; 7.675 vs 7.682 | | pass (3 %) | CI `sim-buckling-asm.test.ts` |
 
 Reactions balance the applied loads to 1e-7 % in every CalculiX case.
 
@@ -196,6 +202,8 @@ Hottest body, difference of its rise above ambient. Default = 3 passes.
 - **Stress at sharp inside corners** grows with every pass; it is a true singularity. The app marks such peaks and
   bases the safety factor on the highest real peak.
 - **Thin boards at the default 3 passes** run up to 4 % cool on the hottest part; 6 passes bring it within 3 %.
+- **Peak stress at 3 passes in thin plates of an assembly** reads up to 6 % high (aluminium plate of the lap joint
+  +5.1 %, VM-S41); displacements are within 1.2 %. 6 passes bring the peaks within 1.4 %.
 - **Three passes on stiff, complex parts** can leave displacement 5 % low; the app reports the energy change and says
   when it is above 2 %.
 - **Solve together** (flow + thermal): the flow's wall heat is about 14 % above the part's at convergence on small
@@ -207,7 +215,8 @@ Hottest body, difference of its rise above ambient. Default = 3 passes.
 npm run test:unit                                   # every CI case
 apt install calculix-ccx gmsh && pip install gmsh   # reference solvers, offline
 node bench/run.mjs bench/simval.bench.ts <parts folder> <work folder>
-node bench/run.mjs bench/simvalasm.bench.ts <work folder> [case]
+node bench/run.mjs bench/simvalasm.bench.ts <work folder> [case]  # SIMVAL_PASSES=3 SIMVAL_TOL=2 = the app's level
+python3 bench/contactref.py <work> && node bench/run.mjs bench/contactcheck.bench.ts <work> "" 3
 node bench/run.mjs bench/thval.bench.ts <work folder> [case]
 node bench/run.mjs bench/flownaca.bench.ts           # NACA=2412 NACA_A=0,4,8
 node bench/run.mjs bench/flowplane.bench.ts          # Cessna 172, PL_A, PL_LEVEL
