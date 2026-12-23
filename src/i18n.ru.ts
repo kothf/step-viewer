@@ -9617,4 +9617,5 @@ export const RU: Record<string, string> = {
   "Crank angles must rise from point to point and span less than one turn.": "Углы кривошипа должны расти от точки к точке и укладываться в один оборот.",
   "Give the coupler angle at two points or more.": "Задайте угол шатуна хотя бы в двух точках.",
   "Mates found their faces again: {names}": "Сопряжения снова нашли свои грани: {names}",
+  "Annotations found their model edges again: {n} ({kinds})": "Обозначения снова нашли свои рёбра модели: {n} ({kinds})",
 };

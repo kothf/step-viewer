@@ -22,6 +22,7 @@ import { NO_FAST_LINES } from "../kernel/drawing";
 import type { ModelSnap } from "./drawing.worker";
 import { BREAK_GAP, composeSheet, fromSheet, HATCH_PATTERNS, hatchOf, inPoly, nextLetter, polyBox, placement, toSheet, viewBody, viewPrims, viewRect, type Placement } from "./compose";
 import { DrawingStore, newSheet, uid } from "./doc";
+import { followRefs, type FollowResult } from "./refFollow";
 import { DRAWING_EXT, packDrawing, savedViewsText, unpackDrawing, type SavedViews, type SheetPicture } from "./file";
 import { drawnSymbols, printHtml, sheetDxf, sheetDxf2000, sheetPng, sheetSvg, sheetsPdf, svgBody, FONT } from "./output";
 import type { Prim } from "./prims";
@@ -170,6 +171,8 @@ const LAY_NAMES: Record<string, string> = { "": "None", "=": "Parallel to the vi
 let clipAnnot: { a: Annot; at: Pt; drawing: string } | null = null;
 const ANNOT_KINDS = new Set(["dim", "dimset", "htable", "btable", "wtable", "ctable", "hole", "note", "gtol", "datum", "surf", "balloon", "cloud", "cline", "weld", "dtarget", "sk"]);
 const isAnnotMode = (m: Mode): m is AnnotMode => ANNOT_KINDS.has(m.kind);
+/** What a re-found annotation is called in the toast (English keys, translated). */
+const ANNOT_KIND: Record<string, string> = { dim: "Dimension", note: "Note", hole: "Hole callout", gtol: "Geometric tolerance", datum: "Datum feature", surf: "Surface finish", balloon: "Balloon", htable: "Hole table", cline: "Centerline", weld: "Weld symbol", dtarget: "Datum target" };
 type Line4 = [number, number, number, number];
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -719,6 +722,7 @@ export class DrawingWorkspace {
       this.facts = await this.kernel.load(src.kind === "part" ? { part: src.doc } : src.kind === "asm" ? { asm: src.flat } : { file: { name: src.name, bytes: this.model! } }, pre);
       this.boms = src.kind === "asm" ? new Map() : null;
       this.stale = false;
+      this.followModel();
       this.renderAll();
       // The palette's thumbnails queue behind the sheet's previews and views, so the sheet shows first.
       setTimeout(() => void this.renderPalette(), 0);
@@ -1784,6 +1788,27 @@ export class DrawingWorkspace {
   }
 
   /** The model facts a view draws on: its part configuration's (FR-DRW-010) once built, else the loaded model's. */
+  /**
+   * After the model changed, references whose edge lost its face names take the edge that is there now (same kind,
+   * near where it was, clearly the nearest), as mates do. Not an undo step; a saved drawing stays saved.
+   */
+  private followModel() {
+    if (!this.store || !this.facts) return;
+    const [lo, hi] = this.facts.box, size = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+    let res: FollowResult = { found: [], changed: false };
+    this.store.amend(d => {
+      res = followRefs(d, (sh, v) => {
+        // A view of another configuration is checked once that configuration is built.
+        const c = viewConfig(sh, v);
+        if (c && !this.kernel.configs.get(c)) return null;
+        return this.factsOf(v.id, sh)?.topo ?? null;
+      }, size);
+    });
+    if (!res.found.length) return;
+    const names = [...new Set(res.found.map(f => t(ANNOT_KIND[f.t] ?? "Annotation")))].join(", ");
+    toast(t("Annotations found their model edges again: {n} ({kinds})", { n: res.found.length, kinds: names }));
+  }
+
   private factsOf(view: string, sh = this.sheet): ModelFacts | null {
     const v = findView(sh, view), c = v && viewConfig(sh, v), only = v && viewOnly(sh, v);
     // A section view also measures its cut faces' edges (FR-DRW-021).
