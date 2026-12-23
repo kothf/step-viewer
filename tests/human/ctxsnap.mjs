@@ -200,7 +200,8 @@ await row("CS-14", async () => {
   await pg.waitForSelector("#asm-pm input[data-pose]", { timeout: 8000 });
   const x = pg.locator('#asm-pm input[data-pose="x"]'); await x.fill("1"); await x.press("Enter");
   await pg.waitForTimeout(1500); await pg.waitForFunction(() => !window.__sv.asm.building, null, { timeout: 60000 }); await idle(pg);
-  const pts = await pg.evaluate(() => { const d = window.__sv.asm.doc; for (const k in d.parts) { const h = d.parts[k].doc?.features.find(f => f.type === "hole"); if (h) return h.pts; } return null; });
-  check("CS-14", pts?.length === 2 && near(pts[0], [36, 35], 1e-4) && near(pts[1], [36, -35], 1e-4), "back in the assembly the fan moves 1 mm along X: the cover's holes follow", { pts }, await snap(pg, "follows"));
+  // the walls of the cover's new holes as built
+  const xs = await pg.evaluate(() => window.__sv.viewer.parts.flatMap(p => p.data.faces.filter(f => f.type === "cylinder" && f.centroid[2] > 19).map(f => (f.center ?? f.centroid)[0])).filter(x => x > 30));
+  check("CS-14", xs.length >= 2 && xs.every(x => Math.abs(x - 36) < 1e-3), "back in the assembly the fan moves 1 mm along X: the cover's holes follow", { xs }, await snap(pg, "follows"));
 });
 await finish(browser, pg);

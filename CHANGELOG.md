@@ -5,6 +5,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1028.0] - 2026-12-23
+
+### Fixed
+
+- Edit in context: the centre of a hole in another part is caught while sketching. Only its rim was within reach before, so a point placed at the centre stayed loose. It works with every drawing tool, Dimension, quick snaps, the Hole command and 3D sketch points, on a turned view as well as straight on, and also when the edited part hides the hole. The sketch follows when the other part moves.
+- On a turned view the snaps look at where a vertex, midpoint or centre really is on screen. The ring shows where the point lands on the sketch plane, and a dashed line joins the two.
+- A click on an edge of another part picks that edge and lights it up where it is, instead of a copy on the edited part. The nearest edge on screen wins, and the panel names it ("Edge of Fan").
+- A loose sketch point dragged onto a vertex, midpoint or hole centre of the model is held there, of the edited part too.
+- The Point tool on a hole centre or on the end of a line makes a point there. Before, nothing appeared, so the Hole command got no position.
+
+### Added
+
+- The message line says what a click would take and on which part, for example "Centre point · Fan".
+
+## [1.1027.0] - 2026-12-23
+
+### Changed
+
+- Desktop app: the almost empty row under the menu bar is gone, so the model gets that height. Its buttons (left panel, Vault, Display, Assistant, right panel) sit in the row of tabs under the commands; the file name stays in the window title and the document tab. The browser version keeps its header.
+- Desktop app: an opened STEP, IGES or mesh file has its display styles, projection and views in the bar over the model, as parts and assemblies do.
+- Desktop app: View menu ▸ Assistant (Ctrl+I).
+- In a narrow window the command tab in use scrolls into view.
+
 ## [1.1026.0] - 2026-12-23
 
 ### Added
@@ -7404,7 +7427,9 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1026.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1028.0...HEAD
+[1.1028.0]: https://github.com/kothf/step-viewer/compare/v1.1027.0...v1.1028.0
+[1.1027.0]: https://github.com/kothf/step-viewer/compare/v1.1026.0...v1.1027.0
 [1.1026.0]: https://github.com/kothf/step-viewer/compare/v1.1025.0...v1.1026.0
 [1.1025.0]: https://github.com/kothf/step-viewer/compare/v1.1024.0...v1.1025.0
 [1.1024.0]: https://github.com/kothf/step-viewer/compare/v1.1023.0...v1.1024.0
