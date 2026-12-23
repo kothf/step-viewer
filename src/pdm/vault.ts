@@ -71,6 +71,7 @@ export interface FileRec {
   /** In the recycle bin (FR-PDM-025). */ deleted?: { at: string; user: string };
   copiedFrom?: { id: string; version: number };
   /** Record sequence number: the highest wins when a shared vault holds several (FR-PDM-071). */ seq?: number;
+  /** When the record was first written, in ms with a fraction: `created` has whole ms, so two adds of one path in the same ms tied. */ stamp?: number;
   /** A release file (PDF, STEP) made from this file's version (FR-PDM-036): it follows that file's state and revision. */
   outputOf?: { id: string; version: number; rev?: string };
 }
@@ -564,12 +565,13 @@ export class Vault {
     const sha = await this.putObject(data);
     const refs = await this.indexRefs(path, data);
     // Taken just before the record is written: when two computers add the same path, the earlier record keeps it.
-    const at = new Date().toISOString();
-    const f: FileRec = { id: newId(), path, kind: kindOf(path), created: at, state, card, versions: [{ n: 1, sha, size: data.length, at, user: this.user, comment, state, refs, card: { ...card } }] };
+    const stamp = performance.timeOrigin + performance.now();
+    const at = new Date(Math.floor(stamp)).toISOString();
+    const f: FileRec = { id: newId(), path, kind: kindOf(path), created: at, stamp, state, card, versions: [{ n: 1, sha, size: data.length, at, user: this.user, comment, state, refs, card: { ...card } }] };
     if (extra) Object.assign(f, extra);
     await this.saveRec(f);
     const p = path.toLowerCase();
-    const first = (await this.files()).filter(x => x.path.toLowerCase() === p).sort((x, y) => x.created.localeCompare(y.created) || x.id.localeCompare(y.id))[0];
+    const first = (await this.files()).filter(x => x.path.toLowerCase() === p).sort((x, y) => (x.stamp ?? Date.parse(x.created)) - (y.stamp ?? Date.parse(y.created)) || x.id.localeCompare(y.id))[0];
     if (first && first.id !== f.id) {
       await this.dropRecords(f.id);
       throw new VaultError("{path} is already in the vault.", { path });
