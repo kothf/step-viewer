@@ -26,6 +26,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { Viewer, type DisplayMode, type Part } from "./viewer/Viewer";
 import { NavCube } from "./viewer/NavCube";
+import { openDocs } from "./openDocs";
 import { DocTabs, type DocTab } from "./docTabs";
 import { packPart, PART_EXT, toJson, unpackPart } from "./model/file";
 import { journalDrop, journalKeep, onJournalFull, type JournalDoc } from "./model/journal";
@@ -221,6 +222,7 @@ applyThemeToViewer();
 /** Document tabs at the bottom (FR-DOC-003); set up once the controllers exist. */
 let docs: DocTabs | undefined;
 const modeller = new ModelController({
+  openDocs: () => openDocs(docs?.tabs ?? []),
   openSettings: page => openSettings(page),
   runMacro: id => void import("./script/ui").then(m => m.runPinned(macroHost, id)),
   // Event macros (FR-SC-143): only when one is set, so a part without them never loads the macro code.
@@ -361,7 +363,7 @@ const asm = new AsmController({
   measureTool: () => state.tool,
   picking: on => { if (on && state.selection) handlePick(null); updateHint(); },
   opened: label => docs?.opened("asm", label),
-  openParts: () => (docs?.tabs ?? []).filter(x => x.kind === "part" && x.state).map(x => { const st = x.state as PartTab; return { doc: st.store.doc, fileName: st.fileName || `${st.store.doc.name}.mcadprt` }; }),
+  openDocs: () => openDocs(docs?.tabs ?? []),
   // Edit part in place: the part takes over the assembly's tab, and Return to assembly takes it back.
   editPart: (doc, file, label, back, ctx, handle, first) => (docs ? docs.inPlaceSwitch(() => modeller.editIn(doc, file, { label, back: d => docs!.inPlaceSwitch(() => back(d)) }, ctx, handle, first)) : modeller.editIn(doc, file, { label, back }, ctx, handle, first)),
   openPart: () => modeller.openPart(),
