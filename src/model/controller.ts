@@ -100,6 +100,7 @@ import { fsaDir, memDir } from "../asm/refs";
 import { folderAccess, foldersOk, pickFolder } from "../asm/folders";
 import { packAsm } from "../asm/file";
 import { zip } from "./zip";
+import { pickColour } from "../colorPick";
 import { askFileName, askNote, bindTabs, confirmModal, focusPanel, toast, trapFocus } from "../ui";
 import { cmTab, onCmTab, selectCmTab } from "../commandBar";
 import { rememberWeld } from "../weldments/defaults";
@@ -5167,16 +5168,11 @@ export class ModelController {
   /** Opens the browser's colour picker for a face or feature appearance (gap list M2). */
   private pickAppearance(kind: "face" | "feature", key: string) {
     const cur = (kind === "face" ? this.doc.faceColors?.[key] : this.doc.featureColors?.[key]) ?? this.doc.color ?? DEFAULT_COLOR;
-    const inp = document.createElement("input");
-    inp.type = "color";
-    inp.value = "#" + cur.map(x => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, "0")).join("");
-    inp.style.cssText = "position:fixed;left:-100px;top:0;opacity:0";
-    document.body.append(inp);
-    const done = () => inp.remove();
-    inp.addEventListener("change", () => { const h = inp.value; this.setAppearance(kind, key, [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255) as V3); done(); });
-    inp.addEventListener("blur", () => setTimeout(done, 500));
-    inp.click();
+    pickColour(cur, c => this.setAppearance(kind, key, c));
   }
+
+  /** The part's own colour (null = the default one) as one undo step. */
+  setPartColor(color: V3 | null) { this.store?.change("Part colour", d => { if (color) d.color = color; else delete d.color; }); }
 
   /** Sets (or with null removes) a face's or a feature's colour as one undo step. */
   setAppearance(kind: "face" | "feature", key: string, color: V3 | null) {

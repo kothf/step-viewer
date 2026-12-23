@@ -24373,6 +24373,62 @@ return res.maxDisplacement;`);
       `file safety 1.1017: a cut file and a failed save say so plainly, closing with unsaved work asks and keeps it, a drawing saves in place (${JSON.stringify({ cut, failed, close, drw, downloads, errs: errs.slice(0, 3) })})`);
     await ctx.close();
   }
+  // --- Component colour (1.1027.0): the colour field is on the page and laid out when it opens, the component's colour covers the part's ---
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const cp = await ctx.newPage();
+    const errs = [];
+    cp.on("pageerror", e => errs.push(e.message));
+    const src = (await import("node:fs")).readFileSync(resolve("tests/fixtures/ai/two-blocks.mcadasm"));
+    await cp.goto(`${origin}/index.html?debug&nocache`);
+    await cp.waitForFunction(() => window.__sv);
+    await cp.setInputFiles("#file-input", { name: "two-blocks.mcadasm", mimeType: "application/zip", buffer: src });
+    await cp.waitForFunction(() => window.__sv.asm.lastBuilt?.parts?.length > 1, null, { timeout: 90000 });
+    // the system's window is stood in for: a choice comes only from a field that is on the page
+    await cp.evaluate(() => {
+      const click = HTMLInputElement.prototype.click;
+      HTMLInputElement.prototype.click = function () {
+        if (this.type !== "color") return click.call(this);
+        if (this.isConnected) setTimeout(() => { this.value = window.__pick; this.dispatchEvent(new Event("change", { bubbles: true })); }, 50);
+      };
+    });
+    const look = () => cp.evaluate(() => ({
+      doc: window.__sv.asm.doc.components.map(c => (c.color ? c.color.map(v => Math.round(v * 255)).join(",") : "")),
+      drawn: window.__sv.viewer.parts.map(p => p.material.color.getHexString()),
+    }));
+    // the parts' own colour, which a component's covers
+    await cp.evaluate(() => window.__sv.asm.change(d => { for (const p of Object.values(d.parts)) p.doc.color = [0.2, 0.6, 0.2]; }));
+    await cp.waitForFunction(() => window.__sv.viewer.parts.every(p => p.material.color.getHexString() === "339933"), null, { timeout: 60000 });
+    const ids = await cp.evaluate(() => window.__sv.asm.doc.components.map(c => c.id));
+    const row = i => `#asm-tree .ft-row[data-id="${ids[i]}"]`;
+    await cp.evaluate(() => { window.__pick = "#d03030"; });
+    await cp.click(row(0), { button: "right" });
+    await cp.locator("#asm-menu button", { hasText: /^Component colour…$/ }).click();
+    await cp.waitForFunction(() => window.__sv.viewer.parts[0].material.color.getHexString() === "d03030", null, { timeout: 30000 }).catch(() => {});
+    const one = await look();
+    await cp.evaluate(() => { window.__pick = "#2060c0"; });
+    await cp.click(row(0));
+    await cp.click(row(1), { modifiers: ["Control"] });
+    await cp.click(row(1), { button: "right" });
+    await cp.locator("#asm-menu button", { hasText: /^Component colour \(2\)…$/ }).click();
+    await cp.waitForFunction(() => window.__sv.viewer.parts[1].material.color.getHexString() === "2060c0", null, { timeout: 30000 }).catch(() => {});
+    const two = await look();
+    await cp.click('#asm-quick [data-ac="undo"]');
+    await cp.waitForFunction(() => window.__sv.viewer.parts[1].material.color.getHexString() === "339933", null, { timeout: 30000 }).catch(() => {});
+    const back = await look();
+    // opened lightweight, the component is drawn in its own colour from the meshes kept in the file
+    const saved = Buffer.from(await cp.evaluate(async () => [...await window.__sv.asm.bytes()]));
+    await cp.goto(`${origin}/index.html?debug&nocache&light`);
+    await cp.waitForFunction(() => window.__sv);
+    await cp.setInputFiles("#file-input", { name: "Coloured.mcadasm", mimeType: "application/zip", buffer: saved });
+    await cp.waitForFunction(() => window.__sv.viewer.parts.length > 1, null, { timeout: 60000 });
+    await cp.waitForTimeout(500);
+    const light = { ...await look(), light: await cp.evaluate(() => window.__sv.asm.isLight) };
+    check(one.doc[0] === "208,48,48" && !one.doc[1] && one.drawn[0] === "d03030" && one.drawn[1] === "339933" && two.doc[0] === "32,96,192" && two.doc[1] === "32,96,192" && !two.doc[2]
+      && two.drawn[0] === "2060c0" && two.drawn[1] === "2060c0" && back.doc[0] === "208,48,48" && back.drawn[1] === "339933" && light.light && light.drawn[0] === "d03030" && light.drawn[1] === "339933" && !errs.length,
+      `asm 1.1027: Component colour… colours one or several components over their parts' own colours, one undo step, also when opened lightweight (${JSON.stringify({ one, two, back, light, errs })})`);
+    await ctx.close();
+  }
 } catch (err) {
   console.error(err);
   failures++;

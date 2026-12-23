@@ -202,6 +202,11 @@ Each row: done by clicks/keys, picture of the result, number checked where there
 - **I12** · Russian UI: Start card, menus, a feature panel in Russian; no English left.
 - **I13** · Keyboard in a Russian layout (xdotool with `ru` keymap): Ctrl+Z still undoes.
 - **I14** · WebGL: frame rate shown in the status bar ≥ 10 fps on a small model (software GL in Xvfb).
+- **I15** · Assembly tree, right-click a component, Component colour… → the system's colour window opens; the colour picked there and Select is on the component.
+- **I16** · The same from a right-click on the component in the view.
+- **I17** · Esc in the colour window → nothing changes.
+- **I18** · Part: right-click a face, Face colour… → window, the face takes the colour.
+- **I19** · Part: Feature colour… → window, the feature takes the colour.
 
 ## J. Long session (short form; the long form is point 7 of the round)
 
@@ -223,7 +228,7 @@ Each row: done by clicks/keys, picture of the result, number checked where there
 | F | `tests/desktop/storage.mjs`, and with no network `tests/desktop/offline.sh` |
 | G | `tests/desktop/storage.mjs` |
 | B11, H1–H3 | `mobiuscad --self-test out.json` + `scripts/self-test-check.mjs` |
-| I | `tests/desktop/areas.mjs` |
+| I | `tests/desktop/areas.mjs`; I15 to I19 `tests/desktop/colour.mjs` |
 | J1 | `tests/desktop/long.mjs` |
 
 All runners need `bash tests/desktop/rig.sh` first (Xvfb :99, openbox, D-Bus session, tauri-driver on :4444) and
