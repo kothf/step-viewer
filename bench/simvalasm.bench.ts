@@ -4,7 +4,7 @@
 // built here with OpenCASCADE, written as one STEP file, joined and meshed by Gmsh with second-order tetrahedra and
 // solved by CalculiX (bench/simvalasm.py: needs `ccx` and the gmsh Python module; touching faces share nodes there,
 // i.e. bonded), then solved here as an assembly (each solid a component of its own, bonded where they touch), and both
-// are read at the same points. Nothing of this is shipped. Results: docs/structural-validation.md.
+// are read at the same points (SIMVAL_PASSES, SIMVAL_TOL = the energy change that ends the passes: 3 and 2 = what the app does). Nothing of this is shipped. Results: docs/structural-validation.md.
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join, dirname } from "node:path";
@@ -20,15 +20,23 @@ import init from "opencascade.js/dist/node.js";
 const STEEL = { name: "Steel", E: 210000, nu: 0.3, rho: 7.85e-9, alpha: 12e-6 };
 const PETG = { name: "PETG (printed)", E: 2000, nu: 0.35, rho: 1.27e-9, alpha: 60e-6 };
 const ALU = { name: "Aluminium", E: 70000, nu: 0.33, rho: 2.7e-9, alpha: 23e-6 };
+const STEEL_Y = { ...STEEL, name: "S235", sy: 235 }, ALU_Y = { ...ALU, name: "6061-T6", sy: 150 };
 type V3 = [number, number, number];
-type Solid = { kind: "box"; lo: V3; hi: V3; mat: typeof STEEL; hole?: { c: [number, number]; r: number } } | { kind: "cyl"; c: [number, number]; z0: number; z1: number; r: number; mat: typeof STEEL };
+type Mat = typeof STEEL & { sy?: number };
+type Solid = { kind: "box"; lo: V3; hi: V3; mat: Mat; hole?: { c: [number, number]; r: number } } | { kind: "cyl"; c: [number, number]; z0: number; z1: number; r: number; mat: Mat };
 /** A face: picked by its outward normal and a point it holds (a plane), or the end of a cylinder. */
 interface Pick { n: V3; p: V3; body: number }
 interface Case { id: string; what: string; kind?: "static" | "modal" | "thermal"; solids: Solid[]; fixed: Pick[]; loaded: Pick[]; force: V3; temp?: number; modes?: number; size: number; sing: [V3, V3][];
   /** A 3D printed part (one box solid, maybe with a hole): CalculiX gets its skin and core as two bonded solids, the core at the field's stiffness and density; the app solves the one body with these settings. `fine` = CalculiX elements in the skin. */
   print?: Partial<PrintSettings>; fine?: number;
   /** Only stresses at points it keeps are compared (e.g. away from a clamped end, whose corner stress grows without bound). */
-  keep?: (x: number, y: number, z: number) => boolean }
+  keep?: (x: number, y: number, z: number) => boolean;
+  /** Bodies analysed as rigid (CalculiX: *RIGID BODY); their stresses are not compared. */
+  rigid?: number[];
+  /** Large deflection (CalculiX: NLGEOM). */
+  large?: boolean;
+  /** Plasticity with this tangent modulus past yield, MPa (each material's `sy`; CalculiX: *PLASTIC with linear hardening). */
+  plastic?: { et: number } }
 
 /** A circle as segments, for the lines where the stress is unbounded. */
 const ring = (cx: number, cy: number, z: number, r: number): [V3, V3][] => Array.from({ length: 24 }, (_, i) => {
@@ -67,6 +75,29 @@ const CASES: Case[] = [
   { id: "print-plate", what: "Printed plate with a hole: 44 × 20 × 6 mm PETG, Ø 10 mm hole, grid 30 %, 3 perimeters of 0.5 mm, one end held, the other pulled",
     solids: [{ kind: "box", lo: [0, 0, 0], hi: [44, 20, 6], mat: PETG, hole: { c: [28, 10], r: 5 } }], print: { infill: 30, pattern: "grid", perimeters: 3, width: 0.5, top: 1.2, bottom: 1, up: [0, 0, 1] },
     fixed: [{ n: [-1, 0, 0], p: [0, 10, 3], body: 0 }], loaded: [{ n: [1, 0, 0], p: [44, 10, 3], body: 0 }], force: [300, 0, 0], size: 2, fine: 0.5, sing: [], keep: x => x > 12 && x < 40 },
+  { id: "lap-rigid", what: "Lap joint with a rigid part: the aluminium plate analysed as rigid, the steel plate's end held, the aluminium plate's end pulled and pushed down", rigid: [1],
+    solids: [{ kind: "box", lo: [0, 0, 0], hi: [100, 20, 5], mat: STEEL }, { kind: "box", lo: [70, 0, 5], hi: [170, 20, 10], mat: ALU }],
+    fixed: [{ n: [-1, 0, 0], p: [0, 10, 2.5], body: 0 }], loaded: [{ n: [1, 0, 0], p: [170, 10, 7.5], body: 1 }], force: [500, 0, -50], size: 1.2,
+    sing: [[[70, 0, 5], [70, 20, 5]], [[100, 0, 5], [100, 20, 5]]] },
+  { id: "lap-down", what: "Lap joint pushed far down, small deflection theory: the steel plate's end held, the aluminium plate's end pushed down by 600 N",
+    solids: [{ kind: "box", lo: [0, 0, 0], hi: [100, 20, 5], mat: STEEL }, { kind: "box", lo: [70, 0, 5], hi: [170, 20, 10], mat: ALU }],
+    fixed: [{ n: [-1, 0, 0], p: [0, 10, 2.5], body: 0 }], loaded: [{ n: [1, 0, 0], p: [170, 10, 7.5], body: 1 }], force: [0, 0, -600], size: 1.5,
+    sing: [[[70, 0, 5], [70, 20, 5]], [[100, 0, 5], [100, 20, 5]]] },
+  { id: "lap-large", what: "Lap joint pushed far down, large deflection: the same with the load followed as the plates bend (dead load)", large: true,
+    solids: [{ kind: "box", lo: [0, 0, 0], hi: [100, 20, 5], mat: STEEL }, { kind: "box", lo: [70, 0, 5], hi: [170, 20, 10], mat: ALU }],
+    fixed: [{ n: [-1, 0, 0], p: [0, 10, 2.5], body: 0 }], loaded: [{ n: [1, 0, 0], p: [170, 10, 7.5], body: 1 }], force: [0, 0, -600], size: 1.5,
+    sing: [[[70, 0, 5], [70, 20, 5]], [[100, 0, 5], [100, 20, 5]]] },
+  { id: "lap-bend", what: "Lap joint bent far: the same pushed down by 2.5 kN, a tip deflection of about a third of the length, large deflection", large: true,
+    solids: [{ kind: "box", lo: [0, 0, 0], hi: [100, 20, 5], mat: STEEL }, { kind: "box", lo: [70, 0, 5], hi: [170, 20, 10], mat: ALU }],
+    fixed: [{ n: [-1, 0, 0], p: [0, 10, 2.5], body: 0 }], loaded: [{ n: [1, 0, 0], p: [170, 10, 7.5], body: 1 }], force: [0, 0, -2500], size: 1.5,
+    sing: [[[70, 0, 5], [70, 20, 5]], [[100, 0, 5], [100, 20, 5]]] },
+  { id: "post-plastic", what: "Post past yield: an aluminium post (yield 150 MPa, tangent 700 MPa) on a steel plate (S235), the top pushed sideways by 2.5 kN, which yields the post's foot", plastic: { et: 700 },
+    solids: [{ kind: "box", lo: [-40, -40, -10], hi: [40, 40, 0], mat: STEEL_Y }, { kind: "cyl", c: [0, 0], z0: 0, z1: 60, r: 10, mat: ALU_Y }],
+    fixed: [{ n: [0, 0, -1], p: [0, 0, -10], body: 0 }], loaded: [{ n: [0, 0, 1], p: [0, 0, 60], body: 1 }], force: [2500, 0, 0], size: 2,
+    sing: ring(0, 0, 0, 10) },
+  { id: "post-plastic-one", what: "The post of post-plastic alone, its foot held: the same plasticity in one body", plastic: { et: 700 },
+    solids: [{ kind: "cyl", c: [0, 0], z0: 0, z1: 60, r: 10, mat: ALU_Y }],
+    fixed: [{ n: [0, 0, -1], p: [0, 0, 0], body: 0 }], loaded: [{ n: [0, 0, 1], p: [0, 0, 60], body: 0 }], force: [2500, 0, 0], size: 2, sing: ring(0, 0, 0, 10) },
 ];
 const PASSES = Number(process.env.SIMVAL_PASSES ?? 6), CELLS = Number(process.env.SIMVAL_CELLS ?? 150);
 
@@ -146,7 +177,8 @@ for (const c of CASES.filter(c => !only || c.id === only)) {
   kernel.meshes = placed.map((p, i) => ({ shape: p.shape, faces: p.faces, name: `${c.id}-${i}`, color: [0.7, 0.7, 0.7], solid: true })) as any;
   const step = join(work, `${c.id}.step`), job = join(work, `${c.id}.json`), out = join(work, `${c.id}.out.json`);
   writeFileSync(step, kernel.writeStep(placed.map((_, i) => i), placed.map((_, i) => `${c.id}-${i}`)));
-  writeFileSync(job, JSON.stringify({ step, out, work, id: c.id, kind: c.kind === "modal" ? "modal" : "static", modes: c.modes ?? 6, temp: c.temp, size: c.size, force: c.force,
+  writeFileSync(job, JSON.stringify({ step, out, work, id: c.id, kind: c.kind === "modal" ? "modal" : "static", modes: c.modes ?? 6, temp: c.temp, size: Number(process.env.SIMVAL_SIZE ?? c.size), force: c.force,
+    ...(c.rigid ? { rigid: c.rigid } : {}), ...(c.large ? { nlgeom: true } : {}), ...(c.plastic ? { plastic: mats.map(m => m.sy ? { sy: m.sy, H: (m.E * c.plastic!.et) / (m.E - c.plastic!.et) } : null) } : {}),
     bodies: mats.map((m, i) => ({ c: ps ? centre(c.solids[0]) : centre(c.solids[i]), ...(vols ? { vol: vols[i] } : {}), mat: m })), ...(ps ? { skin: Math.min(wallThickness(ps), ps.top, ps.bottom), fine: c.fine } : {}), fixed: fixed.map(faceOf), loaded: loaded.map(faceOf) }));
   if (!process.env.SIMVAL_REUSE || !existsSync(out)) {
     const run = spawnSync("python3", [py, job], { stdio: "inherit" });
@@ -157,9 +189,11 @@ for (const c of CASES.filter(c => !only || c.id === only)) {
   const mineFix = ps ? c.fixed.map(table(own).pick) : fixed, mineLoad = ps ? c.loaded.map(table(own).pick) : loaded;
   const st = newStudy([], c.kind === "modal" ? "modal" : "static");
   st.supports.push({ id: "s1", type: "fixed", faces: mineFix.map(i => ({ name: own.names[i] })) } as any);
+  if (c.large) st.settings.large = true;
+  if (c.plastic) { st.settings.plastic = true; st.settings.tangent = c.plastic.et; }
   if (c.kind !== "modal" && loaded.length) st.loads.push({ id: "l1", type: "force", faces: mineLoad.map(i => ({ name: own.names[i] })), comp: c.force.map(v => ({ v })) } as any);
-  const inp: any = { body: own, mat: c.solids[0].mat, ...(ps ? { print: ps } : { regions: geo.regions.map((r, i) => ({ tris: r.tris, mat: c.solids[i].mat })), asm: { gap: 0.1 } }),
-    problem: studyProblem(st, own as any), passes: PASSES, energyTol: 0, cells: CELLS, pos: new Float32Array(3), nrm: new Float32Array(3) };
+  const inp: any = { body: own, mat: c.solids[0].mat, ...(ps ? { print: ps } : { regions: geo.regions.map((r, i) => ({ tris: r.tris, mat: c.solids[i].mat, ...(c.rigid?.includes(i) ? { rigid: true } : {}) })), asm: { gap: 0.1 } }),
+    problem: studyProblem(st, own as any), passes: PASSES, energyTol: Number(process.env.SIMVAL_TOL ?? 0), cells: CELLS, pos: new Float32Array(3), nrm: new Float32Array(3) };
   if (c.kind === "modal") inp.modal = { count: c.modes ?? 6 };
   if (c.temp !== undefined) {
     st.loads.push({ id: "t1", type: "temperature", value: { v: c.temp }, ref: 20 } as any);
@@ -170,7 +204,7 @@ for (const c of CASES.filter(c => !only || c.id === only)) {
   const t0 = performance.now();
   for (const p of (c.kind === "modal" ? runModal(inp) : runStatic(inp, s => { keep = s; }))) {
     last = p;
-    console.log(`${c.id} pass ${p.pass}: p ${p.p}, ${p.dofs} unknowns, ${p.cells} cells, ${c.kind === "modal" ? `modes ${p.modes?.map((m: any) => m.hz.toFixed(2)).join(" ")}` : `energy ${p.energy.toFixed(6)}`}, change ${p.change?.toFixed(3) ?? "-"} %, ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+    console.log(`${c.id} pass ${p.pass}: p ${p.p}, ${p.dofs} unknowns, ${p.cells} cells, ${c.kind === "modal" ? `modes ${p.modes?.map((m: any) => m.hz.toFixed(2)).join(" ")}` : `energy ${p.energy.toFixed(6)}${p.large ? ` large ${JSON.stringify(p.large)}` : ""}${p.plastic ? ` plastic ${JSON.stringify(p.plastic)}` : ""}`}, change ${p.change?.toFixed(3) ?? "-"} %, ${((performance.now() - t0) / 1000).toFixed(1)} s`);
   }
   const ms = performance.now() - t0;
   if (c.kind === "modal") {

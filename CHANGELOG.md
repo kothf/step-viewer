@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1023.0] - 2026-12-23
+
+### Fixed
+
+- Plasticity in assemblies with round joints: a post bonded on a plate, studied with plasticity, stalled on its third pass and ended with only a quarter of the load and a message that the part gave way (97 minutes for a small model). The yield test was also made at integration points that lie outside the part on faces between cut cells; these points now lie inside the part, as in the cells themselves. The case now reaches its full load in 7 minutes and matches CalculiX within 1.1 %.
+- Static studies stopped one pass early when the strain energy settled before the displacements did: a heated joint of steel and aluminium stopped after two passes with its largest displacement 2.5 % off. A study now stops early only when the strain energy and the largest displacement both change by less than the set value (now 1.2 % off on that joint).
+
+### Added
+
+- Verification of assembly analysis (docs/verification-manual.md VM-S41 to VM-S46): the bonded joints checked against CalculiX at the app's own three passes, a rigid component, large deflection and plasticity of bonded assemblies against CalculiX, and buckling of a column made of two bodies against the exact formula. Test list `tests/assembly-analysis-tests.md` in the project files.
+
 ## [1.1022.0] - 2026-12-23
 
 ### Added
@@ -7366,7 +7377,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1022.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1023.0...HEAD
+[1.1023.0]: https://github.com/kothf/step-viewer/compare/v1.1022.0...v1.1023.0
 [1.1022.0]: https://github.com/kothf/step-viewer/compare/v1.1021.0...v1.1022.0
 [1.1021.0]: https://github.com/kothf/step-viewer/compare/v1.1020.0...v1.1021.0
 [1.1020.0]: https://github.com/kothf/step-viewer/compare/v1.1019.0...v1.1020.0

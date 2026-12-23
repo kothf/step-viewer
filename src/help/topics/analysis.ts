@@ -30,7 +30,7 @@ ${tryIt("sim:new", "Start a structural study")}
 </ul></li>
 <li><b>Solve</b> runs passes of rising accuracy.<ul class="hp-sub">
 <li><b>Passes</b> in the Study tab: up to six. The first three refine the whole part, later ones only where the estimated error is highest.</li>
-<li>They stop early at the energy change set under <b>Stop at energy change</b>.</li>
+<li>They stop early once the strain energy and the largest displacement both change by less than <b>Stop at energy change</b>.</li>
 <li>The plot shows the von Mises stress or the displacement, on the deformed shape if you like.</li>
 <li>The <b>Study</b> tab gives the largest values, the safety factor against yield and the reaction at each support.</li>
 </ul></li>
@@ -169,7 +169,7 @@ ${tryIt("sim:new", "Начать прочностной расчёт")}
 <li><b>Заделка</b> и <b>По направлениям</b> так же могут удерживать рёбра или вершины (список <b>Удерживает</b>); напряжение прямо в таком закреплении сингулярно, поэтому смотрите его чуть в стороне.</li>
 <li><b>Рассчитать</b> выполняет проходы с растущей точностью.<ul class="hp-sub">
 <li><b>Проходы</b> на вкладке «Исследование»: до шести. Первые три уточняют всю деталь, следующие только там, где оценка погрешности наибольшая.</li>
-<li>Расчёт останавливается раньше при изменении энергии из поля <b>Остановить при изменении энергии</b>.</li>
+<li>Расчёт останавливается раньше, когда и энергия деформации, и наибольшее перемещение меняются меньше, чем указано в поле <b>Остановить при изменении энергии</b>.</li>
 <li>Эпюра показывает напряжение по Мизесу или перемещение, при желании на деформированной форме.</li>
 <li>Вкладка <b>Исследование</b> даёт наибольшие значения, запас по текучести и реакцию каждого закрепления.</li>
 </ul></li>
