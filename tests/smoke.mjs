@@ -24403,7 +24403,7 @@ return res.maxDisplacement;`);
       const d = JSON.parse(await jp.evaluate(() => JSON.stringify(window.__sv.model.store.doc)));
       d.id = tint ? "oldtint" : "oldplain"; d.name = tint ? "Tinted" : "Old"; d.naming = 3; delete d.joinFaces; delete d.faceColors;
       if (tint) d.faceColors = { "f2:end": "#ff0000" };
-      const manifest = { format: "mobiuscad", schema: 1, kind: "part", app: "MöbiusCAD", modified: "2026-12-01T00:00:00Z" };
+      const manifest = { format: "mobiuscad", schema: 1, kind: "part", app: "smoke", modified: "2026-12-01T00:00:00Z" };
       await jp.setInputFiles("#file-input", { name: `${d.name}.mcadprt`, mimeType: "application/zip", buffer: zip(Object.entries({ "manifest.json": JSON.stringify(manifest), "document.json": JSON.stringify(d) })) });
       await jp.waitForFunction(id => window.__sv.model.store?.doc.id === id && window.__sv.model.last()?.props, d.id, { timeout: 120000 });
     };
