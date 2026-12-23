@@ -60,37 +60,62 @@ export async function zip(files: { name: string; data: Uint8Array | string }[]):
 
 export const MAX_UNZIPPED = 2 * 1024 ** 3;
 
+export const DAMAGED = "The file is damaged.";
+export const DAMAGED_CUT = "The file is damaged or incomplete.";
+/** Parses a JSON object entry of a file; a broken one = `msg` (never the parser's own words). */
+export function parseEntry<T>(bytes: Uint8Array | undefined, msg: string): T {
+  if (!bytes) throw new Error(msg);
+  let v: unknown;
+  try { v = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new Error(msg); }
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(msg);
+  return v as T;
+}
+
 export async function unzipLimited(buf: ArrayBuffer, limit = MAX_UNZIPPED): Promise<Map<string, Uint8Array>> {
   const v = new DataView(buf);
   const u8 = new Uint8Array(buf);
+  const len = buf.byteLength;
   let eocd = -1;
-  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
-  if (eocd < 0) throw new Error("Not a MöbiusCAD file (not a zip archive).");
+  for (let i = len - 22; i >= Math.max(0, len - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  // A zip whose end was cut off (a copy or download that stopped) still starts like one.
+  const zipStart = len >= 4 && v.getUint32(0, true) === 0x04034b50;
+  if (eocd < 0) throw new Error(zipStart ? DAMAGED_CUT : "Not a MöbiusCAD file (not a zip archive).");
   const count = v.getUint16(eocd + 10, true);
   let p = v.getUint32(eocd + 16, true);
   const out = new Map<string, Uint8Array>();
   const dec = new TextDecoder();
   let total = 0;
-  for (let n = 0; n < count && v.getUint32(p, true) === 0x02014b50; n++) {
+  // Every offset read from the file is checked against its length, and every entry against its checksum.
+  const within = (at: number, n: number) => at >= 0 && n >= 0 && at + n <= len;
+  for (let n = 0; n < count; n++) {
+    if (!within(p, 46) || v.getUint32(p, true) !== 0x02014b50) throw new Error(DAMAGED);
     const method = v.getUint16(p + 10, true);
+    const crc = v.getUint32(p + 16, true);
     const csize = v.getUint32(p + 20, true), usize = v.getUint32(p + 24, true);
     const nlen = v.getUint16(p + 28, true), elen = v.getUint16(p + 30, true), clen = v.getUint16(p + 32, true);
     const local = v.getUint32(p + 42, true);
+    if (!within(p + 46, nlen)) throw new Error(DAMAGED);
     const name = dec.decode(u8.subarray(p + 46, p + 46 + nlen));
     p += 46 + nlen + elen + clen;
     // No absolute paths or parent references.
     if (name.startsWith("/") || name.split("/").includes("..")) throw new Error("The file contains an unsafe path.");
     total += usize;
     if (total > limit || (csize && usize / csize > 200 && usize > 10 * 1024 ** 2)) throw new Error("The file is too large to open.");
+    if (name.endsWith("/") && !csize) { out.set(name, new Uint8Array(0)); continue; }
+    if (!within(local, 30) || v.getUint32(local, true) !== 0x04034b50) throw new Error(DAMAGED);
     const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+    if (!within(start, csize)) throw new Error(DAMAGED);
     const raw = u8.slice(start, start + csize);
-    if (method === 0) out.set(name, raw);
+    let data: Uint8Array;
+    if (method === 0) data = raw;
     else if (method === 8) {
-      const s = new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-      const data = new Uint8Array(await new Response(s).arrayBuffer());
-      if (data.length !== usize) throw new Error("The file is damaged.");
-      out.set(name, data);
-    }
+      try {
+        const s = new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+        data = new Uint8Array(await new Response(s).arrayBuffer());
+      } catch { throw new Error(DAMAGED); }
+    } else throw new Error("The file uses a compression this app cannot read.");
+    if (data.length !== usize || crc32(data) !== crc) throw new Error(DAMAGED);
+    out.set(name, data);
   }
   return out;
 }

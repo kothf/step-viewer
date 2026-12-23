@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1017.0] - 2026-12-23
+
+### Added
+
+- Unsaved assemblies and drawings are kept for recovery, like parts: after a crash, a reload or a closed window the start screen lists them under "Unsaved work from an earlier session", and Recover opens them as unsaved (a drawing of a STEP file is not kept: its model is too big for the browser's store).
+- When the browser has no room left to keep unsaved work, the app says so once per document, so it can be saved to a file in time.
+
+### Fixed
+
+- Closing or reloading the window asked about unsaved work only for a part that was on screen: an unsaved assembly, drawing or a document in another tab could be lost without a question. Now every unsaved document asks and is kept for recovery.
+- A recovered part showed as saved, so closing it again lost the work.
+- A save that fails (disk full, no permission, the file changed by another program) now says so in plain words, says the file on disk was not changed, offers Save as… and drops the half-written copy. Before, the browser's own technical message was shown. In the desktop app a failed write no longer leaves a `.mc-saving` file beside the document, and a write is on disk before it replaces the old file.
+- A drawing now saves into a file chosen in the save dialog and then in place, like parts and assemblies, instead of downloading a new copy on every save.
+- Damaged files: a file cut short says "The file is damaged or incomplete."; a changed byte inside is caught by the file's checksums; a broken document, a file with offsets past its end or with an unknown compression now give one plain message instead of a JSON or range error. Parts saved without a schema number open again.
+
 ## [1.1016.0] - 2026-12-23
 
 ### Fixed
@@ -7294,7 +7309,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1015.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1017.0...HEAD
+[1.1017.0]: https://github.com/kothf/step-viewer/compare/v1.1016.0...v1.1017.0
 [1.1016.0]: https://github.com/kothf/step-viewer/compare/v1.1015.0...v1.1016.0
 [1.1015.0]: https://github.com/kothf/step-viewer/compare/v1.1014.0...v1.1015.0
 [1.1014.0]: https://github.com/kothf/step-viewer/compare/v1.1013.0...v1.1014.0
