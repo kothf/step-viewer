@@ -3,12 +3,8 @@ import "./keyLayout";
 import "./userConfig";
 import { isSnapOf } from "./undoSnap";
 import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from "./sim/resultsFile";
-<<<<<<< HEAD
-import { MI, iconSlot } from "./menuIcons";
-import { rgbOf } from "./colorPick";
-=======
 import { MI, iconSlot, menuIcon } from "./menuIcons";
->>>>>>> origin/main
+import { rgbOf } from "./colorPick";
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
 import { showSelStatus } from "./selStatus";
 import { nativeFree, nativeImportOn } from "./nativeImport";
