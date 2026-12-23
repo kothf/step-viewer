@@ -17561,6 +17561,71 @@ try {
     await ctx.close();
   }
 
+  // --- Drawing references follow the model (1.1018.0): a dimension on the front view's top edge and a diameter on the
+  // hole stay put after Sketch1 is drawn again (new entity ids = new face names) and the hole is deleted and made again;
+  // a toast says so, nothing dangles, and the drawing stays saved. ---
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    dp.on("pageerror", e => errors.push(e.message));
+    dp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await dp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    const P = (id, x, y) => ({ id, t: "point", x, y });
+    const rect = k => [P(`${k}1`, -50, -30), P(`${k}2`, 50, -30), P(`${k}3`, 50, 30), P(`${k}4`, -50, 30),
+      { id: `${k}l1`, t: "line", a: `${k}1`, b: `${k}2` }, { id: `${k}l2`, t: "line", a: `${k}2`, b: `${k}3` }, { id: `${k}l3`, t: "line", a: `${k}3`, b: `${k}4` }, { id: `${k}l4`, t: "line", a: `${k}4`, b: `${k}1` }];
+    const part = { schema: 1, kind: "part", id: "d_drwfollow", name: "Plate", units: { length: "mm", decimals: 2 }, props: {}, rollback: null, features: [
+      { id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: rect("a") },
+      { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } },
+      { id: "s2", type: "sketch", name: "Sketch2", plane: { face: { name: "f1:end" } }, rels: [], dims: [], ents: [P("c0", 10, 0), { id: "c1", t: "circle", c: "c0", r: 8 }] },
+      { id: "f2", type: "extrude", name: "Cut1", sketch: "s2", op: "cut", end: "through", depth: { v: 0 } },
+    ] };
+    const manifest = { format: "mobiuscad", schema: 1, kind: "part", app: "smoke", modified: "2026-12-23T00:00:00Z", units: "mm" };
+    await dp.setInputFiles("#file-input", { name: "Plate.mcadprt", mimeType: "application/zip", buffer: zip(Object.entries({ "manifest.json": JSON.stringify(manifest), "document.json": JSON.stringify(part) })) });
+    await dp.waitForFunction(() => window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    await newDrawing3(dp);
+    const ready = () => dp.waitForFunction(() => window.__sv.drw.ready() && !document.querySelector(".drw.stale"), null, { timeout: 90000 });
+    await dp.waitForFunction(() => window.__sv.drw.doc()?.sheets[0].views.length === 3, null, { timeout: 90000 });
+    await ready();
+    const [front, top] = await dp.evaluate(() => window.__sv.drw.doc().sheets[0].views.map(v => ({ id: v.id })));
+    const at = (id, u, w) => dp.evaluate(([i, a, b]) => { const p = window.__sv.drw.placement(i); return window.__sv.drw.sheetPt(p.x + (a - p.uc) * p.s, p.y + (b - p.vc) * p.s); }, [id, u, w]);
+    const texts = async () => (await dp.evaluate(() => window.__sv.drw.prims().filter(p => p.t === "t" && p.layer === "ANNOT").map(p => p.s)));
+    const dims = () => dp.evaluate(() => (window.__sv.drw.doc().sheets[0].annots ?? []).filter(a => a.t === "dim").map(a => ({ k: a.k, e: a.refs.map(r => r.e ?? "").join(";"), g: a.refs.every(r => !!r.g) })));
+    await drwCmd(dp, "dim");
+    let [x, y] = await at(front.id, -20, 20);
+    await dp.mouse.move(x, y + 3); await dp.mouse.move(x, y); await dp.mouse.click(x, y);
+    [x, y] = await at(front.id, 0, 38);
+    await dp.mouse.move(x + 3, y); await dp.mouse.move(x, y); await dp.mouse.click(x, y);
+    [x, y] = await at(top.id, 18, 0);
+    await dp.mouse.move(x, y); await dp.mouse.click(x, y);
+    [x, y] = await at(top.id, 30, 25);
+    await dp.mouse.move(x, y); await dp.mouse.click(x, y);
+    await dp.keyboard.press("Escape");
+    const before = await dims(), tx0 = await texts();
+    await dp.click('#drw [data-a="back"]');
+    await dp.evaluate(() => window.__sv.modeller.store.change("Redraw", d => {
+      const P = (id, x, y) => ({ id, t: "point", x, y }), k = "b";
+      d.features[0].ents = [P(`${k}1`, -50, -30), P(`${k}2`, 50, -30), P(`${k}3`, 50, 30), P(`${k}4`, -50, 30),
+        { id: `${k}l1`, t: "line", a: `${k}1`, b: `${k}2` }, { id: `${k}l2`, t: "line", a: `${k}2`, b: `${k}3` }, { id: `${k}l3`, t: "line", a: `${k}3`, b: `${k}4` }, { id: `${k}l4`, t: "line", a: `${k}4`, b: `${k}1` }];
+      d.features.splice(2, 2,
+        { id: "s3", type: "sketch", name: "Sketch3", plane: { face: { name: "f1:end" } }, rels: [], dims: [], ents: [P("c5", 10, 0), { id: "c6", t: "circle", c: "c5", r: 8 }] },
+        { id: "f3", type: "extrude", name: "Cut2", sketch: "s3", op: "cut", end: "through", depth: { v: 0 } });
+    }));
+    await dp.waitForFunction(() => document.querySelector("#mc-busy").hidden, null, { timeout: 60000 });
+    await dp.click("#new-more"); await dp.click("#new-drawing");
+    await dp.waitForTimeout(400);
+    await ready();
+    await dp.waitForTimeout(300);
+    const after = await dims(), tx1 = await texts();
+    const dangle = await dp.evaluate(() => document.querySelectorAll("#drw .drw-dangle").length);
+    const toastMsg = await dp.evaluate(() => [...document.querySelectorAll("#toasts .toast")].map(t => t.dataset.msg ?? "").find(m => m.startsWith("Annotations found their model edges again")) ?? "");
+    const moved = before.length === 2 && after.length === 2 && before.every((b, i) => b.e !== after[i].e && after[i].g && b.k === after[i].k);
+    check(moved && dangle === 0 && tx1.filter(s => s === "100").length >= 1 && tx1.includes("Ø16") && toastMsg.includes("2 (Dimension)"),
+      `drawing 1.1018: dimensions follow a redrawn sketch and a hole made again, no warnings, a toast says so (${JSON.stringify({ before, after, dangle, toastMsg, tx0, tx1 })})`);
+    await ctx.close();
+  }
+
   // --- 1.1016.0: a shared vault worked on by two people (two windows of one profile, own user and computer names) ---
   if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

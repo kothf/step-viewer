@@ -38,6 +38,23 @@ export class DrawingStore {
     this.emit("change");
     return true;
   }
+  /**
+   * Changes the document without an undo step (references the model moved, `refFollow.ts`): a saved document stays
+   * saved, and the steps before keep the change, so Undo does not bring the dangling references back.
+   */
+  amend(fn: (d: DrawingDoc) => void) {
+    const before = JSON.stringify(this.doc), clean = before === this.savedAt;
+    const next = JSON.parse(before) as DrawingDoc;
+    fn(next);
+    const after = JSON.stringify(next);
+    if (after === before) return false;
+    this.doc = next;
+    if (clean) this.savedAt = after;
+    const redo = (list: { doc: string; label: string }[]) => list.forEach(s => { const d = JSON.parse(s.doc) as DrawingDoc; fn(d); s.doc = JSON.stringify(d); });
+    redo(this.undoStack); redo(this.redoStack);
+    this.emit("amend");
+    return true;
+  }
   undo() { const s = this.undoStack.pop(); if (!s) return; this.redoStack.push({ doc: JSON.stringify(this.doc), label: s.label }); this.doc = JSON.parse(s.doc); this.emit("undo"); }
   redo() { const s = this.redoStack.pop(); if (!s) return; this.undoStack.push({ doc: JSON.stringify(this.doc), label: s.label }); this.doc = JSON.parse(s.doc); this.emit("redo"); }
   get undoLabel() { return this.undoStack.at(-1)?.label ?? null; }
