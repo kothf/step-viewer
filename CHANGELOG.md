@@ -5,6 +5,44 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1031.0] - 2026-12-23
+
+### Fixed
+
+- Edit in context: the centre of a hole in another part is caught while sketching. Only its rim was within reach before, so a point placed at the centre stayed loose. It works with every drawing tool, Dimension, quick snaps, the Hole command and 3D sketch points, on a turned view as well as straight on, and also when the edited part hides the hole. The sketch follows when the other part moves.
+- The centre of a hole tilted to the sketch plane is caught as well, and so are the ends of tilted arcs and other curved edges. The point is held to that centre and follows it when the hole moves or its tilt changes.
+- On a turned view the snaps look at where a vertex, midpoint or centre really is on screen. The ring shows where the point lands on the sketch plane, and a dashed line joins the two.
+- A click on an edge of another part picks that edge and lights it up where it is, instead of a copy on the edited part. The nearest edge on screen wins, and the panel names it ("Edge of Fan").
+- A loose sketch point dragged onto a vertex, midpoint or hole centre of the model is held there, of the edited part too.
+- The Point tool on a hole centre or on the end of a line makes a point there. Before, nothing appeared, so the Hole command got no position.
+
+### Added
+
+- The message line says what a click would take and on which part, for example "Centre point · Fan".
+
+## [1.1030.0] - 2026-12-23
+
+### Added
+
+- Component colour… for several picked components at once, as one undo step; Reset colour takes them all back.
+
+### Fixed
+
+- Component colour…, Face colour… and Feature colour… did nothing in the installed Linux app: its engine opens the colour window only for a field that is on the page and laid out. They open it now, and the colour picked is kept.
+- A colour set in Properties for a component of an assembly, or for a part, is saved in the document. Before, it was gone at the next change. Reset look takes a component's colour off again.
+- An assembly opened lightweight, or shown while it still builds, draws components in their own colours.
+
+## [1.1029.0] - 2026-12-23
+
+### Fixed
+
+- Merge result joins faces that end up flush: a boss level with the body leaves one face per side with no seam between them, where before the two looked like separate bodies. This covers extrudes, cuts, revolves, sweeps, lofts and ribs, and the copies made by mirrors and patterns.
+- Seams left on the body's own faces where a feature runs into it (a wall drawn through its base) go as well. Split lines stay.
+
+### Changed
+
+- Parts made in earlier versions join their flush faces when they are opened. Fillets, sketches, mates, in-context references and drawing annotations follow to the joined faces. A part keeps its seams when something is attached to one: a parting line, a load or a colour on one of the two faces, a mate or a dimension on the seam.
+
 ## [1.1028.0] - 2026-12-23
 
 ### Added
@@ -7419,7 +7457,10 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1028.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1031.0...HEAD
+[1.1031.0]: https://github.com/kothf/step-viewer/compare/v1.1030.0...v1.1031.0
+[1.1030.0]: https://github.com/kothf/step-viewer/compare/v1.1029.0...v1.1030.0
+[1.1029.0]: https://github.com/kothf/step-viewer/compare/v1.1028.0...v1.1029.0
 [1.1028.0]: https://github.com/kothf/step-viewer/compare/v1.1027.0...v1.1028.0
 [1.1027.0]: https://github.com/kothf/step-viewer/compare/v1.1026.0...v1.1027.0
 [1.1026.0]: https://github.com/kothf/step-viewer/compare/v1.1025.0...v1.1026.0

@@ -204,7 +204,8 @@ export interface SketchPicture { id: string; name?: string; src: string; c: V2; 
 export type RefSig = (string | number)[];
 export interface FaceRef { name: string; hint?: V3; g?: RefSig }
 /** An edge between two named faces; the hint picks between several shared edges. */
-export interface EdgeRef { faces: [string, string]; hint?: V3; g?: RefSig; /** An edge of another component (edit in context, sketch On edge relations only). */ ctx?: CtxEdge; /** The outline of the round face `faces[0]` seen along the sketch normal, on the side nearer `hint` (sketch On edge relations only; both faces name that face). */ sil?: true; /** A curve of an earlier sketch (Convert Entities): the copy follows it; `faces` are empty then. */ sk?: { sketch: string; ent: string } }
+export interface EdgeRef { faces: [string, string]; hint?: V3; g?: RefSig; /** An edge of another component (edit in context, sketch On edge relations only). */ ctx?: CtxEdge; /** The outline of the round face `faces[0]` seen along the sketch normal, on the side nearer `hint` (sketch On edge relations only; both faces name that face). */ sil?: true; /** A curve of an earlier sketch (Convert Entities): the copy follows it; `faces` are empty then. */ sk?: { sketch: string; ent: string };
+  /** One point of the edge instead of its curve (sketch On edge relation on a point): its centre, or the end nearest where the point was. For edges that do not show as a line, circle or arc on the sketch plane, such as a hole tilted to it. */ pt?: "c" | "end" }
 
 // ---------- features ----------
 
@@ -1390,9 +1391,16 @@ export interface PartDoc {
    * Face naming version: 2 = sweep side faces are matched to sketch curves by a point on each edge (exam #77). Absent (files from
    * before 1.410.0): by the edge's centre of mass, which can give an arc's face the name of a smaller concentric curve; kept so the
    * faces their mates and references name stay the same. 3 (new parts from 1.1008.0) = also a revolve's flat faces (lines square to
-   * the axis) are named after their sketch lines, not `:new:k`.
+   * the axis) are named after their sketch lines, not `:new:k`. 4 (new parts from 1.1029.0) = also a merged boss or a cut joins the
+   * faces it leaves flush with the body's into one face (no seam), and the joined face keeps the body's older name.
    */
-  naming?: 2 | 3;
+  naming?: 2 | 3 | 4;
+  /**
+   * An older part (naming below 4) that joins flush faces as naming 4 does: the names that went, each with the joined
+   * face's. Set when the part opens and comes out the same (src/model/joined.ts); false = something outside the part
+   * needs its seams, so it is never joined.
+   */
+  joinFaces?: Record<string, string> | false;
   /** Global variables (Equations). */
   vars?: GlobalVar[];
   /** Configurations; absent: only the default one. */

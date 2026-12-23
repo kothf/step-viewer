@@ -13054,6 +13054,7 @@ try {
     await mp.waitForFunction(() => window.__sv.model?.store);
     // Two 10 mm blocks side by side: their top, bottom and two sides stay split in two.
     await mp.evaluate(() => window.__sv.model.store.change("Two blocks", d => {
+      d.naming = 3; // keeps the seam between the flush blocks, for the heal to merge
       const P = (id, x, y) => ({ id, t: "point", x, y }), Ln = (id, a, b) => ({ id, t: "line", a, b });
       const sq = (id, x0, x1) => ({ id, type: "sketch", name: id, plane: { std: "XY" }, rels: [], dims: [], ents: [P(id + "1", x0, 0), P(id + "2", x1, 0), P(id + "3", x1, 10), P(id + "4", x0, 10), Ln(id + "a", id + "1", id + "2"), Ln(id + "b", id + "2", id + "3"), Ln(id + "c", id + "3", id + "4"), Ln(id + "d", id + "4", id + "1")] });
       d.features.push({ ...sq("a", 0, 10), name: "Sketch1" }, { id: "ea", type: "extrude", name: "Boss-Extrude1", sketch: "a", op: "boss", end: "blind", depth: { v: 5 } },
@@ -13175,7 +13176,9 @@ try {
     await mp.click("#new-part");
     await mp.waitForFunction(() => window.__sv.model?.store);
     // Two stacked 100 × 60 × 10 blocks: the edge between their −Y sides is the parting line.
+    // (face naming 3 keeps the seam between the flush sides; new parts join them, and a split line makes the edge).
     await mp.evaluate(() => window.__sv.model.store.change("Blocks", d => {
+      d.naming = 3;
       const P = (id, x, y) => ({ id, t: "point", x, y }), Ln = (id, a, b) => ({ id, t: "line", a, b });
       const box = (k, plane) => ({ id: k, type: "sketch", name: k, plane, rels: [], dims: [], ents: [P(k + "1", -50, -30), P(k + "2", 50, -30), P(k + "3", 50, 30), P(k + "4", -50, 30), Ln(k + "l1", k + "1", k + "2"), Ln(k + "l2", k + "2", k + "3"), Ln(k + "l3", k + "3", k + "4"), Ln(k + "l4", k + "4", k + "1")] });
       d.features.push(box("a", { std: "XY" }), { id: "ea", type: "extrude", name: "Boss-Extrude1", sketch: "a", op: "boss", end: "blind", depth: { v: 10 } },
@@ -16865,8 +16868,8 @@ try {
     const ready = pg => pg.waitForFunction(() => window.__sv.drw.ready() && !document.querySelector(".drw.stale"), null, { timeout: 90000 });
     await p1.waitForFunction(() => window.__sv.drw.doc()?.sheets[0].views.length === 3, null, { timeout: 90000 });
     await ready(p1);
-    // The load and the three views are stored (the load first).
-    await p1.waitForFunction(() => window.__sv.buildCache.stats.puts >= 5, null, { timeout: 20000 });
+    // The part, that it has no flush faces to join, the load and the three views are stored.
+    await p1.waitForFunction(() => window.__sv.buildCache.stats.puts >= 6, null, { timeout: 20000 });
     const lines1 = await p1.evaluate(() => window.__sv.drw.prims().filter(x => x.layer === "VISIBLE" || x.layer === "HIDDEN").length);
     const hits1 = await p1.evaluate(() => ({ part: window.__sv.model.kernel.cacheHits, drw: window.__sv.drw.helper().diskHits }));
     await p1.close();
@@ -24373,6 +24376,153 @@ return res.maxDisplacement;`);
       `file safety 1.1017: a cut file and a failed save say so plainly, closing with unsaved work asks and keeps it, a drawing saves in place (${JSON.stringify({ cut, failed, close, drw, downloads, errs: errs.slice(0, 3) })})`);
     await ctx.close();
   }
+  // Catching another component's hole while sketching in context, on a turned view (fan-cover.mcadasm).
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const cp = await ctx.newPage();
+    const errs = [];
+    cp.on("pageerror", e => errs.push(e.message));
+    await cp.goto(`${origin}/index.html?debug`);
+    await cp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.setItem("mc:ctxLook", "solid"); });
+    await cp.goto(`${origin}/index.html?debug`);
+    await cp.waitForFunction(() => window.__sv);
+    await cp.setInputFiles("#file-input", resolve("tests/fixtures/ai/fan-cover.mcadasm"));
+    await cp.waitForFunction(() => window.__sv.asm.doc && !window.__sv.asm.building && window.__sv.viewer.parts.length === 3, null, { timeout: 90000 });
+    await cp.locator("#asm-tree .ft-row").filter({ hasText: /\) Cover/ }).first().click({ button: "right" });
+    await cp.locator(".mc-menu button").filter({ hasText: "Edit in context" }).first().click();
+    await cp.waitForFunction(() => document.querySelector("#mc-ret .mc-ctxlook") && window.__sv.model.last()?.data, null, { timeout: 90000 });
+    await cp.evaluate(() => { const m = window.__sv.modeller, d = window.__sv.model.last(), i = d.data.faces.findIndex(f => f.type === "plane" && f.normal[2] > 0.9); return m.createSketch({ face: { name: d.faceNames[i], hint: d.data.faces[i].centroid } }); });
+    await cp.waitForFunction(() => window.__sv.modeller.mode.kind === "sketch" && !window.__sv.viewer.animating, null, { timeout: 60000 });
+    await cp.waitForTimeout(600);
+    await cp.mouse.move(700, 620); await cp.mouse.down({ button: "middle" }); await cp.mouse.move(730, 595, { steps: 3 }); await cp.mouse.move(760, 570, { steps: 3 }); await cp.mouse.up({ button: "middle" });
+    await cp.waitForTimeout(500);
+    const scr = p => cp.evaluate(p => { const v = window.__sv.viewer, q = new v.camera.position.constructor(...p).project(v.camera), r = v.renderer.domElement.getBoundingClientRect(); return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height]; }, p);
+    const state = () => cp.evaluate(() => { const e = window.__sv.modeller.mode.editor, s = e.sk, used = new Set(s.ents.flatMap(x => [x.a, x.b, x.c]).filter(Boolean)); return { free: s.ents.filter(x => x.t === "point" && !x.ref && !used.has(x.id)).map(x => [x.x, x.y].map(v => Math.round(v * 1e6) / 1e6)), ctx: s.rels.filter(r => r.ext?.ctx).length, dof: e.info.dof, lit: e.litCount, says: document.querySelector("#mc-status").textContent, head: document.querySelector(".pm-entprops h4")?.textContent ?? "" }; });
+    // the turn glides on after the button is up: wait until the view stands still
+    for (let was = "", i = 0; i < 40; i++) { const now = (await scr([-35, -35, -11])).map(v => v.toFixed(2)).join(); if (now === was) break; was = now; await cp.waitForTimeout(250); }
+    const c = await scr([-35, -35, -11]), rim = await scr([-35, -37, -11]);
+    await cp.click('#mc-tools [data-c="sk:point"]');
+    await cp.mouse.move(c[0] - 3, c[1] - 2); await cp.mouse.move(c[0], c[1]); await cp.waitForTimeout(150);
+    const hover = await state();
+    await cp.mouse.click(c[0], c[1]); await cp.waitForTimeout(200);
+    const placed = await state();
+    await cp.keyboard.press("Escape"); await cp.keyboard.press("Control+z"); await cp.waitForTimeout(300);
+    await cp.mouse.move(rim[0], rim[1] + 3); await cp.mouse.click(rim[0], rim[1] + 3); await cp.waitForTimeout(200);
+    const edge = await state();
+    // the lug's hole is tilted 30° to the sketch: its centre is held by itself (no circle to copy)
+    await cp.keyboard.press("Control+z"); await cp.waitForTimeout(300);
+    const top = [20, -56 - 4 * Math.sin(Math.PI / 6), 8 + 4 * Math.cos(Math.PI / 6) - 20], tc = await scr(top);
+    await cp.click('#mc-tools [data-c="sk:point"]');
+    await cp.mouse.move(tc[0] - 3, tc[1] - 2); await cp.mouse.move(tc[0], tc[1]); await cp.waitForTimeout(150);
+    await cp.mouse.click(tc[0], tc[1]); await cp.waitForTimeout(200);
+    const tilted = await state();
+    check(tilted.free.length === 1 && Math.hypot(tilted.free[0][0] - 20, tilted.free[0][1] + 58) < 1e-4 && tilted.ctx === 1 && tilted.dof === 0 && /Centre point · Lug/.test(tilted.says),
+      `sketch in context: the centre of a hole tilted to the sketch plane is caught (${JSON.stringify(tilted)})`);
+    check(hover.lit === 1 && /Centre point · Fan · x -35, y -35/.test(hover.says) && placed.free.join() === "-35,-35" && placed.ctx === 1 && placed.dof === 0
+      && edge.free.length === 0 && edge.ctx === 1 && edge.head === "Edge of Fan" && !errs.length,
+      `sketch in context: another part's hole centre is caught on a turned view and its edge is picked where it is (${JSON.stringify({ hover, placed, edge, errs: errs.slice(0, 3) })})`);
+    await ctx.close();
+  }
+  // --- Component colour (1.1030.0): the colour field is on the page and laid out when it opens, the component's colour covers the part's ---
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const cp = await ctx.newPage();
+    const errs = [];
+    cp.on("pageerror", e => errs.push(e.message));
+    const src = (await import("node:fs")).readFileSync(resolve("tests/fixtures/ai/two-blocks.mcadasm"));
+    await cp.goto(`${origin}/index.html?debug&nocache`);
+    await cp.waitForFunction(() => window.__sv);
+    await cp.setInputFiles("#file-input", { name: "two-blocks.mcadasm", mimeType: "application/zip", buffer: src });
+    await cp.waitForFunction(() => window.__sv.asm.lastBuilt?.parts?.length > 1, null, { timeout: 90000 });
+    // the system's window is stood in for: a choice comes only from a field that is on the page
+    await cp.evaluate(() => {
+      const click = HTMLInputElement.prototype.click;
+      HTMLInputElement.prototype.click = function () {
+        if (this.type !== "color") return click.call(this);
+        if (this.isConnected) setTimeout(() => { this.value = window.__pick; this.dispatchEvent(new Event("change", { bubbles: true })); }, 50);
+      };
+    });
+    const look = () => cp.evaluate(() => ({
+      doc: window.__sv.asm.doc.components.map(c => (c.color ? c.color.map(v => Math.round(v * 255)).join(",") : "")),
+      drawn: window.__sv.viewer.parts.map(p => p.material.color.getHexString()),
+    }));
+    // the parts' own colour, which a component's covers
+    await cp.evaluate(() => window.__sv.asm.change(d => { for (const p of Object.values(d.parts)) p.doc.color = [0.2, 0.6, 0.2]; }));
+    await cp.waitForFunction(() => window.__sv.viewer.parts.every(p => p.material.color.getHexString() === "339933"), null, { timeout: 60000 });
+    const ids = await cp.evaluate(() => window.__sv.asm.doc.components.map(c => c.id));
+    const row = i => `#asm-tree .ft-row[data-id="${ids[i]}"]`;
+    await cp.evaluate(() => { window.__pick = "#d03030"; });
+    await cp.click(row(0), { button: "right" });
+    await cp.locator("#asm-menu button", { hasText: /^Component colour…$/ }).click();
+    await cp.waitForFunction(() => window.__sv.viewer.parts[0].material.color.getHexString() === "d03030", null, { timeout: 30000 }).catch(() => {});
+    const one = await look();
+    await cp.evaluate(() => { window.__pick = "#2060c0"; });
+    await cp.click(row(0));
+    await cp.click(row(1), { modifiers: ["Control"] });
+    await cp.click(row(1), { button: "right" });
+    await cp.locator("#asm-menu button", { hasText: /^Component colour \(2\)…$/ }).click();
+    await cp.waitForFunction(() => window.__sv.viewer.parts[1].material.color.getHexString() === "2060c0", null, { timeout: 30000 }).catch(() => {});
+    const two = await look();
+    await cp.click('#asm-quick [data-ac="undo"]');
+    await cp.waitForFunction(() => window.__sv.viewer.parts[1].material.color.getHexString() === "339933", null, { timeout: 30000 }).catch(() => {});
+    const back = await look();
+    // opened lightweight, the component is drawn in its own colour from the meshes kept in the file
+    const saved = Buffer.from(await cp.evaluate(async () => [...await window.__sv.asm.bytes()]));
+    await cp.goto(`${origin}/index.html?debug&nocache&light`);
+    await cp.waitForFunction(() => window.__sv);
+    await cp.setInputFiles("#file-input", { name: "Coloured.mcadasm", mimeType: "application/zip", buffer: saved });
+    await cp.waitForFunction(() => window.__sv.viewer.parts.length > 1, null, { timeout: 60000 });
+    await cp.waitForTimeout(500);
+    const light = { ...await look(), light: await cp.evaluate(() => window.__sv.asm.isLight) };
+    check(one.doc[0] === "208,48,48" && !one.doc[1] && one.drawn[0] === "d03030" && one.drawn[1] === "339933" && two.doc[0] === "32,96,192" && two.doc[1] === "32,96,192" && !two.doc[2]
+      && two.drawn[0] === "2060c0" && two.drawn[1] === "2060c0" && back.doc[0] === "208,48,48" && back.drawn[1] === "339933" && light.light && light.drawn[0] === "d03030" && light.drawn[1] === "339933" && !errs.length,
+      `asm 1.1030: Component colour… colours one or several components over their parts' own colours, one undo step, also when opened lightweight (${JSON.stringify({ one, two, back, light, errs })})`);
+    await ctx.close();
+  }
+  if (inShard(7)) {
+    // model 1.1029: Merge result joins the faces a boss leaves flush with the body; older parts join them when opened, if nothing else changes.
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const jp = await ctx.newPage();
+    jp.on("pageerror", e => errors.push(e.message));
+    await jp.goto(`${origin}/index.html?debug`);
+    await jp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await jp.goto(`${origin}/index.html?debug`);
+    await jp.waitForFunction(() => window.__sv);
+    await jp.click("#new-part");
+    await jp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    const settle = async () => { await jp.waitForTimeout(150); await jp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 }); };
+    const facts = () => jp.evaluate(() => { const r = window.__sv.model.last(); return { n: r.faceNames.length, end: r.faceNames.filter(n => n === "f2:end").length, v: r.props.volume, ok: r.statuses.every(s => s.ok) }; });
+    await jp.evaluate(() => window.__sv.model.store.change("Part", doc => {
+      const rect = (id, x0, y0, x1, y1) => ({ id, type: "sketch", name: id === "s1" ? "Sketch1" : "Sketch2", plane: { std: "XY" }, rels: [], dims: [],
+        ents: [{ id: id + "a", t: "point", x: x0, y: y0 }, { id: id + "b", t: "point", x: x1, y: y0 }, { id: id + "c", t: "point", x: x1, y: y1 }, { id: id + "d", t: "point", x: x0, y: y1 },
+          { id: id + "l1", t: "line", a: id + "a", b: id + "b" }, { id: id + "l2", t: "line", a: id + "b", b: id + "c" }, { id: id + "l3", t: "line", a: id + "c", b: id + "d" }, { id: id + "l4", t: "line", a: id + "d", b: id + "a" }] });
+      doc.features.push(rect("s1", 0, 0, 100, 60), { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } },
+        rect("s2", 100, 0, 120, 60), { id: "f2", type: "extrude", name: "Extrude2", sketch: "s2", op: "boss", end: "blind", depth: { v: 20 } });
+    }));
+    await settle();
+    const joined = await facts();
+    // The same part as an older version saved it: opened, it comes up joined, saved as it was opened; with a face
+    // colour on the bar alone it keeps its seams.
+    const file = async tint => {
+      const d = JSON.parse(await jp.evaluate(() => JSON.stringify(window.__sv.model.store.doc)));
+      d.id = tint ? "oldtint" : "oldplain"; d.name = tint ? "Tinted" : "Old"; d.naming = 3; delete d.joinFaces; delete d.faceColors;
+      if (tint) d.faceColors = { "f2:end": "#ff0000" };
+      const manifest = { format: "mobiuscad", schema: 1, kind: "part", app: "smoke", modified: "2026-12-01T00:00:00Z" };
+      await jp.setInputFiles("#file-input", { name: `${d.name}.mcadprt`, mimeType: "application/zip", buffer: zip(Object.entries({ "manifest.json": JSON.stringify(manifest), "document.json": JSON.stringify(d) })) });
+      await jp.waitForFunction(id => window.__sv.model.store?.doc.id === id && window.__sv.model.last()?.props, d.id, { timeout: 120000 });
+    };
+    await file(false);
+    await jp.waitForFunction(() => window.__sv.model.store.doc.joinFaces && window.__sv.model.last().faceNames.length === 6, null, { timeout: 60000 }).catch(() => {});
+    const after = { ...(await facts()), end: await jp.evaluate(() => window.__sv.model.store.doc.joinFaces?.["f2:end"]), dirty: await jp.evaluate(() => window.__sv.model.store.dirty), toasts: await jp.evaluate(() => [...document.querySelectorAll(".toast")].map(x => x.textContent).filter(x => /found again/.test(x)).length) };
+    await file(true);
+    await jp.waitForTimeout(1500); await settle();
+    const tinted = { ...(await facts()), flag: await jp.evaluate(() => window.__sv.model.store.doc.joinFaces ?? null) };
+    check(joined.ok && joined.n === 6 && !joined.end && Math.abs(joined.v - 144000) < 0.5 && after.ok && after.n === 6 && after.end === "f1:end" && !after.dirty && !after.toasts && Math.abs(after.v - 144000) < 0.5
+      && tinted.ok && tinted.n === 10 && tinted.flag === null,
+      `model 1.1029: a boss flush with the body leaves one face per side; an older part opens joined, one with a colour on the boss's face keeps its seams (${JSON.stringify({ joined, after, tinted })})`);
+    await ctx.close();
+  }
+
   // ---------- desktop row 1.1027: no header row in the desktop app, its buttons sit in the row of tabs ----------
   if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

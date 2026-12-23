@@ -2,6 +2,7 @@
 // view or type the pose), fixed/floating, hide, delete, save and open .mcadasm. The kernel places the
 // components (src/kernel/assembly.ts) and the viewer shows one part per component, so the measuring
 // tools work across components as for an imported assembly.
+import { settleJoins } from "../model/joined";
 import { menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
 import { wireClearBox } from "../boxClearUi";
@@ -22,6 +23,7 @@ import { overwriteAsk, saveFailText, writeHandle } from "../saveFile";
 import { t, onLangChange } from "../i18n";
 import { featureLabel } from "../model/controller";
 import { askFileName, confirmModal, focusPanel, toast, untoast } from "../ui";
+import { pickColour } from "../colorPick";
 import { askAsmProps } from "./propsDlg";
 import { ModifyBox } from "../modifyBox";
 import { ASM_EXT, packAsm, unpackAsm, unpackAsmFile } from "./file";
@@ -641,7 +643,7 @@ export class AsmController {
   private previewBytes(): Uint8Array | null {
     // lightweight: the meshes the file came with plus every part loaded since (FR-ASM-043)
     if (this.light) return packAsmPreview(this.light) ?? this.filePreview;
-    if (this.lastBuilt) return encodeAsmPreview(this.lastBuilt.comps, this.lastBuilt.parts);
+    if (this.lastBuilt) return encodeAsmPreview(this.lastBuilt.comps, this.lastBuilt.parts, k => this.doc?.parts[k]?.doc?.color);
     return this.doc && !this.dirty ? this.filePreview : null;
   }
 
@@ -812,6 +814,8 @@ export class AsmController {
     const before = snap(this.doc);
     const next = restore<AsmDoc>(before);
     fn(next);
+    // A part edited meanwhile may have come back with its flush faces joined: mates and external references follow.
+    settleJoins(this.doc, next);
     // A lightweight assembly builds its parts first when the change needs their faces (FR-ASM-041).
     if (this.light && !this.lightSafe(restore<AsmDoc>(before), next)) { this.light = null; this.lightParts = ""; this.kernel.warm(); }
     if (!this.light) {
@@ -4310,15 +4314,27 @@ export class AsmController {
     return (doc === this.doc ? this.anyComp(id) : doc.components.find(x => x.id === id) ?? this.anyComp(id)) ?? undefined;
   }
 
-  setColor(id: string, color: V3 | null) { this.change(d => { const c = d.components.find(x => x.id === id); if (c) { if (color) c.color = color; else delete c.color; } }); }
+  setColor(id: string, color: V3 | null) { this.setColors([id], color); }
 
-  private pickColor(c: Component) {
-    const inp = document.createElement("input");
-    inp.type = "color";
-    const v = c.color ?? this.doc?.parts[c.part]?.doc.color ?? [0.72, 0.74, 0.78];
-    inp.value = `#${v.map(x => Math.round(x * 255).toString(16).padStart(2, "0")).join("")}`;
-    inp.addEventListener("change", () => { const h = inp.value; this.setColor(c.id, [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255) as V3); });
-    inp.click();
+  /** Colours the components (null = back to their parts' own colours) as one undo step. */
+  setColors(ids: string[], color: V3 | null) {
+    this.change(d => { for (const c of d.components) if (ids.includes(c.id)) { if (color) c.color = [...color]; else delete c.color; } });
+  }
+
+  private pickColor(cs: Component[]) {
+    const c = cs[0];
+    if (c) pickColour(c.color ?? this.doc?.parts[c.part]?.doc.color ?? [0.72, 0.74, 0.78], v => this.setColors(cs.map(x => x.id), v));
+  }
+
+  /** The components whose colour the shown parts `idx` take (a pattern's copies follow their seed), and every shown part that follows them. */
+  colourOwners(idx: number[]): { ids: string[]; parts: number[] } {
+    const owner = (i: number) => {
+      let id = topOf(this.shownIds[i] ?? "");
+      while (id && !this.comp(id) && id.includes("~")) id = id.split("~")[1] ?? "";
+      return this.comp(id) ? id : "";
+    };
+    const ids = [...new Set(idx.map(owner).filter(Boolean))];
+    return { ids, parts: this.shownIds.map((_, i) => i).filter(i => ids.includes(owner(i))) };
   }
 
   private comp(id: string | null) { return id ? this.doc?.components.find(c => c.id === id) ?? null : null; }
@@ -4640,6 +4656,8 @@ export class AsmController {
       ...(cs.some(c => c.suppressed) ? [[t("Unsuppress"), () => each(c => { delete c.suppressed; })] as [string, () => void]] : []),
       [t("Isolate"), () => this.isolate(ids, "hide")],
       [t("Make others transparent"), () => this.isolate(ids, "trans")],
+      [t("Component colour ({n})…", { n }), () => this.pickColor(cs)],
+      ...(cs.some(c => c.color) ? [[t("Reset colour"), () => this.setColors(ids, null)] as [string, () => void]] : []),
       [t("Delete components ({n})", { n }), () => void this.deleteComponents(ids)],
     ], x, y);
   }
@@ -4815,7 +4833,9 @@ export class AsmController {
     else {
       // hashes moved on, or the assembly was just opened: no undo step, and an unsaved assembly stays unsaved
       const changed = JSON.stringify(r.doc.parts) !== JSON.stringify(this.doc.parts);
+      const was = { ...this.doc };
       this.doc.parts = r.doc.parts;
+      settleJoins(was, this.doc);
       if (clean) this.savedAt = snap(this.doc);
       if (changed && r.updated.length) this.rebuild();
       this.renderAll();
@@ -5762,7 +5782,7 @@ export class AsmController {
       ...(c.hidden || c.suppressed ? [] : [[t("Isolate"), () => this.isolate([c.id], "hide")], [t("Make others transparent"), () => this.isolate([c.id], "trans")]] as [string, () => void][]),
       [c.suppressed ? t("Unsuppress") : t("Suppress"), () => this.setSuppressed(c.id, !c.suppressed)],
       ...(this.doc?.parts[c.part]?.asm ? [] : [[t("Material…"), () => void this.pickPartMaterial(c.id)] as [string, () => void]]),
-      [t("Component colour…"), () => this.pickColor(c)],
+      [t("Component colour…"), () => this.pickColor([c])],
       [c.opacity !== undefined && c.opacity < 1 ? t("Make opaque") : t("Change transparency"), () => this.setOpacity(c.id, c.opacity !== undefined && c.opacity < 1 ? null : 0.35)],
       ...(c.color ? [[t("Reset colour"), () => this.setColor(c.id, null)] as [string, () => void]] : []),
       [t("Replace component…"), () => this.replaceComponent(c.id)],

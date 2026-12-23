@@ -25,6 +25,8 @@ export interface Rebuild {
   sketches?: Record<string, SketchFeature | Sketch3dFeature>;
   /** References that resolved under other names or at another place than the document stores, per feature (1.586.0). */
   refs?: Record<string, RefFix[]>;
+  /** Face names that went when flush faces were joined, with the joined face's name (src/model/joined.ts). */
+  joins?: Record<string, string>;
   /** Points along curve features (helix), for the view. */
   curves?: Record<string, V3[]>;
   /** Sheet metal panels and bends (FR-FT-120), for the flat pattern and its DXF. */
@@ -82,7 +84,7 @@ export class ModelKernel {
   private seq = 0;
   private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   private running = false;
-  private queued: { doc: PartDoc; color: V3; quality: number; previewAt?: number; verify?: boolean; resolve: (r: Rebuild | null) => void } | null = null;
+  private queued: { doc: PartDoc; color: V3; quality: number; previewAt?: number; verify?: boolean; trial?: boolean; resolve: (r: Rebuild | null) => void } | null = null;
   heap = 0;
   onCrash: ((msg: string) => void) | null = null;
   /**
@@ -162,11 +164,11 @@ export class ModelKernel {
   /** Warms the worker up before the first feature. */
   warm() { this.start().catch(() => {}); }
 
-  /** Evaluates the document. Resolves null when a newer request replaced this one. */
-  rebuild(doc: PartDoc, color: V3, quality = 1, previewAt?: number, verify = false): Promise<Rebuild | null> {
+  /** Evaluates the document. Resolves null when a newer request replaced this one. `trial`: never written to the disk cache. */
+  rebuild(doc: PartDoc, color: V3, quality = 1, previewAt?: number, verify = false, trial = false): Promise<Rebuild | null> {
     return new Promise(resolve => {
       this.queued?.resolve(null);
-      this.queued = { doc, color, quality, previewAt, verify, resolve };
+      this.queued = { doc, color, quality, previewAt, verify, trial, resolve };
       if (!this.running) void this.pump();
     });
   }
@@ -178,7 +180,7 @@ export class ModelKernel {
       this.queued = null;
       try {
         if (this.heap > RECYCLE_HEAP) this.stop(false);
-        const plain = job.previewAt == null && cacheOn();
+        const plain = job.previewAt == null && !job.trial && cacheOn();
         const key = plain ? await cacheKey("part", job.doc, job.color, job.quality, !!job.verify) : null;
         // The first build of a document: the disk cache answers at once, and the worker still builds it behind,
         // so the edits, picks and exports that follow find it ready (they queue behind it, as before).
@@ -224,7 +226,17 @@ export class ModelKernel {
   private storeLater(key: string | null, r: Rebuild & { heap?: number }) {
     if (this.storeTimer) clearTimeout(this.storeTimer);
     const { heap: _h, ...keep } = r;
-    this.storeTimer = setTimeout(() => { this.storeTimer = null; void cachePut(key, keep); }, STORE_AFTER_MS);
+    this.storeNow = () => { this.storeTimer = null; this.storeNow = null; void cachePut(key, keep); };
+    this.storeTimer = setTimeout(() => this.storeNow?.(), STORE_AFTER_MS);
+  }
+
+  /** The write `storeLater` still has to make. */
+  private storeNow: (() => void) | null = null;
+  /** Writes a waiting result to the disk cache now, before a build of another form of the document replaces it. */
+  flushStore() {
+    if (!this.storeTimer) return;
+    clearTimeout(this.storeTimer);
+    this.storeNow?.();
   }
 
   /** Reads a STEP/IGES/BREP file into BREP text for an imported body (FR-FT-130). */
