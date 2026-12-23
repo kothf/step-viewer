@@ -23,6 +23,10 @@ type Item = VaultItem;
 /** A menu row: an item, a separator, or a heading (its `name` part is a vault name). */
 export type VaultEntry = VaultItem | "-" | { head: string; name?: string };
 
+/** A Vault menu row's icon: remembered folders and vaults kept in the app by what they are, commands by their label. */
+export const vaultIcon = (it: VaultItem) =>
+  it.id.startsWith("folder:") ? MI.folder : it.id.startsWith("ws:") ? MI.vault : menuIcon(it.label);
+
 export class VaultMenu {
   readonly el: HTMLElement;
   private opener: HTMLElement | null = null;
@@ -128,7 +132,7 @@ export class VaultMenu {
     this.el.innerHTML = items.map(it => {
       if (it === "-") return "<hr />";
       if ("head" in it) return `<div class="vm-h">${esc(it.head)}${it.name ? `: <b translate="no">${esc(it.name)}</b>` : ""}</div>`;
-      return `<button role="menuitem" data-v="${esc(it.id)}"${it.on === false ? " disabled" : ""}${it.title ? ` title="${esc(it.title)}"` : ""}${it.title && it.on === false ? ` aria-description="${esc(it.title)}"` : ""}>${iconSlot(it.id.startsWith("folder:") ? MI.folder : it.id.startsWith("ws:") ? MI.vault : menuIcon(it.label))}<span class="fm-l"${it.name ? ' translate="no"' : ""}>${esc(it.label)}</span>${it.note ? `<span class="fm-k">${esc(it.note)}</span>` : ""}</button>`;
+      return `<button role="menuitem" data-v="${esc(it.id)}"${it.on === false ? " disabled" : ""}${it.title ? ` title="${esc(it.title)}"` : ""}${it.title && it.on === false ? ` aria-description="${esc(it.title)}"` : ""}>${iconSlot(vaultIcon(it))}<span class="fm-l"${it.name ? ' translate="no"' : ""}>${esc(it.label)}</span>${it.note ? `<span class="fm-k">${esc(it.note)}</span>` : ""}</button>`;
     }).join("");
     this.el.hidden = false;
     btn.setAttribute("aria-expanded", "true");
