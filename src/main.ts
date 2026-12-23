@@ -2501,6 +2501,41 @@ new ResizeObserver(() => fitCm()).observe($("#cm"));
 onCmTab(() => requestAnimationFrame(fitCm));
 onLangChange(() => { relabelCmTabs(); requestAnimationFrame(fitCm); });
 syncCmTabs();
+// The desktop app (docs in CLAUDE.md "Desktop row"): its native menus and window title already carry what the header
+// showed, so the header row goes and what is left of it sits in the command bar's tab row. The PCB view keeps the header.
+if (isDesktop()) {
+  const app = $("#app"), foot = $(".cm-foot");
+  const lead = document.createElement("div"), tail = document.createElement("div");
+  lead.className = "cm-lead";
+  tail.className = "cm-tail";
+  foot.prepend(lead);
+  foot.append(tail);
+  const moved = ([["#nav-toggle", lead], ["#back-pcb", tail], ["#doc", tail], ["#vault-btn", tail], ["#display-btn", tail], ["#ai-btn", tail], ["#panel-toggle", tail]] as const)
+    .map(([sel, to]) => { const el = $(sel), mark = document.createComment(sel); el.before(mark); return { el, mark, to }; });
+  /** The Display label folds first, then the tabs close up, then the labels of Undo, Save and the like go, before the tabs have to scroll. */
+  const fit = () => {
+    foot.classList.remove("ft-nodisp", "ft-tabs", "ft-icons");
+    const tabs = $("#cm-tabs"), full = () => tabs.scrollWidth > tabs.clientWidth + 1;
+    for (const c of ["ft-nodisp", "ft-tabs", "ft-icons"]) if (full()) foot.classList.add(c);
+  };
+  let queued = false;
+  const fitSoon = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; fit(); }); };
+  const place = () => {
+    const on = !app.classList.contains("gerber");
+    if (on === app.classList.contains("one-row")) return;
+    const had = document.activeElement as HTMLElement | null;
+    app.classList.toggle("one-row", on);
+    for (const { el, mark, to } of moved) { if (on) to.append(el); else mark.after(el); }
+    // Moving a button drops the keyboard focus it had.
+    if (had && had !== document.activeElement && moved.some(m => m.el.contains(had))) had.focus();
+    fitSoon();
+  };
+  new MutationObserver(place).observe(app, { attributes: true, attributeFilter: ["class"] });
+  place();
+  new ResizeObserver(fitSoon).observe(foot);
+  new MutationObserver(fitSoon).observe(foot, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+  onLangChange(fitSoon);
+}
 const PLANE3_INFO = { title: "Section plane", picks: 3, hint: "Pick three points on the plane" };
 
 const PALETTE = ["#e8590c", "#2f9e44", "#1c7ed6", "#ae3ec9", "#f08c00", "#0ca678", "#e03131", "#5f3dc4"];
@@ -3688,7 +3723,9 @@ const sessionViews = new Map<string, NamedView[]>();
   $("#viewport").append(hud);
   const moved = ["#views", "#projection", "#display-mode"].map(sel => { const el = $(sel), mark = document.createComment(sel); el.before(mark); return { el, mark }; });
   const sync = () => {
-    const app = $("#app"), on = (app.classList.contains("model") || app.classList.contains("asm")) && !app.classList.contains("gerber");
+    const app = $("#app"), modelled = app.classList.contains("model") || app.classList.contains("asm");
+    // The desktop app has no header row (desktopRow below), so there an opened STEP file uses this bar as well.
+    const on = (modelled || (isDesktop() && $("#empty").hidden)) && !app.classList.contains("gerber");
     if (on === !hud.hidden) return;
     hud.hidden = !on;
     for (const { el, mark } of moved) { if (on) hud.append(el); else mark.after(el); }
@@ -3711,6 +3748,7 @@ const sessionViews = new Map<string, NamedView[]>();
   new ResizeObserver(place).observe(hud);
   for (const id of ["#mc-confirm", "#asm-confirm"]) new MutationObserver(place).observe($(id), { attributes: true, attributeFilter: ["hidden", "class"] });
   new MutationObserver(sync).observe($("#app"), { attributes: true, attributeFilter: ["class"] });
+  new MutationObserver(sync).observe($("#empty"), { attributes: true, attributeFilter: ["hidden"] });
   sync();
   onLangChange(() => {
     for (const [k, label] of [["area", "Zoom to area"], ["prev", "Previous view (Alt+Z)"], ["section", "Section view"]] as const) {

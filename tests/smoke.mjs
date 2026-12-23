@@ -24373,7 +24373,7 @@ return res.maxDisplacement;`);
       `file safety 1.1017: a cut file and a failed save say so plainly, closing with unsaved work asks and keeps it, a drawing saves in place (${JSON.stringify({ cut, failed, close, drw, downloads, errs: errs.slice(0, 3) })})`);
     await ctx.close();
   }
-  // --- Component colour (1.1027.0): the colour field is on the page and laid out when it opens, the component's colour covers the part's ---
+  // --- Component colour (1.1028.0): the colour field is on the page and laid out when it opens, the component's colour covers the part's ---
   if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const cp = await ctx.newPage();
@@ -24426,7 +24426,34 @@ return res.maxDisplacement;`);
     const light = { ...await look(), light: await cp.evaluate(() => window.__sv.asm.isLight) };
     check(one.doc[0] === "208,48,48" && !one.doc[1] && one.drawn[0] === "d03030" && one.drawn[1] === "339933" && two.doc[0] === "32,96,192" && two.doc[1] === "32,96,192" && !two.doc[2]
       && two.drawn[0] === "2060c0" && two.drawn[1] === "2060c0" && back.doc[0] === "208,48,48" && back.drawn[1] === "339933" && light.light && light.drawn[0] === "d03030" && light.drawn[1] === "339933" && !errs.length,
-      `asm 1.1027: Component colour… colours one or several components over their parts' own colours, one undo step, also when opened lightweight (${JSON.stringify({ one, two, back, light, errs })})`);
+      `asm 1.1028: Component colour… colours one or several components over their parts' own colours, one undo step, also when opened lightweight (${JSON.stringify({ one, two, back, light, errs })})`);
+    await ctx.close();
+  }
+  // ---------- desktop row 1.1027: no header row in the desktop app, its buttons sit in the row of tabs ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    const errs = [];
+    dp.on("pageerror", e => errs.push(e.message));
+    await dp.addInitScript(() => { window.__TAURI_INTERNALS__ = { transformCallback: () => 0, invoke: async c => /launch_files|list_dir|pick_/.test(c) ? [] : null }; });
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    const look = () => dp.evaluate(() => {
+      const box = s => { const r = document.querySelector(s).getBoundingClientRect(); return r.width ? r : null; };
+      const foot = box(".cm-foot"), ids = ["#nav-toggle", "#display-btn", "#ai-btn", "#panel-toggle"];
+      return { header: !!box(".topbar"), top: Math.round(box("#viewport").top), row: !!foot && ids.every(s => { const r = box(s); return !!r && r.top >= foot.top - 1 && r.bottom <= foot.bottom + 1; }), styles: !!document.querySelector("#hud:not([hidden]) #display-mode") };
+    });
+    const start = await look();
+    await dp.setInputFiles("#file-input", resolve("node_modules/occt-import-js/test/testfiles/simple-basic-cube/cube.stp"));
+    await dp.waitForFunction(() => window.__sv.viewer.parts.length > 0 && !document.querySelector("#cm").hidden, null, { timeout: 60000 });
+    await dp.waitForTimeout(300);
+    const step = await look();
+    await dp.evaluate(() => void window.__sv.modeller.newPart("Row"));
+    await dp.waitForFunction(() => document.querySelector("#app").classList.contains("model"), null, { timeout: 60000 });
+    await dp.waitForTimeout(300);
+    const part = await look();
+    check(!start.header && start.top === 0 && !step.header && step.row && step.styles && !part.header && part.row && part.styles && !errs.length,
+      `desktop row 1.1027: no header row in the desktop app; panels, Display and Assistant in the row of tabs, display styles over the model (${JSON.stringify({ start, step, part, errs })})`);
     await ctx.close();
   }
 } catch (err) {

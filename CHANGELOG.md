@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1027.0] - 2026-12-23
+## [1.1028.0] - 2026-12-23
 
 ### Added
 
@@ -16,6 +16,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Component colour…, Face colour… and Feature colour… did nothing in the installed Linux app: its engine opens the colour window only for a field that is on the page and laid out. They open it now, and the colour picked is kept.
 - A colour set in Properties for a component of an assembly, or for a part, is saved in the document. Before, it was gone at the next change. Reset look takes a component's colour off again.
 - An assembly opened lightweight, or shown while it still builds, draws components in their own colours.
+
+## [1.1027.0] - 2026-12-23
+
+### Changed
+
+- Desktop app: the almost empty row under the menu bar is gone, so the model gets that height. Its buttons (left panel, Vault, Display, Assistant, right panel) sit in the row of tabs under the commands; the file name stays in the window title and the document tab. The browser version keeps its header.
+- Desktop app: an opened STEP, IGES or mesh file has its display styles, projection and views in the bar over the model, as parts and assemblies do.
+- Desktop app: View menu ▸ Assistant (Ctrl+I).
+- In a narrow window the command tab in use scrolls into view.
 
 ## [1.1026.0] - 2026-12-23
 
@@ -7416,7 +7425,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1027.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1028.0...HEAD
+[1.1028.0]: https://github.com/kothf/step-viewer/compare/v1.1027.0...v1.1028.0
 [1.1027.0]: https://github.com/kothf/step-viewer/compare/v1.1026.0...v1.1027.0
 [1.1026.0]: https://github.com/kothf/step-viewer/compare/v1.1025.0...v1.1026.0
 [1.1025.0]: https://github.com/kothf/step-viewer/compare/v1.1024.0...v1.1025.0

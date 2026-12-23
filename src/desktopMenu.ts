@@ -79,6 +79,7 @@ async function spec(h: MenuHost, fresh = false): Promise<Spec[]> {
       { id: "c:#views [data-view=fit]", label: t("Zoom to fit") }, {},
       ...VIEWS.map(([n, k]) => ({ id: `k:Ctrl+${k}`, label: t(n), key: `Ctrl+${k}` })), {},
       { id: "k:Ctrl+[", label: t("Left panel"), key: "Ctrl+[" }, { id: "k:Ctrl+]", label: t("Right panel"), key: "Ctrl+]" },
+      { id: "k:Ctrl+I", label: t("Assistant"), key: "Ctrl+I" },
       // says what it switches to, as the language item does
       { id: "c:#theme", label: document.documentElement.dataset.theme === "dark" ? t("Light theme") : t("Dark theme") },
       { id: "c:#lang-btn", label: lang() === "ru" ? "English" : "Русский" }, {},
