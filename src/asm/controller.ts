@@ -54,7 +54,7 @@ import { pathNearestWorld } from "./pathCurve";
 import { matchingHoles, partHoles, swapRef, usedFaces, type HoleInfo } from "./similarHoles";
 import { camLoop, camRefOf, camGeoOf } from "./camProfile";
 import { folderPath, hashBytes, planLinks, type LinkFile } from "./links";
-import { baseFrom, joinPath, fileIn, folderIn, fsaDir, hasRefs, resolveRefs, findMoved, writeRefs, type RefBase, type ResolveResult } from "./refs";
+import { baseFrom, joinPath, liftLinks, fileIn, folderIn, fsaDir, hasRefs, resolveRefs, findMoved, writeRefs, type RefBase, type ResolveResult } from "./refs";
 import { asmFolder, folderAccess, foldersOk, pickFolder, rememberAsmFolder } from "./folders";
 import { folderOf } from "../desktop";
 import { docRowHtml, docRows, type DocRow, type OpenDoc } from "../openDocs";
@@ -3937,6 +3937,7 @@ export class AsmController {
         if (src.asm) p.asm = src.asm;
         p.file = f.name;
         p.link = { path, hash };
+        delete p.virtual;
       });
       toast(t("{name} is linked to {file}.", { name: c.name, file: path }));
     };
@@ -3944,6 +3945,19 @@ export class AsmController {
   }
 
   /** Embed: the part keeps its current document and forgets the file. */
+  /** Make virtual: the component lives in the assembly's file from now on; off: the next Save gives it a file again. */
+  setVirtual(key: string, on: boolean) {
+    const name = this.doc?.parts[key]?.name ?? "";
+    this.missingLinks.delete(key);
+    this.change(d => {
+      const p = d.parts[key];
+      if (!p) return;
+      if (on) { if (p.asm && p.link) liftLinks(p.asm, p.link.path); delete p.link; p.virtual = true; } else delete p.virtual;
+    });
+    this.renderTree();
+    toast(on ? t("{name} is stored in the assembly now. Changes to its own file no longer reach it.", { name }) : t("{name} gets its own file when the assembly is saved.", { name }), undefined, { label: t("Undo"), run: () => this.undo() });
+  }
+
   setLink(key: string, link: { path: string; hash: string } | null) {
     this.missingLinks.delete(key);
     this.change(d => { const p = d.parts[key]; if (!p) return; if (link) p.link = link; else delete p.link; });
@@ -5681,7 +5695,7 @@ export class AsmController {
         : why === "foreign" ? t("{file} now holds another part. The last loaded copy is shown.", { file: lk.path })
         : why === "damaged" ? t("{file} could not be read. The last loaded copy is shown.", { file: lk.path })
         : t("Linked file not found: {file}. The last loaded copy is shown.", { file: lk.path })) : "";
-      const link = lk ? `<span class="ft-link${gone ? " ft-err" : " muted"}" title="${esc(ltxt)}" role="img" aria-label="${esc(ltxt)}">${gone ? "⚠" : "⛓"}</span>` : "";
+      const link = lk ? `<span class="ft-link${gone ? " ft-err" : " muted"}" title="${esc(ltxt)}" role="img" aria-label="${esc(ltxt)}">${gone ? "⚠" : "⛓"}</span>` : doc.parts[c.part]?.virtual ? `<span class="ft-virtual muted" title="${esc(t("Virtual: stored in the assembly, not in a file of its own"))}">${esc(t("virtual"))}</span>` : "";
       const rt = sub ? null : routeOf(doc.parts[c.part]?.doc);
       const rlost = (rt?.f.ends.some(e => e.lost) || rt?.f.via?.some(e => e.lost)) ? `<span class="ft-err" data-v="rlost" title="${esc(t("A connection point of this route is gone, so that end stays where it was. Edit the route and pick it again."))}" role="img" aria-label="${esc(t("A connection point of this route is gone, so that end stays where it was. Edit the route and pick it again."))}">⚠</span>` : "";
       const flex = sub && c.flexible ? `<span class="ft-flex muted" title="${esc(t("Flexible: its own mates solve in this assembly"))}">${esc(t("flexible"))}</span>` : "";
@@ -5875,6 +5889,16 @@ export class AsmController {
     showCtxBar(this.compIcons(id, at.x, at.y), at, beside);
   }
 
+  /** Part file ▸ (FR-ASM-003): where the component's document is kept, seldom changed, so not in the main menu. */
+  private fileItems(c: Component): PopupItem[] {
+    const e = this.doc?.parts[c.part];
+    return [
+      ...(e?.virtual ? [[t("Keep in its own file"), () => this.setVirtual(c.part, false)] as PopupItem] : [[t("Make virtual (store in assembly)"), () => this.setVirtual(c.part, true)] as PopupItem]),
+      ...(e?.link ? [] : [[t("Link to file…"), () => this.linkComponent(c.id)] as PopupItem]),
+      ...(e?.link ? [[t("Update links…"), () => this.updateLinks()] as PopupItem] : []),
+    ];
+  }
+
   /** The context toolbar beside a tree row: at the tree's edge, so it covers no other row. */
   private showRowBar(id: string) {
     const row = $("#asm-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`), box = $("#asm-tree").parentElement;
@@ -5897,8 +5921,7 @@ export class AsmController {
       ...(c.color ? [[t("Reset colour"), () => this.setColor(c.id, null)] as [string, () => void]] : []),
       [t("Replace component…"), () => this.replaceComponent(c.id)],
       ...((v => (v ? [[t("Buy at {vendor}", { vendor: v.vendor }), () => window.open(v.url, "_blank", "noopener,noreferrer")] as [string, () => void]] : []))(vendorOf(this.doc?.parts[c.part]?.doc))),
-      ...(this.doc?.parts[c.part]?.link ? [[t("Embed in the assembly"), () => this.setLink(c.part, null)], [t("Update links…"), () => this.updateLinks()]] as [string, () => void][]
-        : [[t("Link to file…"), () => this.linkComponent(c.id)] as [string, () => void]]),
+      [`${this.doc?.parts[c.part]?.asm ? t("Sub-assembly file") : t("Part file")} ▸`, () => this.popup(this.fileItems(c), x, y)],
       [t("Rename"), () => this.renameState(c.id)],
       [t("Delete"), () => void this.deleteComponent(c.id)],
     ], x, y, this.compIcons(at, x, y));

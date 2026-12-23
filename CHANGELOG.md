@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - Open part, Edit in context and New part open the part in its own document tab; the assembly stays in its tab. Several parts and sub-assemblies of one assembly can be open together. Showing the assembly takes in the changes as one undo step, and the part stays open.
+- Embed in the assembly is now Make virtual (store in assembly), as in other CAD apps, and sits with Link to file and Update links under Part file in the right-click menu; the tree marks such a component “virtual”. Keep in its own file turns it back.
 - What the assembly changes in a part (its material, an undo, a newer file) shows in the part's tab.
 - Closing a part or sub-assembly opened from an assembly asks nothing: the assembly keeps the changes, and saving it writes them to the files.
 - Edit in context shows the assembly as it is now each time the part's tab is opened.
@@ -22,6 +23,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- A component made virtual stays in the assembly. Before, the next Save wrote it to a file and linked it again.
+- A STEP file opened together with a part or drawing gets its tab. Before, only the part opened.
 - The first items of a long component menu, Open part among them, were hidden under the header.
 - An assembly no longer reports a sub-assembly as changed in its file when only the parts' fingerprints inside it moved on.
 - The tab on screen scrolls into sight when many documents are open, and screen readers hear which tabs have unsaved changes.

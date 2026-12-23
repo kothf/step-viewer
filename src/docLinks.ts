@@ -57,12 +57,13 @@ export function linkPath(doc: AsmDoc, key: string): string | null {
   let d: AsmDoc | undefined = doc, at = "", path = "";
   for (const s of steps) {
     const e: AsmDoc["parts"][string] | undefined = d?.parts[s];
-    if (!e?.link) return null;
+    if (!e) return null;
+    if (!e.link) { if (!e.virtual || !e.asm) return null; path = ""; d = e.asm; continue; }
     path = joinPath(at, e.link.path);
     at = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
     d = e.asm;
   }
-  return path;
+  return path || null;
 }
 
 /** The parts of a parked assembly this module changes. */

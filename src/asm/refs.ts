@@ -37,8 +37,14 @@ const jsonOf = (e: Entry) => toJson(e.asm ?? e.doc);
 /** A document's JSON without the file hashes of the parts in it: they move on with every save and are no change. */
 export const bare = (json: string) => json.replace(/"hash": "[0-9a-f]*"/g, '"hash": ""');
 
-/** Toolbox fasteners are made from a table (like other CAD apps' toolbox parts): they stay inside the assembly. */
-export function staysInside(e: Entry): boolean { return !e.asm && /^fastener:/.test(e.doc?.id ?? ""); }
+/** A sub-assembly made virtual: the files of the parts in it are named from the outer assembly's folder now (`path` = its old file). */
+export function liftLinks(asm: AsmDoc, path: string) {
+  const at = dirOf(norm(path));
+  if (at) for (const e of Object.values(asm.parts)) if (e.link) e.link.path = joinPath(at, e.link.path);
+}
+
+/** Virtual components, and Toolbox fasteners, which are made from a table (like other CAD apps' toolbox parts), stay inside the assembly. */
+export function staysInside(e: Entry): boolean { return !!e.virtual || !e.asm && /^fastener:/.test(e.doc?.id ?? ""); }
 
 /** What reading the references did. Names are the part entries' names; keys are top-level part keys. */
 export interface ResolveResult {
@@ -78,7 +84,8 @@ async function resolveInto(doc: AsmDoc, dir: RefDir, base: RefBase, at: string, 
   const reads = new Map(Object.entries(doc.parts).filter(([, e]) => e.link && !seen.has(keyOf(joinPath(at, e.link.path))))
     .map(([key, e]) => [key, dir.read(joinPath(at, e.link!.path)).then(async b => (b ? { bytes: b, hash: await hashBytes(b) } : null), () => null)]));
   for (const [key, e] of Object.entries(doc.parts)) {
-    if (!e.link) continue;
+    // a virtual sub-assembly has no file, but the parts in it may have theirs
+    if (!e.link) { if (e.virtual && e.asm) await resolveInto(e.asm, dir, base, at, out, false, seen); continue; }
     const path = joinPath(at, e.link.path), k = keyOf(path);
     if (seen.has(k)) continue;
     const got0 = await (reads.get(key) ?? dir.read(path).then(async b => (b ? { bytes: b, hash: await hashBytes(b) } : null)));
@@ -203,7 +210,7 @@ async function writeInto(doc: AsmDoc, dir: RefDir, base: RefBase, app: string, a
   /** The id of the document in a file, or null when it holds none we can read. */
   const idIn = async (bytes: Uint8Array, asm: boolean) => { const got = await readEntry(bytes, asm); return got ? (got.asm ? got.asm.id : got.doc!.id) : null; };
   for (const e of Object.values(doc.parts)) {
-    if (staysInside(e) || (!e.doc && !e.asm)) continue;
+    if (staysInside(e) || (!e.doc && !e.asm)) { if (e.virtual && e.asm) await writeInto(e.asm, dir, base, app, at, out, taken); continue; }
     const own = e.asm?.id ?? e.doc.id;
     let path = "";
     let disk: Uint8Array | null = null;

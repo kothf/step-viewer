@@ -43,9 +43,9 @@ ${tryIt("asm:insert", "Вставить компонент")}
 <li><b>Pack and Go</b> (File menu) zips the assembly with its part files beside it, ready to send. Toolbox fasteners stay inside the assembly. Other browsers save the assembly as one file with its parts inside.</li>
 <li><b>Update links…</b> reads the latest part files from a folder.</li>
 </ul></li>
-<li><b>Linked components</b>: right-click a component and choose <b>Link to file…</b> to read its document from a file. The assembly keeps the file's path and a fingerprint of its content, plus the last loaded copy.<ul class="hp-sub">
+<li><b>Linked components</b>: right-click a component and choose <b>Part file ▸ Link to file…</b> to read its document from a file. The assembly keeps the file's path and a fingerprint of its content, plus the last loaded copy.<ul class="hp-sub">
 <li><b>Update links…</b> (also on the assembly's right-click menu) asks for the project folder, reads again every linked file that changed, and marks files that are missing (⚠); those components show their last loaded copy.</li>
-<li><b>Embed in the assembly</b> drops the link.</li>
+<li><b>Part file ▸ Make virtual (store in assembly)</b> keeps the component in the assembly's file only: saving writes no file for it, and changes to its old file no longer reach the assembly. It suits glue, a one-off spacer or a single file to send. The tree marks it <b>virtual</b>. <b>Keep in its own file</b> (or Undo) turns it back.</li>
 </ul></li>
 <li><b>Sub-assemblies</b>: insert a saved MöbiusCAD assembly as a component; it moves as one rigid piece and its parts are listed under it in the tree. Right-click a component for <b>Suppress</b> (out of the view, mass and BOM), <b>Component colour…</b> and <b>Replace component…</b> (mates keep the faces they can find by name). The BOM lists top-level items or parts only.</li>
 <li><b>Flexible sub-assemblies</b>: right-click a sub-assembly and choose <b>Make flexible</b>: its own mates then solve inside this assembly, and you can mate this assembly's parts to its parts (a piston that follows a crank). <b>Make rigid</b> puts its parts back where the sub-assembly has them.</li>
@@ -58,9 +58,9 @@ ${tryIt("asm:insert", "Вставить компонент")}
 <li><b>Упаковать</b> (меню «Файл») собирает сборку с файлами деталей рядом в один ZIP для отправки. Крепёж из библиотеки остаётся внутри сборки. В других браузерах сборка сохраняется одним файлом с деталями внутри.</li>
 <li><b>Обновить связи…</b> читает последние файлы деталей из папки.</li>
 </ul></li>
-<li><b>Связанные компоненты</b>: щёлкните компонент правой кнопкой и выберите <b>Связать с файлом…</b>, чтобы документ читался из файла. Сборка хранит путь к файлу, отпечаток его содержимого и последнюю загруженную копию.<ul class="hp-sub">
+<li><b>Связанные компоненты</b>: щёлкните компонент правой кнопкой и выберите <b>Файл детали ▸ Связать с файлом…</b>, чтобы документ читался из файла. Сборка хранит путь к файлу, отпечаток его содержимого и последнюю загруженную копию.<ul class="hp-sub">
 <li><b>Обновить связи…</b> (есть и в меню самой сборки) просит выбрать папку проекта, перечитывает изменившиеся связанные файлы и помечает отсутствующие (⚠); такие компоненты показывают последнюю загруженную копию.</li>
-<li><b>Встроить в сборку</b> убирает связь.</li>
+<li><b>Файл детали ▸ Сделать виртуальным (хранить в сборке)</b> хранит компонент только в файле сборки: при сохранении файл для него не создаётся, а изменения в его прежнем файле в сборку не попадают. Подходит для клея, разовой проставки или одного файла для отправки. В дереве он помечен словом <b>виртуальный</b>. <b>Хранить в отдельном файле</b> (или «Отменить») возвращает всё обратно.</li>
 </ul></li>
 <li><b>Подсборки</b>: вставьте сохранённую сборку MöbiusCAD как компонент; она движется как одно жёсткое целое, а её детали показаны под ней в дереве. Правый щелчок по компоненту: <b>Погасить</b> (убирает из вида, массы и спецификации), <b>Цвет компонента…</b> и <b>Заменить компонент…</b> (сопряжения сохраняют грани, которые находятся по имени). Спецификация показывает изделия верхнего уровня или только детали.</li>
 <li><b>Гибкие подсборки</b>: щёлкните подсборку правой кнопкой и выберите <b>Сделать гибкой</b>: её собственные сопряжения решаются внутри этой сборки, а детали этой сборки можно сопрягать с её деталями (поршень, который следует за кривошипом). <b>Сделать жёсткой</b> возвращает её детали туда, где они стоят в подсборке.</li>

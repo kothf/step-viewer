@@ -1536,7 +1536,8 @@ const boardGerbers = new Map<string, GerberSet>();
 async function pcbFilesOf(files: File[]): Promise<File[]> {
   const out: File[] = [];
   for (const f of files) {
-    if (is3dName(f.name)) continue;
+    // our own documents are ZIP files too, as a zipped Gerber set is
+    if (is3dName(f.name) || modeller.isPartName(f.name) || asm.isAsmName(f.name) || isDrawingName(f.name)) continue;
     if (isPcbName(f.name) || sniff(new Uint8Array(await f.slice(0, 8192).arrayBuffer()))) out.push(f);
   }
   return out;

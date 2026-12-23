@@ -151,6 +151,17 @@ const seen = {};
 for (const n of await names()) { await tab(n); await pg.waitForFunction(() => window.__sv.viewer.parts.length > 0, null, { timeout: 30000 }); await pg.waitForTimeout(600); await idle(pg); seen[n] = [await onTab(), Object.values(await heights()).join("/"), !!(await bar("mc-ret")) || !!(await bar("asm-ret"))]; }
 check("T7", Object.entries(seen).every(([n, v]) => v[0] === n) && seen["Cube 10x10.stp"], "STEP files, parts, a sub-assembly and an assembly open together: every tab shows its own document", { seen, tabs: await tabs() }, await snap(pg, "all-open"));
 
+// ---- T7b: a STEP file, a part file and nothing else picked together: a tab each.
+{
+  const b7 = await names();
+  writeFileSync(`${TMP}/Second.stp`, (await import("node:fs")).readFileSync(CUBE));
+  await openFiles(pg, [`${TMP}/Second.stp`, await fetchOut("Part1.mcadprt")]);
+  await pg.waitForTimeout(2500); await idle(pg);
+  const a7 = await names();
+  check("T7b", a7.length === b7.length + 1 && a7.includes("Second.stp") && (await onTab()) === "Part1.mcadprt", "a STEP file and a part picked together: the STEP file gets a tab, the open part's tab comes up", { b7, a7, on: await onTab() });
+  await closeTab("Second.stp");
+}
+
 // ---- T8: the same part opened again goes to its tab.
 await tab("Machine"); await asmReady();
 const n8 = (await names()).length;
@@ -186,6 +197,21 @@ await pg.click('#asm-tools [data-ac="newpart"]'); await pg.fill("#asm-pm [data-p
 const t11 = await names();
 await pg.click('#mc-ret [data-a="ret"]'); await asmReady();
 check("T11", t11.includes("Lid.mcadprt") && !(await names()).includes("Lid.mcadprt") && (await comps()).length === k11.length, "New part, nothing drawn, Return to assembly: the empty part's tab closes, nothing is added", { t11, after: await names(), toast: await toasts() });
+
+// ---- T11b: Part file ▸ Make virtual: a mark in the tree, no question, stays inside after Save; Undo and Keep in its own file bring it back.
+{
+  const link = () => pg.evaluate(() => { const a = window.__sv.asm.doc, e = a.parts[a.components.find(c => /Cube/.test(c.name)).part]; return [!!e.link, !!e.virtual]; });
+  const before = await link(), main = await menu("Cube", "Part file ▸");
+  const items = await pg.locator("#asm-menu button").allTextContents(), img = await snap(pg, "part-file-menu");
+  await pg.locator("#asm-menu button").filter({ hasText: "Make virtual" }).click(); await asmReady();
+  const on = await link(), mark = await row("Cube").textContent(), asked = await pg.locator("dialog[open]").count(), imgV = await snap(pg, "virtual");
+  await pg.keyboard.press("Control+s"); await pg.waitForTimeout(3000); await asmReady();
+  const saved = await link();
+  await pg.click("#asm-quick [data-ac=undo]"); await asmReady();
+  const undone = await link();
+  check("T11b", before[0] && !main.some(x => /Embed|virtual|Link to file|Update links/.test(x)) && items.length === 2 && on.join() === "false,true" && /virtual/.test(mark) && !asked && saved.join() === "false,true" && undone[0] && !undone[1],
+    "Part file ▸ Make virtual: marked in the tree, nothing asked, still inside after Save, Undo brings the link back", { before, items, on, mark, saved, undone }, imgV);
+}
 
 // ---- T12: Save all writes everything; then no tab is marked.
 await pg.click("#file-btn"); await pg.click('#file-menu [data-f="save-all"]');

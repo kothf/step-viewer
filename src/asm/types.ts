@@ -65,7 +65,9 @@ export interface AsmDoc {
   parts: Record<string, { name: string; file: string; doc: PartDoc; asm?: AsmDoc;
     /** Linked (FR-ASM-003): the source file by path relative to the assembly's folder and the SHA-256 of
      * its bytes when last read; `doc`/`asm` are then the last loaded copy. Unset = embedded. */
-    link?: { path: string; hash: string } }>;
+    link?: { path: string; hash: string };
+    /** Virtual: kept in the assembly for good, Save writes no file for it. */
+    virtual?: true }>;
   /** Named views (FR-UI-104), kept out of the undo history. */
   views?: NamedView[];
 }
