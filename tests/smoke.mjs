@@ -6333,6 +6333,8 @@ try {
     const dxfT = dxf.data.toString();
     check(svg.name === "Block-Sheet1.svg" && /width="420mm" height="297mm"/.test(svg.data.toString()) && dxf.name === "Block-Sheet1.dxf" && /AC1009/.test(dxfT) && /\nHIDDEN\n/.test(dxfT) && /\nLTYPE\n/.test(dxfT) && pdf.name === "Block.pdf" && pdf.data.subarray(0, 4).toString() === "%PDF" && pdf.data.length > 20000,
       `drawing: export SVG (sheet size in mm), DXF R12 with line-type layers, PDF with the font embedded (${svg.name}, ${dxf.name} ${dxf.data.length} B, ${pdf.name} ${pdf.data.length} B)`);
+    // no save dialog here: Ctrl+S downloads the drawing (with a dialog it saves in place, see the file safety block)
+    await dp.evaluate(() => { window.showSaveFilePicker = undefined; });
     const [sv] = await Promise.all([dp.waitForEvent("download"), dp.keyboard.press("Control+s")]);
     const drwBytes = await readFile(await sv.path());
     // Associative: a change in the part updates the drawing's views.
@@ -24121,6 +24123,63 @@ return res.maxDisplacement;`);
     const fl = await sp.evaluate(() => { const f = window.__sv.sim.state().flow; return { level: f.level, speed: f.tunnel?.speed }; });
     check(stored.collide === "1" && stored.bom === "parts" && stored.amb === "-5" && th.kind === "thermal" && th.passes === 2 && th.ambient === -5 && fl.level === 3 && fl.speed === 20,
       `settings 1.917: Assemblies and Analysis pages set what new studies start with (${JSON.stringify({ stored, th, fl })})`);
+    await ctx.close();
+  }
+  // --- File safety (1.1016.0, /mnt/project-files/tests/file-safety-tests.md): damaged files, failed saves, unsaved work kept ---
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const fp = await ctx.newPage();
+    const errs = [];
+    fp.on("pageerror", e => errs.push(e.message));
+    await fp.goto(`${origin}/index.html?debug&nocache`);
+    await fp.evaluate(() => { localStorage.setItem("sv:tips", "off"); for (const k of Object.keys(localStorage)) if (k.startsWith("mcad:journal:")) localStorage.removeItem(k); });
+    await fp.goto(`${origin}/index.html?debug&nocache`);
+    await fp.waitForFunction(() => window.__sv);
+    const part = { schema: 1, kind: "part", id: "fsafe", name: "Plate", units: { length: "mm", decimals: 2 }, props: {}, rollback: null, features: [
+      { id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [{ id: "p1", t: "point", x: 0, y: 0 }, { id: "p2", t: "point", x: 40, y: 0 }, { id: "p3", t: "point", x: 40, y: 30 }, { id: "p4", t: "point", x: 0, y: 30 },
+        { id: "l1", t: "line", a: "p1", b: "p2" }, { id: "l2", t: "line", a: "p2", b: "p3" }, { id: "l3", t: "line", a: "p3", b: "p4" }, { id: "l4", t: "line", a: "p4", b: "p1" }] },
+      { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 5 } }] };
+    const good = zip(Object.entries({ "manifest.json": JSON.stringify({ format: "mobiuscad", schema: 1, kind: "part", app: "smoke", modified: "2026-12-23T00:00:00Z", units: "mm" }), "document.json": JSON.stringify(part) }));
+    // a file cut short says so, in plain words
+    await fp.setInputFiles("#file-input", { name: "Cut.mcadprt", mimeType: "application/zip", buffer: good.subarray(0, Math.floor(good.length / 2)) });
+    await fp.waitForSelector("#toasts .toast.error", { timeout: 15000 }).catch(() => {});
+    const cut = await fp.$$eval("#toasts .toast.error .msg", t => t.map(x => x.textContent));
+    await fp.evaluate(() => document.querySelectorAll("#toasts .toast").forEach(t => t.remove()));
+    await fp.setInputFiles("#file-input", { name: "Plate.mcadprt", mimeType: "application/zip", buffer: good });
+    await fp.waitForFunction(() => window.__sv.model.last()?.data, null, { timeout: 60000 });
+    await fp.evaluate(() => window.__sv.modeller.store.change("Depth", d => { d.features[1].depth = { v: 8 }; }));
+    // a save that fails (disk full): plain words, the part stays unsaved, the half-written copy is dropped
+    const failed = await fp.evaluate(async () => {
+      let aborted = 0;
+      window.showSaveFilePicker = async o => ({ kind: "file", name: o.suggestedName, createWritable: async () => ({ write: async () => { throw new DOMException("quota", "QuotaExceededError"); }, close: async () => {}, abort: async () => { aborted++; } }) });
+      await window.__sv.modeller.save();
+      return { msg: [...document.querySelectorAll("#toasts .toast.error .msg")].map(x => x.textContent).join(" | "), dirty: window.__sv.modeller.store.dirty, aborted };
+    });
+    // an unsaved assembly in front of the unsaved part: closing the window asks and keeps both
+    await fp.click("#file-btn"); await fp.click('#file-menu [data-f="asm-part"]');
+    await fp.waitForFunction(() => window.__sv.asm.doc && window.__sv.asm.dirty, null, { timeout: 60000 });
+    const close = await fp.evaluate(() => {
+      const e = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(e);
+      const kinds = Object.keys(localStorage).filter(k => k.startsWith("mcad:journal:")).map(k => JSON.parse(localStorage.getItem(k)).kind ?? "part").sort();
+      return { asked: e.defaultPrevented, kinds };
+    });
+    // a drawing saves into the chosen file, then in place
+    await fp.evaluate(() => { window.__w = []; window.showSaveFilePicker = async o => ({ kind: "file", name: o.suggestedName, createWritable: async () => ({ write: async b => { window.__w.push(b.size); }, close: async () => {}, abort: async () => {} }) }); });
+    await fp.click("#file-btn"); await fp.click('#file-menu [data-f="new-drawing"]');
+    await fp.waitForFunction(() => document.getElementById("app").classList.contains("drawing"), null, { timeout: 60000 });
+    let downloads = 0;
+    fp.on("download", () => downloads++);
+    const drw = await fp.evaluate(async () => {
+      window.showSaveFilePickerCalls = 0;
+      const pick = window.showSaveFilePicker;
+      window.showSaveFilePicker = async o => { window.showSaveFilePickerCalls++; return pick(o); };
+      await window.__sv.drawing.save(); await window.__sv.drawing.save();
+      return { writes: window.__w.length, asked: window.showSaveFilePickerCalls, dirty: window.__sv.drawing.dirty };
+    });
+    check(cut.some(m => /damaged or incomplete/.test(m)) && /Not enough space/.test(failed.msg) && !/QuotaExceeded|DOMException/.test(failed.msg) && failed.dirty && failed.aborted === 1
+      && close.asked && close.kinds.join() === "assembly,part" && drw.writes === 2 && drw.asked === 1 && !drw.dirty && !downloads && !errs.length,
+      `file safety 1.1016: a cut file and a failed save say so plainly, closing with unsaved work asks and keeps it, a drawing saves in place (${JSON.stringify({ cut, failed, close, drw, downloads, errs: errs.slice(0, 3) })})`);
     await ctx.close();
   }
 } catch (err) {

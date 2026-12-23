@@ -17,6 +17,8 @@ import { KERNEL_OFFLINE_TEXT, kernelOffline, ModelKernel, type ImportedBody } fr
 import type { ModelSnap } from "../drawing/drawing.worker";
 import { newPart, uid } from "../model/doc";
 import { PART_EXT, toJson, unpackPart } from "../model/file";
+import { journalDrop } from "../model/journal";
+import { saveFailText, writeHandle } from "../saveFile";
 import { t, onLangChange } from "../i18n";
 import { featureLabel } from "../model/controller";
 import { askFileName, confirmModal, focusPanel, toast, untoast } from "../ui";
@@ -402,6 +404,14 @@ export class AsmController {
     return e;
   }
   get dirty() { return !!this.doc && JSON.stringify(this.doc) !== this.savedAt; }
+  /** The unsaved assembly for the autosave journal (FR-STO-003); null when it is saved. */
+  journalEntry(): { doc: AsmDoc; fileName: string } | null { return this.doc && this.dirty ? { doc: this.doc, fileName: this.fileName } : null; }
+  /** Opens an assembly kept by the autosave journal; it stays unsaved until it is saved again. */
+  recover(doc: AsmDoc, fileName: string) {
+    this.load(doc, fileName, null, null, new Map());
+    this.savedAt = "";
+    this.renderAll();
+  }
 
   /**
    * A drawing of this assembly (FR-DRW-030): the shown components' shape from this kernel, which has built the parts
@@ -680,7 +690,7 @@ export class AsmController {
   /** Marks the open assembly saved (the vault wrote it). */
   markSaved() {
     if (!this.doc) return;
-    this.savedAt = JSON.stringify(this.doc);
+    this.savedAt = JSON.stringify(this.doc); journalDrop(this.doc.id);
     this.renderAll();
   }
 
@@ -5042,7 +5052,7 @@ export class AsmController {
       if (this.doc !== doc) return false;
       if (pre.updated.length) this.change(d => { d.parts = w.doc.parts; });
       else this.doc.parts = w.doc.parts;
-    } catch (err) { toast(t("Could not save: {err}", { err: t((err as Error).message) }), true); return false; }
+    } catch (err) { toast(saveFailText(err, name, true), true, { label: t("Save as…"), run: () => void this.save(true) }); return false; }
     finally { $("#asm-busy").hidden = true; this.refsBusy = false; }
     this.folder = folder;
     this.fileName = name;
@@ -5050,7 +5060,7 @@ export class AsmController {
     this.missingLinks.clear();
     this.refWhy.clear();
     void rememberAsmFolder(this.doc.id, folder);
-    this.savedAt = JSON.stringify(this.doc);
+    this.savedAt = JSON.stringify(this.doc); journalDrop(this.doc.id);
     this.renderAll();
     this.renderRefsBar();
     this.host.saved?.(name, bytes);
@@ -5081,7 +5091,7 @@ export class AsmController {
       if (this.vault.readOnly) { readOnlySaveToast(this.vault); return; }
       try { await this.vault.save(await pack()); }
       catch (err) { toast(t("Could not save: {err}", { err: t((err as Error).message) }), true); return; }
-      this.savedAt = JSON.stringify(this.doc);
+      this.savedAt = JSON.stringify(this.doc); journalDrop(this.doc.id);
       this.renderAll();
       toast(t("Saved {name}", { name: this.title }), "success");
       return;
@@ -5096,9 +5106,7 @@ export class AsmController {
       if (w.showSaveFilePicker) {
         if (!this.handle || as) this.handle = await w.showSaveFilePicker({ suggestedName: suggested, types: [{ description: "MöbiusCAD assembly", accept: { "application/zip": [ASM_EXT] } }] });
         bytes = await pack();
-        const out = await (this.handle as FileSystemFileHandle & { createWritable(): Promise<FileSystemWritableFileStream> }).createWritable();
-        await out.write(new Blob([bytes as BlobPart], { type: "application/zip" }));
-        await out.close();
+        await writeHandle(this.handle, new Blob([bytes as BlobPart], { type: "application/zip" }));
         this.fileName = this.handle.name;
       } else {
         // No save dialog in this browser: ask for the name on the first save and on Save as (exam #9).
@@ -5112,8 +5120,8 @@ export class AsmController {
         setTimeout(() => URL.revokeObjectURL(a.href), 5000);
         this.fileName = file;
       }
-    } catch (err) { if ((err as Error).name !== "AbortError") toast(t("Could not save: {err}", { err: (err as Error).message }), true); return; }
-    this.savedAt = JSON.stringify(this.doc);
+    } catch (err) { if ((err as Error).name !== "AbortError") toast(saveFailText(err, this.handle?.name || this.fileName || suggested), true, { label: t("Save as…"), run: () => void this.save(true) }); return; }
+    this.savedAt = JSON.stringify(this.doc); journalDrop(this.doc.id);
     this.renderAll();
     this.host.saved?.(this.fileName, bytes);
     toast(t("Saved {name}", { name: this.fileName }), "success");

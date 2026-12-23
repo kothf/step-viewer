@@ -25,7 +25,8 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { Viewer, type DisplayMode, type Part } from "./viewer/Viewer";
 import { NavCube } from "./viewer/NavCube";
 import { DocTabs, type DocTab } from "./docTabs";
-import { journalDrop, packPart, PART_EXT, toJson, unpackPart } from "./model/file";
+import { packPart, PART_EXT, toJson, unpackPart } from "./model/file";
+import { journalDrop, journalKeep, onJournalFull, type JournalDoc } from "./model/journal";
 import type { PartTab } from "./model/controller";
 import type { AsmTab } from "./asm/controller";
 import type { DrawingTab } from "./drawing/workspace";
@@ -89,7 +90,7 @@ import { SimController } from "./sim/ui";
 import { asmModel, partModel, type AsmModel } from "./sim/model";
 import { gestureDialog } from "./gestureUi";
 import { openPrefs, type SettingsPage } from "./prefsUi";
-import { getPref, nativeWanted, onPrefs } from "./prefs";
+import { autosaveDelay, getPref, nativeWanted, onPrefs } from "./prefs";
 import { DrawingWorkspace } from "./drawing/workspace";
 import { isDrawingName } from "./drawing/file";
 import { AsmController, TOOLBOX_MIME } from "./asm/controller";
@@ -304,6 +305,12 @@ const modeller = new ModelController({
   leaveOthers: () => { docs?.before3d(); asm.close(); },
   opened: label => docs?.opened("part", label),
   openNames: () => (docs?.tabs ?? []).map(x => x.label.replace(/\s*•$/, "").replace(/\.[^.]+$/, "")),
+  // an assembly or drawing on the start screen's list of unsaved work (FR-STO-003)
+  recover: async j => {
+    if (j.kind === "assembly") { modeller.close(); asm.recover(j.doc, j.fileName); return true; }
+    if (j.kind === "drawing") { await drawing.recover(j.doc, j.fileName); return true; }
+    return false;
+  },
   appVersion: __APP_VERSION__,
 }, new URL("occt/", document.baseURI).href);
 // Assemblies (FRS 10): components placed by the kernel, shown as one viewer part each.
@@ -902,8 +909,9 @@ docs = new DocTabs({
   view: () => ($("#empty").hidden && viewer.parts.length ? viewer.getView() : null),
   park(kind) {
     if (kind === "part") return modeller.park();
-    if (kind === "asm") return asm.park();
-    if (kind === "drawing") return drawing.park();
+    // an unsaved document going into a tab is kept by the journal too (a part keeps itself when it closes)
+    if (kind === "asm") { const j = asm.journalEntry(); if (j) journalKeep(j.doc, j.fileName); return asm.park(); }
+    if (kind === "drawing") { const j = drawing.journalEntry(); if (j) journalKeep(j.doc, j.fileName); return drawing.park(); }
     const src = modelSrc;
     modelSrc = null;
     return src;
@@ -924,9 +932,9 @@ docs = new DocTabs({
   },
   close(kind) {
     if (kind === "drawing") { drawing.park(); return; }
-    // Closed for good: the recovery journal drops the part too.
+    // Closed for good: the recovery journal drops the document too.
     if (kind === "part") { const id = modeller.store?.doc.id; modeller.close(); if (id) journalDrop(id); }
-    else if (kind === "asm") asm.close();
+    else if (kind === "asm") { const id = asm.doc?.id; asm.close(); if (id) journalDrop(id); }
     clearModelView();
   },
   label: kind => (kind === "drawing" ? (drawing.title ? `${drawing.title}${drawing.vault ? ` · ${drawing.vault.label}` : ""}` : null) : docState[0] || null),
@@ -944,10 +952,52 @@ docs = new DocTabs({
     return vaultPanel.closeReminder(tie);
   },
   forget(tab) {
-    // Closed without saving: no "recover unsaved part" card for it later.
-    if (tab.kind === "part" && tab.state) journalDrop((tab.state as PartTab).store.doc.id);
+    // Closed without saving: no "recover unsaved work" entry for it later.
+    const kept = tabDoc(tab);
+    if (kept) journalDrop(kept.doc.id);
   },
 }, $("#doc-tabs"));
+
+/** The document behind a tab, parked or live (live ones only while unsaved), for the autosave journal. */
+function tabDoc(tab: DocTab): { doc: JournalDoc; fileName: string } | null {
+  const st = tab.state;
+  if (tab.kind === "part") return st ? { doc: (st as PartTab).store.doc, fileName: (st as PartTab).fileName } : modeller.journalEntry();
+  if (tab.kind === "asm") return st ? { doc: (st as AsmTab).doc, fileName: (st as AsmTab).fileName } : asm.journalEntry();
+  if (tab.kind === "drawing") return st ? { doc: (st as DrawingTab).store.doc, fileName: (st as DrawingTab).fileName } : drawing.journalEntry();
+  return null;
+}
+/** Every unsaved document: the live ones and the ones parked in tabs. */
+function unsavedDocs(): { doc: JournalDoc; fileName: string }[] {
+  const out = new Map<string, { doc: JournalDoc; fileName: string }>();
+  for (const tab of docs?.dirtyTabs() ?? []) { const d = tabDoc(tab); if (d) out.set(d.doc.id, d); }
+  for (const d of [modeller.journalEntry(), asm.journalEntry(), drawing.journalEntry()]) if (d) out.set(d.doc.id, d);
+  return [...out.values()];
+}
+// No room in the browser to keep unsaved work: said once per document, so the person saves it to a file (FR-STO-003).
+onJournalFull(name => toast(t("There is no room left in this browser to keep unsaved changes of {name}. Save it to a file now.", { name }), "warn"));
+// Closing or reloading the window with unsaved work anywhere asks first, and keeps every unsaved document for recovery.
+window.addEventListener("beforeunload", e => {
+  const unsaved = unsavedDocs();
+  if (!unsaved.length) return;
+  for (const d of unsaved) journalKeep(d.doc, d.fileName);
+  e.preventDefault();
+});
+// Assemblies and drawings are kept by the journal while open, like parts (a part keeps itself after each change).
+{
+  const last = new Map<string, string>();
+  const tick = () => {
+    const wait = autosaveDelay();
+    window.setTimeout(tick, Math.max(3000, wait ?? 3000));
+    if (wait === null) return;
+    for (const d of [asm.journalEntry(), drawing.journalEntry()]) {
+      if (!d) continue;
+      const text = JSON.stringify(d.doc);
+      if (last.get(d.doc.id) === text) continue;
+      if (journalKeep(d.doc, d.fileName)) last.set(d.doc.id, text);
+    }
+  };
+  window.setTimeout(tick, 3000);
+}
 
 /** File name and status (idle / loading / ready / error) in the header. */
 let docState: [string, "idle" | "loading" | "ready" | "error"] = ["", "idle"];
@@ -1094,7 +1144,7 @@ async function openFiles(files: File[]) {
     void recentAdd([main, ...files.filter(f => f !== main)].map(f => ({ name: f.name, data: f })));
   }
   const drawingFile = files.find(f => isDrawingName(f.name));
-  if (drawingFile) return drawing.openFile(drawingFile);
+  if (drawingFile) return drawing.openFile(drawingFile, handleOf(drawingFile));
   // an assembly picked with its part files (its whole folder): the assembly opens, the parts are its references
   const asmFile = files.find(f => asm.isAsmName(f.name));
   if (asmFile) { if (!(await toOpenTab(asmFile, "asm"))) await asm.openFile(asmFile, handleOf(asmFile)); return; }

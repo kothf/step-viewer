@@ -3,6 +3,7 @@
 // (relative to the assembly's folder) and the SHA-256 of its bytes. Open and switching back to the assembly read
 // the folder again, so a part edited in its own file updates every assembly that uses it. `doc`/`asm` stay in the
 // assembly as the last loaded copy: an assembly sent alone, or a part file gone missing, still opens.
+import { writeHandle } from "../saveFile";
 import { PART_EXT, packPart, toJson, unpackPart } from "../model/file";
 import type { PartDoc } from "../model/types";
 import { ASM_EXT, packAsm, unpackAsm } from "./file";
@@ -277,9 +278,7 @@ export function fsaDir(root: FileSystemDirectoryHandle): RefDir {
       const w = await walk(p, true);
       if (!w) throw new Error(`Could not write ${p}`);
       const h = await w[0].getFileHandle(w[1], { create: true }) as FileSystemFileHandle & { createWritable(): Promise<FileSystemWritableFileStream> };
-      const s = await h.createWritable();
-      await s.write(data as BlobPart);
-      await s.close();
+      await writeHandle(h, data as BlobPart);
     },
     async list() {
       const out: string[] = [];
