@@ -5,7 +5,9 @@
 import type { Frame, SkEnt, SketchFeature, V2, V3 } from "../model/types";
 
 /** A model edge in world millimetres (the viewer's EdgeInfo, or one built from an OCCT edge). */
-export interface ModelEdge { type: string; start: V3; end: V3; mid: V3; closed: boolean; center?: V3; axis?: V3; radius?: number; pts?: number[] }
+export interface ModelEdge { type: string; start: V3; end: V3; mid: V3; closed: boolean; center?: V3; axis?: V3; radius?: number; pts?: number[];
+  /** Ranking handicap in screen pixels: an edge of another component, more when this part hides it. */
+  away?: number }
 
 /** An edge projected into sketch coordinates. */
 export type ExtGeo = { t: "line"; a: V2; b: V2 } | { t: "circle"; c: V2; r: number } | { t: "arc"; c: V2; a: V2; b: V2 }
@@ -82,6 +84,40 @@ export function projectEdge(ed: ModelEdge, f: Frame): ExtGeo | null {
   const sw = (x: number, y: number) => { let k = y - x; while (k <= 0) k += Math.PI * 2; return k; };
   const ccw = sw(ang(a), ang(m)) < sw(ang(a), ang(b));
   return { t: "arc", c, a: ccw ? a : b, b: ccw ? b : a };
+}
+
+/** A model edge as a polyline (3 numbers per point) for drawing and picking: its own points, else made from its line, circle or arc. */
+export function edgeLine(ed: ModelEdge): ArrayLike<number> {
+  if (ed.pts && ed.pts.length >= 6) return ed.pts;
+  if (ed.type === "line" || !ed.center || !ed.axis || !ed.radius) return [...ed.start, ...ed.end];
+  const c = ed.center, n = ed.axis, sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const u = sub(ed.start, c), v = cross(n, u), TAU = Math.PI * 2;
+  const ang = (w: V3) => { const d = sub(w, c), a = Math.atan2(dot(d, v), dot(d, u)); return a < 0 ? a + TAU : a; };
+  let sweep = TAU;
+  if (!ed.closed) { sweep = ang(ed.end); if (ang(ed.mid) > sweep) sweep -= TAU; }
+  const out: number[] = [], N = Math.max(8, Math.ceil(Math.abs(sweep) / TAU * 72));
+  for (let i = 0; i <= N; i++) { const a = (sweep * i) / N, k = Math.cos(a), m = Math.sin(a); for (let j = 0; j < 3; j++) out.push(c[j] + u[j] * k + v[j] * m); }
+  return out;
+}
+
+/** A point of a projected edge a sketch snap can take: its place on the sketch plane, which one it is, and the model point it comes from. */
+export interface ExtPoint { p: V2; at: "a" | "b" | "mid" | "c"; w?: V3 }
+
+/**
+ * The ends, middle and centre of a projected edge, each with the model point behind it: on a turned view the
+ * model point and its place on the sketch plane are apart on screen, and the cursor aims at the model point.
+ */
+export function extPoints(ed: ModelEdge, g: ExtGeo, f: Frame): ExtPoint[] {
+  if (g.t === "spline") return [];
+  if (g.t === "circle") return [{ p: g.c, at: "c", w: ed.center }];
+  // Which end of the edge a projected end is (an arc may run the other way round; none for a curve seen edge-on).
+  const end = (q: V2): V3 | undefined => [ed.start, ed.end].find(w => { const u = uvOf(f, w); return Math.hypot(u[0] - q[0], u[1] - q[1]) < 1e-6 * (1 + Math.hypot(q[0], q[1])); });
+  const out: ExtPoint[] = [{ p: g.a, at: "a", w: end(g.a) }, { p: g.b, at: "b", w: end(g.b) }];
+  if (g.t === "arc") return [...out, { p: uvOf(f, ed.mid), at: "mid", w: ed.mid }, { p: g.c, at: "c", w: ed.center }];
+  // The middle of a full circle seen edge-on is its centre.
+  return [...out, { p: [(g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2], at: "mid", w: ed.type === "line" ? ed.mid : ed.closed ? ed.center : undefined }];
 }
 
 /** Puts a sketch curve onto projected edge geometry; false when the kinds differ (a line cannot follow a circle). */

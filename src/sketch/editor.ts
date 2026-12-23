@@ -11,8 +11,9 @@ import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import type { Viewer } from "../viewer/Viewer";
-import type { ArcCond, EdgeRef, Frame, RelKind, SkDim, SkEnt, SketchFeature, SketchPicture, SkRel, TextFont, TextOutline, V2 } from "../model/types";
-import { applyExt, piercePoint, projectEdge, uvOf, type ExtGeo, type ModelEdge } from "./external";
+import type { ArcCond, EdgeRef, Frame, RelKind, SkDim, SkEnt, SketchFeature, SketchPicture, SkRel, TextFont, TextOutline, V2, V3 } from "../model/types";
+import { applyExt, edgeLine, extPoints, piercePoint, projectEdge, type ExtGeo, type ExtPoint, type ModelEdge } from "./external";
+import { SNAP_FILTERS } from "../tools/Snapper";
 import { extPoly, pickedEdges, type ConvItem } from "./convert";
 import { renameIn } from "../model/params";
 export { refPts } from "./define";
@@ -97,8 +98,8 @@ export interface SketchHost {
    * chain of edges round a face (`chain`), or a curve of another shown sketch. Null when nothing is there.
    */
   convertPick?(e: PointerEvent, chain: boolean): ConvItem | null;
-  /** Model edges at the pointer (the one under it, then those meeting at the snapped vertex or centre), for snapping while drawing. */
-  modelEdge?(e: PointerEvent): ModelEdge[];
+  /** Model edges at the pointer (the one under it, then those meeting at the snapped vertex or centre, then other components' edges and the circles whose centre is within `reach` px), for snapping while drawing. */
+  modelEdge?(e: PointerEvent, reach?: number): ModelEdge[];
   /** Dimension names typed by the user: rewrite "old@Sketch" in the other features' expressions (FR-SK-065). */
   renamedDim?(from: string, to: string): void;
 }
@@ -114,6 +115,8 @@ const HV_TOL = (3 * Math.PI) / 180;
 
 type Hit = { id: string; kind: "point" | "line" | "circle" | "arc" | "ellipse" | "spline" | "origin" | "dim" | "rel"; d: number };
 /** A snapped cursor point: an existing point, a curve, horizontal/vertical or an inferred relation (FR-SK-052). */
+/** A model edge at the cursor (`at` "on"), or one of its points: `w` = that point on the model, `p` = its place on the sketch plane. */
+type ModelSnap = { p: V2; ed: ModelEdge; g: ExtGeo; at: ExtPoint["at"] | "on"; w?: V3 };
 type Snap = { p: V2; id: string | null; curve: string | null; hv: "horizontal" | "vertical" | null; rel?: { t: "perpendicular" | "parallel" | "tangent"; ref: string } };
 
 /** Under-defined analysis arrows (FR-SLV-010). */
@@ -203,7 +206,7 @@ export class SketchEditor {
    * join on release); `copy` = Ctrl+drag copies the selection (FR-SK-044), `untoggle` = a Ctrl+click without a move
    * deselects it.
    */
-  private drag: { ids: string[]; start: V2; orig: Map<string, V2>; circle?: string; moved: boolean; base: SketchFeature; point?: string; target?: { t: "coincident" | "onCurve"; id: string } | null; copy?: boolean; untoggle?: string | null; made?: string[]; ins?: { id: string; x: number; y: number } } | null = null;
+  private drag: { ids: string[]; start: V2; orig: Map<string, V2>; circle?: string; moved: boolean; base: SketchFeature; point?: string; target?: { t: "coincident" | "onCurve"; id: string } | null; model?: ModelSnap | null; copy?: boolean; untoggle?: string | null; made?: string[]; ins?: { id: string; x: number; y: number } } | null = null;
   /** The cursor in sketch coordinates, shown in the status bar (FR-SK-047). */
   private cursorUV: V2 | null = null;
   private labels = new Map<string, HTMLElement>();
@@ -272,6 +275,7 @@ export class SketchEditor {
     this.dropGrid();
     for (const id of [...this.picObjs.keys()]) this.dropPicture(id);
     this.showAlign([]);
+    this.dropLink();
     this.clearGroup();
     for (const l of this.labels.values()) l.remove();
     this.labels.clear();
@@ -295,6 +299,8 @@ export class SketchEditor {
   }
 
   setTool(tool: SkTool) {
+    this.caught = null;
+    this.lastModel = null;
     // Leaving Convert Entities with picks waiting applies them, as a feature panel is applied when another command starts.
     if (this.converting && tool !== "convert") {
       const c = this.converting;
@@ -354,6 +360,12 @@ export class SketchEditor {
     return [((s.x + 1) / 2) * v.size.x, ((1 - s.y) / 2) * v.size.y];
   }
 
+  /** Where a model point shows on the canvas. */
+  private screen3(w: V3): V2 {
+    const v = this.host.viewer, s = new THREE.Vector3(...w).project(v.camera);
+    return [((s.x + 1) / 2) * v.size.x, ((1 - s.y) / 2) * v.size.y];
+  }
+
   /** Sketch units per screen pixel near a point. */
   private px(p: V2) { return this.host.viewer.pxWorld(this.w(p)); }
 
@@ -392,10 +404,14 @@ export class SketchEditor {
         if (d < tol) out.push({ id: e.id, kind: "point", d: d * 0.9 });
       }
     }
+    const cr = this.lastEv ? this.host.viewer.renderer.domElement.getBoundingClientRect() : null;
     if (opts.curves !== false) for (const e of this.sk.ents) {
       if (ex.has(e.id)) continue;
       let d = Infinity;
-      if (e.t === "line") d = segDist(p, this.pt(e.a), this.pt(e.b));
+      // The hidden copy of a model edge is picked on that edge, where it lights up, not on its shadow on the sketch plane.
+      const L = cr && "ref" in e && e.ref ? this.refLine(e.id) : null;
+      if (L) d = this.linePx(L, [this.lastEv!.clientX - cr!.left, this.lastEv!.clientY - cr!.top]) * this.px(p);
+      else if (e.t === "line") d = segDist(p, this.pt(e.a), this.pt(e.b));
       else if (e.t === "circle") d = Math.abs(Math.hypot(p[0] - this.pt(e.c)[0], p[1] - this.pt(e.c)[1]) - e.r);
       else if (e.t === "arc") d = arcDist(p, this.pt(e.c), this.pt(e.a), this.pt(e.b));
       else if (e.t === "spline") d = nearestOn(this.splineLine(e), p).d;
@@ -492,6 +508,7 @@ export class SketchEditor {
     const p = this.uv(e);
     if (!p) return true;
     this.cursorUV = p;
+    this.caught = null;
     if (!this.reattaching && !this.piercing) this.statusHint();
     if (this.box) {
       this.box.b = p;
@@ -519,8 +536,14 @@ export class SketchEditor {
       }
       // Drag to merge (FR-SK-043): a point dropped on a point, the origin or a curve joins it; Ctrl leaves it free.
       d.target = d.point ? this.mergeTarget(d.point, p) : null;
-      const to = d.target?.t === "coincident" ? this.pt(d.target.id) : d.target ? this.project(p, d.target.id) : null;
-      this.showInfer(d.target ? { p: to!, id: d.target.t === "coincident" ? d.target.id : null, curve: d.target.t === "onCurve" ? d.target.id : null, hv: null } : null);
+      // A model point (a vertex, midpoint or hole centre, of this part or of another component) catches it too.
+      this.marker.visible = false;
+      this.dropLink();
+      this.caught = null;
+      d.model = d.point && d.target?.t !== "coincident" && !this.suppressed() ? this.modelSnapAt(p, true) : null;
+      if (d.model) { d.target = null; this.caught = d.model; this.showMarker(d.model.p, d.model.w); }
+      const to = d.model ? d.model.p : d.target?.t === "coincident" ? this.pt(d.target.id) : d.target ? this.project(p, d.target.id) : null;
+      this.showInfer(d.model ? { p: d.model.p, id: "model", curve: null, hv: null } : d.target ? { p: to!, id: d.target.t === "coincident" ? d.target.id : null, curve: d.target.t === "onCurve" ? d.target.id : null, hv: null } : null);
       const r = d.circle ? solve(this.sk, { circle: d.circle, to: p })
         : solve(this.sk, { points: d.ids.map(id => ({ id, to: to && id === d.point ? to : [d.orig.get(id)![0] + dx, d.orig.get(id)![1] + dy] as V2 })) });
       this.info = r;
@@ -530,6 +553,7 @@ export class SketchEditor {
     if (this.tool === "dim" && this.dimDraft.dim) {
       // The item a click would add as the second pick lights up too, not only before the first.
       this.hover = this.hits(p)[0] ?? null;
+      this.caught = !this.hover && this.dimDraft.picks.length === 1 ? this.modelSnapAt(p, false) : null;
       this.placeDimDraft(p);
       this.render();
       return true;
@@ -539,6 +563,12 @@ export class SketchEditor {
     this.hover = this.tool === "select" || this.tool === "dim" || this.tool === "hord" || this.tool === "vord" || pick ? this.hits(p, { points: !pick })[0] ?? null
       : this.tool === "fillet" || this.tool === "chamfer" ? this.hits(p, { curves: false }).find(h => h.kind === "point") ?? null
       : this.snapHover(snap);
+    // Select and Dimension: the model edge or point a click would take lights up where it is, as it does while drawing.
+    if ((this.tool === "select" || this.tool === "dim") && !this.hover) {
+      const ms = this.modelSnapAt(p, false);
+      this.caught = ms;
+      if (ms && ms.at !== "on") this.showMarker(ms.p, ms.w); else { this.marker.visible = false; this.dropLink(); }
+    }
     if (this.converting) {
       const h = this.reattaching || this.piercing ? null : this.host.convertPick?.(e, this.convertChain) ?? null;
       if ((h?.key ?? "") !== (this.converting.hover?.key ?? "")) this.converting.hover = h;
@@ -550,6 +580,7 @@ export class SketchEditor {
     this.draft.snap = snap.id;
     this.draft.hoverCurve = snap.id ? null : snap.curve;
     this.showInfer(pick || ["select", "fillet", "chamfer", "convert", "intersect", "dim", "hord", "vord", "jog"].includes(this.tool) ? null : snap);
+    if (this.caught) this.statusHint();
     this.render();
     return true;
   }
@@ -583,6 +614,7 @@ export class SketchEditor {
         if (ms) {
           const r = this.materialize(ms);
           const id = r.id ?? r.curve;
+          this.caught = null;
           if (id) {
             this.selection.add(id);
             this.commit("Reference model edge");
@@ -595,6 +627,9 @@ export class SketchEditor {
       const d = this.drag;
       this.drag = null;
       this.showInfer(null);
+      this.marker.visible = false;
+      this.caught = null;
+      this.dropLink();
       if (d.copy) {
         if (d.moved && d.made?.length) {
           this.selection = new Set(d.made);
@@ -602,6 +637,12 @@ export class SketchEditor {
           this.emitSel();
         } else if (d.untoggle) { this.selection.delete(d.untoggle); this.render(); this.emitSel(); }
         return true;
+      }
+      if (d.moved && d.point && d.model && !(e.ctrlKey || e.metaKey)) {
+        const was = structuredClone(this.sk), id = this.materialize(d.model).id;
+        const r = id ? tryAdd(this.sk, { rel: { id: uid("r"), t: "coincident", e: [d.point, id] } }) : null;
+        if (r?.ok) { this.sk = r.sketch; this.info = r.result; this.commit("Add relation"); this.render(); return true; }
+        this.sk = was;
       }
       if (d.moved && d.point && d.target && !(e.ctrlKey || e.metaKey)) {
         const rel: SkRel = { id: uid("r"), t: d.target.t, e: [d.point, d.target.id] };
@@ -1014,6 +1055,8 @@ export class SketchEditor {
 
   private snapPointRaw(p: V2, active: boolean, materialize = false): Snap {
     this.marker.visible = false;
+    this.caught = null;
+    this.dropLink();
     // Ctrl held (or automatic relations off): the point goes where the cursor is, with no relation (FR-SK-052).
     if (!active || (this.suppressed() && !this.quickSnap)) return { p, id: null, curve: null, hv: null };
     if (this.quickSnap) return this.quickAt(this.quickSnap, p, materialize) ?? { p, id: null, curve: null, hv: null };
@@ -1024,7 +1067,8 @@ export class SketchEditor {
     // Model vertices, edge midpoints and circle centres (projected onto the sketch) come next.
     const ms = this.modelSnapAt(p, true);
     if (ms) {
-      this.showMarker(ms.p);
+      this.showMarker(ms.p, ms.w);
+      this.caught = ms;
       if (!materialize) return { p: ms.p, id: null, curve: null, hv: null };
       const r = this.materialize(ms);
       return { p: ms.p, id: r.id, curve: r.curve, hv: null };
@@ -1128,6 +1172,18 @@ export class SketchEditor {
     return { p: c.p, id, curve: null, hv: null };
   }
 
+  /** A quick snap's end, midpoint or centre on the model (this part's or another component's), in the wider radius. */
+  private quickModel(k: "end" | "mid" | "centre", p: V2, materialize: boolean): Snap | null {
+    const was = this.snaps;
+    this.snaps = new Set([k]);
+    let ms: ModelSnap | null;
+    try { ms = this.modelSnapAt(p, true, SNAP_PX * 3); } finally { this.snaps = was; }
+    if (!ms) return null;
+    this.showMarker(ms.p, ms.w);
+    this.caught = ms;
+    return { p: ms.p, id: materialize ? this.materialize(ms).id : null, curve: null, hv: null };
+  }
+
   /**
    * A quick snap (FR-SK-046): only the chosen kind snaps, in a wider radius; null leaves the point at the cursor.
    * Tangent, perpendicular, parallel and horizontal/vertical work from the last point of a line chain.
@@ -1140,11 +1196,11 @@ export class SketchEditor {
       const pts = this.sk.ents.filter((e): e is SkEnt & { t: "point" } => e.t === "point" && centres.has(e.id) === (k === "centre")).map(e => ({ p: [e.x, e.y] as V2, id: e.id }));
       if (k === "end") pts.push({ p: [0, 0], id: ORIGIN });
       const b = near(pts);
-      if (!b) return null;
+      if (!b) return this.quickModel(k, p, materialize);
       this.showMarker(b.p);
       return { p: b.p, id: b.id, curve: null, hv: null };
     }
-    if (k === "mid" || k === "quadrant" || k === "intersection") { const b = near(this.snapCands(k)); return b ? this.useCand(b, materialize) : null; }
+    if (k === "mid" || k === "quadrant" || k === "intersection") { const b = near(this.snapCands(k)); return b ? this.useCand(b, materialize) : k === "mid" ? this.quickModel(k, p, materialize) : null; }
     if (k === "nearest") {
       const c = this.hits(p, { points: false }).find(h => this.ent(h.id)?.t !== "text");
       if (!c) return null;
@@ -1261,45 +1317,91 @@ export class SketchEditor {
   }
 
   /**
-   * The model point (or, with `points` only false, the model edge) nearest the cursor: the edge under
-   * the pointer projected onto the sketch plane, its ends, midpoint or centre within the snap radius.
+   * The model point (or, with `points` only false, the model edge) nearest the cursor: the ends, midpoint or
+   * centre of the edges at the pointer within the snap radius on screen, measured to the model point itself and to
+   * its place on the sketch plane (they are apart when the view is not square to the sketch). The nearest wins;
+   * other components' edges carry a small handicap (`away`), larger when this part hides them.
    */
-  private modelSnapAt(p: V2, pointsOnly: boolean): { p: V2; ed: ModelEdge; g: ExtGeo; at: "a" | "b" | "mid" | "c" | "on" } | null {
+  private modelSnapAt(p: V2, pointsOnly: boolean, reach = SNAP_PX): ModelSnap | null {
     if (!this.modelSnap || !this.lastEv || !this.host.modelEdge) return null;
-    const tol = this.px(p) * SNAP_PX;
-    let on: { p: V2; ed: ModelEdge; g: ExtGeo; at: "on" } | null = null;
-    for (const ed of this.host.modelEdge(this.lastEv)) {
+    const r = this.host.viewer.renderer.domElement.getBoundingClientRect();
+    const cur: V2 = [this.lastEv.clientX - r.left, this.lastEv.clientY - r.top];
+    const far = (q: V2) => Math.hypot(q[0] - cur[0], q[1] - cur[1]);
+    // While drawing, the sketch's own snap choices count as well as the status bar's.
+    const on = this.snaps, kind = (at: ExtPoint["at"]) => (at === "c" ? SNAP_FILTERS.center && (!pointsOnly || on.has("centre"))
+      : at === "mid" ? SNAP_FILTERS.midpoint && (!pointsOnly || on.has("mid")) : SNAP_FILTERS.vertex && (!pointsOnly || on.has("end")));
+    const under = this.host.modelEdge(this.lastEv, reach);
+    let edge: ModelSnap | null = null, ed0 = Infinity, best: ModelSnap | null = null, bd = Infinity;
+    // The edge snapped last stays on offer: the marker may sit away from the cursor, and going to it must not lose it.
+    const last = this.lastModel && !under.includes(this.lastModel) ? [this.lastModel] : [];
+    for (const ed of [...under, ...last]) {
       const g = projectEdge(ed, this.frame);
       // Snaps take edges that show as straight or round: other curves (splines) are converted with Convert Entities.
       // A round or curved edge seen edge-on (an arc of a fillet's end face) shows as a line between its extremes.
       if (!g || g.t === "spline") continue;
-      const cands: [V2, "a" | "b" | "mid" | "c"][] = g.t === "line" ? [[g.a, "a"], [g.b, "b"], [[(g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2], "mid"]]
-        : g.t === "circle" ? [[g.c, "c"]] : [[g.a, "a"], [g.b, "b"], [uvOf(this.frame, ed.mid), "mid"], [g.c, "c"]];
-      let best: [V2, "a" | "b" | "mid" | "c"] | null = null, bd = tol;
-      for (const c of cands) { const d = Math.hypot(c[0][0] - p[0], c[0][1] - p[1]); if (d < bd) { bd = d; best = c; } }
-      if (best) return { p: best[0], ed, g, at: best[1] };
-      on ??= { p, ed, g, at: "on" };
+      const away = ed.away ?? 0;
+      for (const c of extPoints(ed, g, this.frame)) {
+        if (!kind(c.at)) continue;
+        const d = Math.min(far(this.screen(c.p)), c.w ? far(this.screen3(c.w)) : Infinity);
+        if (d < reach && d + away < bd) { bd = d + away; best = { p: c.p, ed, g, at: c.at, w: c.w }; }
+      }
+      if (pointsOnly || last.includes(ed)) continue;
+      const d = this.linePx(edgeLine(ed), cur) + away;
+      if (d < ed0) { ed0 = d; edge = { p, ed, g, at: "on" }; }
     }
-    return pointsOnly ? null : on;
+    // A click on the rim of a small hole means its edge, though the centre is within reach too.
+    if (best?.at === "c" && edge && ed0 < bd) return edge;
+    if (best) { this.lastModel = best.ed; return best; }
+    return pointsOnly ? null : edge;
   }
+  /** How far a canvas point is from a model polyline as it shows, in pixels. */
+  private linePx(L: ArrayLike<number>, cur: V2): number {
+    let best = Infinity, prev: V2 | null = null;
+    for (let k = 0; k + 2 < L.length; k += 3) {
+      const q = this.screen3([L[k], L[k + 1], L[k + 2]]);
+      if (prev) best = Math.min(best, segDist(cur, prev, q));
+      prev = q;
+    }
+    return best;
+  }
+
+  /** The model edges behind the hidden copies made here, by the copy's id (older ones of other components are in their relation). */
+  private refEdges = new Map<string, ModelEdge>();
+  /** The model edge a hidden copy stands for, as a polyline on the model; null when it is not known. */
+  private refLine(id: string): ArrayLike<number> | null {
+    const r = this.sk.rels.find(x => x.t === "fix" && x.ext && x.e[0] === id);
+    if (!r || r.dangling) return null;
+    const ed = r.ext!.ctx?.geo ?? this.refEdges.get(id);
+    return ed ? edgeLine(ed) : null;
+  }
+  /** The model edge under the cursor that a click would take: it lights up where it is, on whichever component. */
+  private caught: ModelSnap | null = null;
+  private get lit() { return this.caught?.ed ?? null; }
+
+  /** How many model edges are lit now (tests). */
+  litCount = 0;
+
+  /** The model edge the last snap took a point of. */
+  private lastModel: ModelEdge | null = null;
 
   /**
    * Turns a model snap into sketch geometry: the edge converted as a construction curve with an On edge
    * relation (reused when the edge was converted before), and the point it gives (its end or centre,
    * or a new point at its midpoint), or the curve itself.
    */
-  private materialize(ms: { p: V2; ed: ModelEdge; g: ExtGeo; at: "a" | "b" | "mid" | "c" | "on" }): { id: string | null; curve: string | null } {
+  private materialize(ms: ModelSnap): { id: string | null; curve: string | null } {
     const ref = this.host.edgeRef?.(ms.ed) ?? null;
     const same = (r: EdgeRef) => !!ref && r.ctx?.comp === ref.ctx?.comp && [...r.faces].sort().join("|") === [...ref.faces].sort().join("|")
       && (!r.hint || !ref.hint || Math.hypot(r.hint[0] - ref.hint[0], r.hint[1] - ref.hint[1], r.hint[2] - ref.hint[2]) < 1e-3);
     let ent = ref ? this.sk.ents.find(x => this.sk.rels.some(r => r.ext && r.e[0] === x.id && same(r.ext))) : undefined;
     if (!ent) {
-      ent = this.entFrom(ms.g);
+      ent = this.entFrom(ms.g, true);
       ent.cons = true;
       // Hidden: a snap or a pick holds the relation to the model edge, it does not draw the edge into the sketch.
       (ent as { ref?: boolean }).ref = true;
       this.sk.rels.push({ id: uid("r"), t: "fix", e: [ent.id], ...(ref ? { ext: ref } : {}) });
     }
+    this.refEdges.set(ent.id, ms.ed);
     if (ms.at === "on") return { id: null, curve: ent.id };
     if (ms.at === "c" && (ent.t === "circle" || ent.t === "arc")) return { id: ent.c, curve: null };
     if ((ms.at === "a" || ms.at === "b") && (ent.t === "line" || ent.t === "arc")) {
@@ -1325,12 +1427,32 @@ export class SketchEditor {
     return [c[0] + r * Math.cos(a), c[1] + r * Math.sin(a)];
   }
 
-  private showMarker(p: V2) {
+  /** The ring at a snap; with the model point `w` it comes from away from it on screen, a dashed line joins the two. */
+  private showMarker(p: V2, w?: V3) {
     const s = this.px(p) * 7;
     this.marker.position.copy(this.w(p));
     this.marker.scale.setScalar(s);
     this.marker.quaternion.copy(this.host.viewer.camera.quaternion);
     this.marker.visible = true;
+    const a = this.screen(p), b = w ? this.screen3(w) : a;
+    this.dropLink();
+    if (!w || Math.hypot(a[0] - b[0], a[1] - b[1]) < 8) return;
+    const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...w), this.w(p)]);
+    const d = this.px(p) * 4;
+    this.link = new THREE.LineSegments(g, new THREE.LineDashedMaterial({ color: 0xf59f00, dashSize: d, gapSize: d, depthTest: false, transparent: true }));
+    this.link.computeLineDistances();
+    this.link.renderOrder = 3100;
+    this.link.userData.skLink = true;
+    this.host.viewer.scene.add(this.link);
+  }
+  /** The dashed line from a caught model point to its place on the sketch plane. */
+  private link: THREE.LineSegments | null = null;
+  private dropLink() {
+    if (!this.link) return;
+    this.host.viewer.scene.remove(this.link);
+    this.link.geometry.dispose();
+    (this.link.material as THREE.Material).dispose();
+    this.link = null;
   }
 
   // ---------- drawing ----------
@@ -1554,11 +1676,33 @@ export class SketchEditor {
 
   /** A point for a new entity: an existing point, the origin (fixed by a relation), or a new one. */
   /** Adds a sketch point at `p` (sketch coordinates) as one step: a hole position clicked on the face before its sketch opened. */
-  addPointAt(p: V2): string {
+  addPointAt(p: V2, at?: PointerEvent): string {
+    // Clicked over a vertex, midpoint or hole centre (of this part or another component): the point is held there.
+    this.lastEv = at ?? this.lastEv;
+    const q = at ? this.uv(at) : null, ms = q && !this.suppressed() ? this.modelSnapAt(q, true) : null, held = ms && this.materialize(ms).id;
+    if (ms && held) {
+      const rels: SkRel[] = [], made = this.ownPoint(ms.p, held, null, rels);
+      this.sk.rels.push(...rels);
+      this.commit("Add point");
+      this.render();
+      return made;
+    }
     const id = uid("p");
     this.sk.ents.push({ id, t: "point", x: p[0], y: p[1] });
     this.commit("Add point");
     this.render();
+    return id;
+  }
+
+  /**
+   * The Point tool's point: always one of its own, held coincident to the end or centre it was clicked on (a point
+   * that belongs to a curve is no hole position and shows as nothing new). On a lone point it stays that point.
+   */
+  private ownPoint(p: V2, snapId: string | null, curve: string | null, rels: SkRel[]): string {
+    if (!snapId || snapId === ORIGIN || !this.sk.ents.some(e => e.t !== "point" && refPts(e).includes(snapId))) return this.usePoint(p, snapId, curve, rels);
+    const id = uid("p");
+    this.sk.ents.push({ id, t: "point", x: p[0], y: p[1] });
+    rels.push({ id: uid("r"), t: "coincident", e: [id, snapId] });
     return id;
   }
 
@@ -1596,7 +1740,7 @@ export class SketchEditor {
       if (auto) this.openSizes(sizes);
     };
     if (this.tool === "eqn") return;
-    if (this.tool === "point") { this.usePoint(p, s.id, s.curve, rels); finish("Add point"); return; }
+    if (this.tool === "point") { this.ownPoint(p, s.id, s.curve, rels); finish("Add point"); return; }
     if (this.tool === "text") { void this.placeText(p, s.id, s.curve, rels); return; }
     if (this.tool === "tarc") {
       // Tangent Arc tool (FR-SK-015): starts at the end of a line or arc, tangent to it.
@@ -3993,10 +4137,14 @@ export class SketchEditor {
     return n;
   }
 
-  /** A new sketch curve on projected edge geometry, reusing points already there. */
-  private entFrom(g: ReturnType<typeof projectEdge> & object): SkEnt {
+  /**
+   * A new sketch curve on projected edge geometry, reusing points already there. A hidden copy (`ref`) shares
+   * points with other hidden copies only: a point the user drew stays theirs (a hole position, a line's end).
+   */
+  private entFrom(g: ReturnType<typeof projectEdge> & object, ref = false): SkEnt {
+    const shared = ref ? new Set(this.sk.ents.filter(e => this.isRef(e.id)).flatMap(e => refPts(e))) : null;
     const point = (q: V2) => {
-      let id = this.sk.ents.find(x => x.t === "point" && Math.hypot(x.x - q[0], x.y - q[1]) < 1e-6)?.id;
+      let id = this.sk.ents.find(x => x.t === "point" && (!shared || shared.has(x.id)) && Math.hypot(x.x - q[0], x.y - q[1]) < 1e-6)?.id;
       if (!id) { id = uid("p"); this.sk.ents.push({ id, t: "point", x: q[0], y: q[1] }); }
       return id;
     };
@@ -4022,7 +4170,9 @@ export class SketchEditor {
     const out = new Set<string>();
     // A copy whose model edge is gone shows (olive), so the dangling reference can be seen and re-attached.
     const lost = new Set(this.sk.rels.filter(r => r.ext && r.dangling).map(r => r.e[0]));
-    const refs = this.sk.ents.filter(e => "ref" in e && e.ref && !lost.has(e.id) && !this.selection.has(e.id) && this.hover?.id !== e.id && !this.relHot.has(e.id));
+    const refs = this.sk.ents.filter(e => "ref" in e && e.ref && !lost.has(e.id)
+      // Picked or pointed at, the model edge itself lights up (see render); its copy shows only when that edge is not known.
+      && (!(this.selection.has(e.id) || this.hover?.id === e.id || this.relHot.has(e.id)) || !!this.refLine(e.id)));
     if (!refs.length) return out;
     for (const e of refs) out.add(e.id);
     const used = new Set<string>();
@@ -4475,12 +4625,21 @@ export class SketchEditor {
       vord: "Click the base point, then where the values go, then each point to dimension along Y",
     };
     // Cursor position in sketch coordinates (FR-SK-047).
-    const u = this.host.unit(), c = this.cursorUV;
+    const u = this.host.unit(), c = this.caught && this.caught.at !== "on" ? this.caught.p : this.cursorUV;
     const at = c ? ` · x ${trimNum(c[0] / u.mm, u.decimals)}, y ${trimNum(c[1] / u.mm, u.decimals)} ${u.name}` : "";
     const qs = this.quickSnap ? ` · ${t("Quick snap")}: ${t(SNAP_KINDS.find(k => k[0] === this.quickSnap)![1])}` : "";
     const hint = this.tool === "tarc" && this.draft.pts.length ? "Tangent arc: click its end; the next arc goes on from it; Esc ends" : this.arcMode ? "Tangent arc: click its end; A goes back to lines" : this.lineTool && this.draft.pts.length ? "Click points; double-click or Esc ends the chain; A or moving back to the end point draws a tangent arc" : hints[this.tool];
     const dm = this.dynMirror ? ` · ${t("Dynamic mirror on")}` : "";
-    this.host.status(`${def} · ${t(hint)}${dm}${qs}${at}`);
+    // Over a model point or edge, the line says what a click takes and on which component, in place of the tool's prompt.
+    const c0 = this.caught;
+    const lab = c0 ? this.host.edgeRef?.(c0.ed)?.ctx?.label : undefined;
+    const what = c0 ? `${t(c0.at === "c" ? "Centre point" : c0.at === "mid" ? "Midpoint" : c0.at === "on" ? "Edge" : "End point")}${lab ? ` · ${lab}` : ""}` : t(hint);
+    this.host.status(`${def} · ${what}${dm}${qs}${at}`);
+  }
+  /** A hidden copy of a model edge: the component it belongs to ("" = this part); null for the sketch's own entities. */
+  refOf(id: string): string | null {
+    const e = this.ent(id);
+    return e && "ref" in e && e.ref ? this.sk.rels.find(r => r.ext && r.e[0] === id)?.ext?.ctx?.label ?? "" : null;
   }
 
   // ---------- drawing the sketch ----------
@@ -4657,6 +4816,19 @@ export class SketchEditor {
     push([0, -ax * 0.25], [0, ax], 0x2f9e44, dimSegs, dimCols);
 
     const hidden = this.hiddenRefs();
+    // Model edges that are picked, pointed at or about to be caught light up on the model, on whichever component.
+    const line3 = (L: ArrayLike<number>, c: number) => {
+      const k = new THREE.Color(c);
+      for (let i = 0; i + 5 < L.length; i += 3) { for (let j = 0; j < 6; j++) hotSegs.push(L[i + j]); hotCols.push(k.r, k.g, k.b, k.r, k.g, k.b); }
+    };
+    this.litCount = 0;
+    if (this.lit) { line3(edgeLine(this.lit), C.hover); this.litCount++; }
+    for (const e of this.sk.ents) {
+      const sel = this.selection.has(e.id);
+      if (!hidden.has(e.id) || !("ref" in e && e.ref) || !(sel || this.hover?.id === e.id || this.relHot.has(e.id))) continue;
+      const L = this.refLine(e.id);
+      if (L) { line3(L, sel ? C.sel : C.hover); this.litCount++; }
+    }
     for (const e of this.sk.ents) {
       if (hidden.has(e.id)) continue;
       const c = color(e.id, e.cons);

@@ -24373,6 +24373,42 @@ return res.maxDisplacement;`);
       `file safety 1.1017: a cut file and a failed save say so plainly, closing with unsaved work asks and keeps it, a drawing saves in place (${JSON.stringify({ cut, failed, close, drw, downloads, errs: errs.slice(0, 3) })})`);
     await ctx.close();
   }
+  // Catching another component's hole while sketching in context, on a turned view (fan-cover.mcadasm).
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const cp = await ctx.newPage();
+    const errs = [];
+    cp.on("pageerror", e => errs.push(e.message));
+    await cp.goto(`${origin}/index.html?debug`);
+    await cp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.setItem("mc:ctxLook", "solid"); });
+    await cp.goto(`${origin}/index.html?debug`);
+    await cp.waitForFunction(() => window.__sv);
+    await cp.setInputFiles("#file-input", resolve("tests/fixtures/ai/fan-cover.mcadasm"));
+    await cp.waitForFunction(() => window.__sv.asm.doc && !window.__sv.asm.building && window.__sv.viewer.parts.length === 2, null, { timeout: 90000 });
+    await cp.locator("#asm-tree .ft-row").filter({ hasText: /\) Cover/ }).first().click({ button: "right" });
+    await cp.locator(".mc-menu button").filter({ hasText: "Edit in context" }).first().click();
+    await cp.waitForFunction(() => document.querySelector("#mc-ret .mc-ctxlook") && window.__sv.model.last()?.data, null, { timeout: 90000 });
+    await cp.evaluate(() => { const m = window.__sv.modeller, d = window.__sv.model.last(), i = d.data.faces.findIndex(f => f.type === "plane" && f.normal[2] > 0.9); return m.createSketch({ face: { name: d.faceNames[i], hint: d.data.faces[i].centroid } }); });
+    await cp.waitForFunction(() => window.__sv.modeller.mode.kind === "sketch" && !window.__sv.viewer.animating, null, { timeout: 60000 });
+    await cp.waitForTimeout(600);
+    await cp.mouse.move(700, 620); await cp.mouse.down({ button: "middle" }); await cp.mouse.move(730, 595, { steps: 3 }); await cp.mouse.move(760, 570, { steps: 3 }); await cp.mouse.up({ button: "middle" });
+    await cp.waitForTimeout(500);
+    const scr = p => cp.evaluate(p => { const v = window.__sv.viewer, q = new v.camera.position.constructor(...p).project(v.camera), r = v.renderer.domElement.getBoundingClientRect(); return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height]; }, p);
+    const state = () => cp.evaluate(() => { const e = window.__sv.modeller.mode.editor, s = e.sk, used = new Set(s.ents.flatMap(x => [x.a, x.b, x.c]).filter(Boolean)); return { free: s.ents.filter(x => x.t === "point" && !used.has(x.id)).map(x => [x.x, x.y].map(v => Math.round(v * 1e6) / 1e6)), ctx: s.rels.filter(r => r.ext?.ctx).length, dof: e.info.dof, lit: e.litCount, says: document.querySelector("#mc-status").textContent, head: document.querySelector(".pm-entprops h4")?.textContent ?? "" }; });
+    const c = await scr([-35, -35, -11]), rim = await scr([-35, -37, -11]);
+    await cp.click('#mc-tools [data-c="sk:point"]');
+    await cp.mouse.move(c[0] - 3, c[1] - 2); await cp.mouse.move(c[0], c[1]); await cp.waitForTimeout(150);
+    const hover = await state();
+    await cp.mouse.click(c[0], c[1]); await cp.waitForTimeout(200);
+    const placed = await state();
+    await cp.keyboard.press("Escape"); await cp.keyboard.press("Control+z"); await cp.waitForTimeout(300);
+    await cp.mouse.move(rim[0], rim[1] + 3); await cp.mouse.click(rim[0], rim[1] + 3); await cp.waitForTimeout(200);
+    const edge = await state();
+    check(hover.lit === 1 && /Centre point · Fan · x -35, y -35/.test(hover.says) && placed.free.join() === "-35,-35" && placed.ctx === 1 && placed.dof === 0
+      && edge.free.length === 0 && edge.ctx === 1 && edge.head === "Edge of Fan" && !errs.length,
+      `sketch in context: another part's hole centre is caught on a turned view and its edge is picked where it is (${JSON.stringify({ hover, placed, edge, errs: errs.slice(0, 3) })})`);
+    await ctx.close();
+  }
 } catch (err) {
   console.error(err);
   failures++;
