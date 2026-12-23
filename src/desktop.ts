@@ -206,7 +206,7 @@ export function openTypes(accept: string): PickerType[] {
     [tr("MöbiusCAD parts, assemblies and drawings"), ["mcadprt", "mcadasm", "mcaddrw"]],
     [tr("STEP, IGES and BREP models"), ["step", "stp", "iges", "igs", "brep"]],
     [tr("SLDPRT and SLDASM models"), ["sldprt", "sldasm"]],
-    [tr("STL, OBJ and 3MF meshes"), ["stl", "obj", "3mf"]],
+    [tr("STL, OBJ, 3MF and glTF meshes"), ["stl", "obj", "3mf", "glb", "gltf"]],
   ];
   const named = new Set(groups.flatMap(g => g[1]).concat(["mcadres", "mcadplugin", "vtu", "json", "csv"]));
   const pcb = exts.filter(e => !named.has(e));

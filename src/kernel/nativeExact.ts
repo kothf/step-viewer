@@ -54,7 +54,7 @@ export function nativePatch(x: NativeExact | null | undefined, probe: PartProbe)
     out.volume = Math.abs(x.volume);
     out.com = [...x.com];
     out.inertia = covOfTensor([[T[0], T[1], T[2]], [T[3], T[4], T[5]], [T[6], T[7], T[8]]].map(r => r.map(v => v * sg)));
-  }
+  } else if (probe.edges.some(e => e.faces[1] < 0 || e.faces[0] < 0)) out.sheet = true;
   return out;
 }
 

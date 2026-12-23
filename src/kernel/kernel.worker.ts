@@ -32,6 +32,8 @@ export type KernelRequest =
   | { id: number; type: "init"; base: string; module: WebAssembly.Module }
   | { id: number; type: "load"; buffer: ArrayBuffer; name: string }
   | { id: number; type: "exact"; probes: (PartProbe | null)[] }
+  /** The loaded file's meshes, for a file the import worker could not read. */
+  | { id: number; type: "tessellate"; ratio: number; ang: number }
   | { id: number; type: "step"; which: number[] | null; names: string[]; colors: ([number, number, number] | null)[] }
   | { id: number; type: "board"; loops: number[][]; holes: [number, number, number][]; z0: number; thickness: number; name: string }
   | { id: number; type: "sld"; files: { name: string; buffer: ArrayBuffer }[]; main: string }
@@ -140,6 +142,10 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
     }
     if (r.type === "load") post({ id: r.id, ok: true, counts: kernel.load(new Uint8Array(r.buffer), r.name), heap: heap() });
     else if (r.type === "exact") post({ id: r.id, ok: true, patches: r.probes.map((p, i) => (p ? kernel!.exact(i, p) : null)) });
+    else if (r.type === "tessellate") {
+      const out = kernel.tessellate(r.ratio, r.ang);
+      post({ id: r.id, ok: true, ...out }, out.meshes.flatMap(m => [m.attributes.position.array.buffer, m.index.array.buffer]));
+    }
     else if (r.type === "step") {
       const bytes = kernel.writeStep(r.which, r.names, r.colors);
       const copy = bytes.slice();
