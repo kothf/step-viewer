@@ -1,19 +1,23 @@
-// Draws the file type icons of the desktop app (part, assembly, drawing) as SVG and PNG
+// Draws the file type icons of the desktop app (part, assembly, drawing, STEP, STL) as SVG and PNG
 // into src-tauri/mime/icons/. Run `node scripts/file-icons.mjs` after changing the design
-// and commit the result. The three share one bracket: alone, with a pin and a plate, and as
-// drawing views. Up to 32 px a simpler picture is used, since thin lines blur there.
+// and commit the result. The app's own three share one bracket: alone, with a pin and a plate,
+// and as drawing views. The exchange formats carry their name on a band: STEP is a solid with
+// steps, STL a body of flat triangles. Up to 32 px a simpler picture is used, since thin lines blur there.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 
 const OUT = path.join(import.meta.dirname, "..", "src-tauri", "mime", "icons");
-export const KINDS = ["part", "assembly", "drawing"];
+export const KINDS = ["part", "assembly", "drawing", "step", "stl"];
 export const SIZES = [16, 22, 24, 32, 48, 64, 128, 256];
 const SMALL = 32;
 
 const CYAN = { top: "#9beaf6", left: "#38bdd3", right: "#1a8aa3", line: "#0b3b4d" };
 const AMBER = { top: "#ffdc94", left: "#f5a838", right: "#c97a14", line: "#5a3305" };
 const STEEL = { top: "#dfe8f1", left: "#a3b3c4", right: "#728499", line: "#2a3848" };
+
+const GREEN = { top: "#b9f0b4", left: "#4fbf67", right: "#23874a", line: "#0b3b22" };
+const VIOLET = { dark: [92, 52, 158], light: [233, 214, 255], line: "#2c1457" };
 
 const n = (v) => String(Math.round(v * 100) / 100);
 const pts = (list) => list.map(([x, y]) => `${n(x)},${n(y)}`).join(" ");
@@ -86,6 +90,58 @@ function drawingViews(small) {
   ].join("");
 }
 
+/** A solid with steps going up to the back: the shape says the format's name. */
+function stairs(P, c, w, count) {
+  const run = 4.2 / count, rise = 3.9 / count, depth = 3.4;
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const x = i * run, top = (count - i) * rise;
+    out.push(face([P(x, 0, top), P(x + run, 0, top), P(x + run, depth, top), P(x, depth, top)], c.top, c.line, w));
+    out.push(face([P(x + run, 0, top - rise), P(x + run, depth, top - rise), P(x + run, depth, top), P(x + run, 0, top)], c.right, c.line, w));
+  }
+  const side = [P(0, depth, 0), P(4.2, depth, 0)];
+  for (let i = count - 1; i >= 0; i--) side.push(P((i + 1) * run, depth, (count - i) * rise), P(i * run, depth, (count - i) * rise));
+  out.push(face(side, c.left, c.line, w));
+  return out.join("");
+}
+
+/** A ball of 20 flat triangles, each shaded by the way it faces. */
+function facets(cx, cy, r, c, w) {
+  const g = (1 + Math.sqrt(5)) / 2, k = 1 / Math.hypot(1, g), v = [];
+  for (const a of [-1, 1]) for (const b of [-g, g]) v.push([0, a, b], [a, b, 0], [b, 0, a]);
+  const turn = ([x, y, z]) => {
+    const a = 0.42, b = 0.3;
+    const x1 = x * Math.cos(a) + z * Math.sin(a), z1 = z * Math.cos(a) - x * Math.sin(a);
+    return [x1 * k, (y * Math.cos(b) - z1 * Math.sin(b)) * k, (z1 * Math.cos(b) + y * Math.sin(b)) * k];
+  };
+  const q = v.map(turn), side = 2 * k + 1e-6, out = [];
+  const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < side;
+  for (let i = 0; i < 12; i++) for (let j = i + 1; j < 12; j++) for (let m = j + 1; m < 12; m++) {
+    const t = [q[i], q[j], q[m]];
+    if (!near(t[0], t[1]) || !near(t[1], t[2]) || !near(t[0], t[2])) continue;
+    const mid = [0, 1, 2].map((e) => (t[0][e] + t[1][e] + t[2][e]) / 3), len = Math.hypot(...mid);
+    if (mid[2] <= 0) continue;
+    const lit = Math.min(1, Math.max(0, (mid[0] * -0.5 + mid[1] * 0.7 + mid[2] * 0.5) / len));
+    const col = c.dark.map((d, e) => Math.round(d + (c.light[e] - d) * lit));
+    out.push(face(t.map(([x, y]) => [cx + x * r, cy - y * r]), `rgb(${col})`, w ? c.line : `rgb(${col})`, w || 1));
+  }
+  return out.join("");
+}
+
+/** Letters as strokes on a 20 x 30 cell, so the picture needs no font. */
+const LETTERS = {
+  S: "M19 5Q16 1 10 1Q2 1 2 8Q2 14 10 15Q18 16 18 22Q18 29 10 29Q4 29 1 25",
+  T: "M0 1H20M10 1V29",
+  E: "M18 1H2V29H18M2 15H15",
+  P: "M2 29V1H11Q19 1 19 9Q19 17 11 17H2",
+  L: "M2 1V29H18",
+};
+function band(word, colour) {
+  const step = 29, x0 = 128 - (word.length * step - 9) / 2;
+  const text = [...word].map((ch, i) => `<path transform="translate(${n(x0 + i * step)} 197)" d="${LETTERS[ch]}"/>`).join("");
+  return `<path d="M38.5 181H217.5V232Q217.5 243.5 206 243.5H50Q38.5 243.5 38.5 232Z" fill="${colour}"/><g fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">${text}</g>`;
+}
+
 export function iconSvg(kind, small = false) {
   const pg = page(small, kind === "drawing");
   let defs = pg.defs, art;
@@ -97,6 +153,10 @@ export function iconSvg(kind, small = false) {
     const P = small ? iso(116, 146, 27) : iso(127, 134, 19.5);
     const w = small ? 0 : 3;
     art = (small ? "" : box(P, [-0.45, -0.45, -0.75], [W + 0.45, D + 0.45, 0], STEEL, w)) + bracket(P, CYAN, w, false) + pin(P, T, small ? 3.9 : 3.3, small ? 1.15 : HR, AMBER, w);
+  } else if (kind === "step") {
+    art = small ? stairs(iso(120, 158, 27), GREEN, 0, 2) : stairs(iso(124, 107, 17), GREEN, 3, 3) + band("STEP", "#1b7a41");
+  } else if (kind === "stl") {
+    art = small ? facets(124, 152, 84, VIOLET, 0) : facets(124, 108, 60, VIOLET, 3) + band("STL", "#6b3fb8");
   } else art = drawingViews(small);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><defs>${defs}</defs>${pg.svg}${art}</svg>\n`;
 }

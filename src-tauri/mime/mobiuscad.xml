@@ -6,10 +6,19 @@
   <mime-type type="model/step">
     <comment>STEP 3D model</comment>
     <comment xml:lang="ru">3D-модель STEP</comment>
+    <icon name="application-x-mobiuscad-step"/>
+    <generic-icon name="application-x-mobiuscad-step"/>
     <magic priority="50"><match type="string" offset="0" value="ISO-10303-21"/></magic>
     <glob pattern="*.step"/>
     <glob pattern="*.stp"/>
     <glob pattern="*.p21"/>
+  </mime-type>
+  <mime-type type="model/stl">
+    <comment>STL 3D model</comment>
+    <comment xml:lang="ru">3D-модель STL</comment>
+    <icon name="application-x-mobiuscad-stl"/>
+    <generic-icon name="application-x-mobiuscad-stl"/>
+    <glob pattern="*.stl"/>
   </mime-type>
   <mime-type type="model/x-brep">
     <comment>OpenCASCADE BREP model</comment>
