@@ -758,7 +758,7 @@ input.drop-val { outline: 2px solid var(--accent) !important; background: var(--
 .mc-caret { width: 24px; min-height: 24px; padding: 0; border: 1px solid transparent; border-radius: 0 7px 7px 0; background: none; color: var(--muted); font-size: 10px; cursor: pointer; }
 .mc-caret:hover, .mc-caret[aria-expanded=true] { background: var(--panel-2); border-color: var(--line); color: var(--text); }
 .mc-menu .mc-i { display: inline-grid; width: 18px; margin-right: 8px; vertical-align: -4px; }
-.mc-b { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 46px; padding: 4px 5px; border: 1px solid transparent; border-radius: 7px; background: none; cursor: pointer; color: var(--text); }
+.mc-b { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 46px; padding: 3px 4px; border: 1px solid transparent; border-radius: 7px; background: none; cursor: pointer; color: var(--text); }
 .mc-b:hover:not(:disabled) { background: var(--panel-2); border-color: var(--line); }
 .mc-b.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
 .mc-b:disabled { opacity: .45; cursor: default; }
@@ -840,7 +840,7 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 .ft-err { color: var(--danger); }
 .ft-tools { display: none; gap: 2px; }
 .ft-row:hover .ft-tools, .ft-row.sel .ft-tools, .ft-row:focus-within .ft-tools { display: inline-flex; }
-.ft-tools .icon { width: 22px; height: 20px; font-size: 11px; }
+.ft-tools .icon { width: 24px; height: 24px; margin-block: -2px; font-size: 11px; }
 /* Assembly tree: the show/hide button stays in sight (faint until hovered), so hidden components can be found and shown (exam #57). */
 #asm-tree .ft-tools { display: inline-flex; }
 #asm-tree .ft-row:not(:hover):not(.sel):not(:focus-within) .ft-tools > :not([data-a=hide]) { display: none; }
@@ -1413,7 +1413,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 /* ---------- Command bar (FRS 13.2, FR-UI-010..013): the buttons of the selected tab, the tabs below them ---------- */
 .cm { grid-area: cm; position: relative; display: flex; flex-direction: column; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; }
 .cm[hidden] { display: none; }
-.cm-body { display: flex; align-items: stretch; min-height: 60px; /* one height for every tab set, so the view does not jump between a part and its sketch */ padding: 3px 8px 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.cm-body { display: flex; align-items: stretch; min-height: 53px; /* one height for every tab set, so the view does not jump between a part and its sketch */ padding: 3px 8px 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .cm-pane { display: flex; align-items: stretch; gap: 2px; flex: none; }
 .cm-pane[hidden] { display: none !important; }
 .cm .mc-tools { flex-wrap: nowrap; background: none; border: 0; border-radius: 0; box-shadow: none; padding: 0; max-width: none; }

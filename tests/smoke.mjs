@@ -2050,7 +2050,7 @@ try {
     const menuGone = await mp.evaluate(() => document.querySelector("#mc-menu").hidden);
     check(ren === "Hex body" && menu.includes("Roll back to here") && menu.includes("Rename") && menu.includes("Edit sketch") && menuGone, `model 1.19: F2 renames; the row menu has the feature actions (${ren}; ${menu.join(", ")})`);
     // Absorbed sketch nested under the extrude.
-    const nested = await mp.evaluate(() => { const r = [...document.querySelectorAll("#mc-tree .ft-row[data-i]")]; return r.map(x => (x.classList.contains("child") ? ">" : "") + x.textContent.replace(/[●◌✕]/g, "").trim().slice(1)).join("|"); });
+    const nested = await mp.evaluate(() => { const r = [...document.querySelectorAll("#mc-tree .ft-row[data-i]")]; return r.map(x => (x.classList.contains("child") ? ">" : "") + x.textContent.replace(/[✕]/g, "").trim()).join("|"); });
     check(/Hex body\|>Sketch1/.test(nested), `model 1.19: the extrude's sketch is shown under it (${nested})`);
     // Reference plane 40 mm above Top, then a Ø10 boss on it extruded up to the hexagon's top face.
     await treeClick(mp, '#mc-tree .ft-row[data-id="std:XY"]');
@@ -3369,7 +3369,7 @@ try {
     // 1.350: tree housekeeping (FR-HIS-013): the eye button hides the Top plane (outlined icon), Shift+C folds absorbed sketches, ▸ unfolds.
     await mp.hover('#mc-tree .ft-row[data-id="std:XY"]');
     await mp.click('#mc-tree .ft-row[data-id="std:XY"] [data-a="eye"]');
-    const hkEye = await mp.evaluate(() => ({ hidden: window.__sv.model.store.doc.stdHidden, hid: document.querySelector('#mc-tree .ft-row[data-id="std:XY"]').classList.contains("hid"), stroke: getComputedStyle(document.querySelector('#mc-tree .ft-row[data-id="std:XY"] .ft-ico')).webkitTextStrokeWidth, sketchEye: !!document.querySelector('#mc-tree .ft-row[data-id="cps"] [data-a="eye"]'), extrudeEye: !!document.querySelector('#mc-tree .ft-row[data-id="cpe"] [data-a="eye"]') }));
+    const hkEye = await mp.evaluate(() => ({ hidden: window.__sv.model.store.doc.stdHidden, hid: document.querySelector('#mc-tree .ft-row[data-id="std:XY"]').classList.contains("hid"), fade: Number(getComputedStyle(document.querySelector('#mc-tree .ft-row[data-id="std:XY"] .ft-ico')).opacity), sketchEye: !!document.querySelector('#mc-tree .ft-row[data-id="cps"] [data-a="eye"]'), extrudeEye: !!document.querySelector('#mc-tree .ft-row[data-id="cpe"] [data-a="eye"]') }));
     await mp.hover('#mc-tree .ft-row[data-id="std:XY"]');
     await mp.click('#mc-tree .ft-row[data-id="std:XY"] [data-a="eye"]');
     const hkShown = await mp.evaluate(() => window.__sv.model.store.doc.stdHidden ?? null);
@@ -3378,8 +3378,8 @@ try {
     const hkFold = await mp.evaluate(() => ({ cps: !!document.querySelector('#mc-tree .ft-row[data-id="cps"]'), exp: document.querySelector('#mc-tree .ft-row[data-id="cpe"]')?.getAttribute("aria-expanded") }));
     await mp.click('#mc-tree .ft-row[data-id="cpe"] [data-a="twist"]');
     const hkOpen = await mp.evaluate(() => !!document.querySelector('#mc-tree .ft-row[data-id="cps"]'));
-    check(hkEye.hidden?.join() === "XY" && hkEye.hid && hkEye.stroke === "1px" && hkEye.sketchEye && !hkEye.extrudeEye && hkShown === null && !hkFold.cps && hkFold.exp === "false" && hkOpen,
-      `model 1.350: the eye button hides and shows the Top plane (outlined icon while hidden), Shift+C folds the extrude's sketch and ▸ unfolds it (${JSON.stringify([hkEye, hkShown, hkFold, hkOpen])})`);
+    check(hkEye.hidden?.join() === "XY" && hkEye.hid && hkEye.fade < 0.6 && hkEye.sketchEye && !hkEye.extrudeEye && hkShown === null && !hkFold.cps && hkFold.exp === "false" && hkOpen,
+      `model 1.350: the eye button hides and shows the Top plane (greyed icon while hidden), Shift+C folds the extrude's sketch and ▸ unfolds it (${JSON.stringify([hkEye, hkShown, hkFold, hkOpen])})`);
     // FR-HIS-012 / AT-UX-14: Roll back to here from the tree menu, reopen rolled back with the notice, Roll to end, Roll to previous.
     const rbN = await mp.evaluate(() => window.__sv.model.store.doc.features.length);
     const rbAt = await mp.evaluate(() => window.__sv.model.store.doc.features.at(-2).id);
