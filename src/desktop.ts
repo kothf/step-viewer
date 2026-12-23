@@ -1,6 +1,7 @@
 import { t as tr } from "./i18n";
 import { quietSaves, toast } from "./ui";
 import { saveFailText } from "./saveFile";
+import { noteModified } from "./writeHandle";
 import { flushUserConfig } from "./userConfig";
 // The desktop app (src-tauri): files by path. The page keeps using the File System Access API it uses in
 // Chrome; here showOpenFilePicker / showSaveFilePicker / showDirectoryPicker are native dialogs and the
@@ -59,8 +60,11 @@ export class DesktopFile {
     const [buf, st] = await Promise.all([readBytes(this.path), stat(this.path)]);
     const f = new File([buf], this.name, { lastModified: st.mtime || Date.now() });
     handles.set(f, this);
+    noteModified(this, st.mtime);
     return f;
   }
+  /** The file's modification time without reading it (writeHandle's changed-on-disk check). */
+  async modified(): Promise<number> { return (await stat(this.path)).mtime; }
   async createWritable() {
     const parts: Uint8Array[] = [];
     const path = this.path;

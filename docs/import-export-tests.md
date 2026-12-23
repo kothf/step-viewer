@@ -143,7 +143,7 @@ Looked at again after 1.1022.0 (K-cutprofile passes: 182,571.44 mm³ against 182
 - SLDPRT CTC 03, 0.16 % light against the NIST STEP: not a reader fault. All 139 faces are there and each face's
   area is within about 2 mm² of the STEP's; the box differs by about 6 µm and the two NIST STEP files of this part
   differ from each other by 0.056 % in volume. The SLDPRT is a remodel whose sizes differ by microns.
-- The catalogue fasteners in the NIST box assembly (four SLDPRT files) read since 1.1024.0. Their thread records
+- The catalogue fasteners in the NIST box assembly (four SLDPRT files) read since 1.1025.0. Their thread records
   are the two helical forms of the public XT Format Reference, but numbered the other way round from its node table:
   node 184 holds the helical curve (with its point), node 163 the helical surface (with its gap). The nut's type
   2879 was only a misread past a 163 record. The assembly now opens with all 36 parts; the three screws and the nut

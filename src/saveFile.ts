@@ -1,6 +1,20 @@
 // What a failed save says (file safety list S rows); the write itself is in writeHandle.ts.
 import { t } from "./i18n";
+import { chooseModal } from "./ui";
+import { changedSince } from "./writeHandle";
 export { writeHandle } from "./writeHandle";
+
+/**
+ * Before a save in place: when another program changed the file since it was opened or saved here, asks whether to
+ * write over it. "write" = go on, "as" = save under another name instead, null = keep both as they are.
+ */
+export async function overwriteAsk(handle: object, name: string): Promise<"write" | "as" | null> {
+  if (!(await changedSince(handle))) return "write";
+  const c = await chooseModal(t("File changed by another program"),
+    t("{name} was changed by another program after MöbiusCAD opened or saved it. Saving now replaces those changes.", { name }),
+    [{ key: "as", label: t("Save as…") }, { key: "write", label: t("Replace the file") }]);
+  return c === "write" || c === "as" ? c : null;
+}
 
 /** Errors that mean the disk (or the browser's storage) is full. */
 export function isFullError(err: unknown): boolean {

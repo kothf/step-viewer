@@ -25,7 +25,7 @@ import { DrawingStore, newSheet, uid } from "./doc";
 import { followRefs, type FollowResult } from "./refFollow";
 import { DRAWING_EXT, packDrawing, savedViewsText, unpackDrawing, type SavedViews, type SheetPicture } from "./file";
 import { journalDrop } from "../model/journal";
-import { saveFailText, writeHandle } from "../saveFile";
+import { overwriteAsk, saveFailText, writeHandle } from "../saveFile";
 import { drawnSymbols, printHtml, sheetDxf, sheetDxf2000, sheetPng, sheetSvg, sheetsPdf, svgBody, FONT } from "./output";
 import type { Prim } from "./prims";
 import { editTitleBlock } from "./tbEditor";
@@ -4741,6 +4741,11 @@ export class DrawingWorkspace {
     if (w.showSaveFilePicker) {
       try {
         if (!this.handle || as) this.handle = await w.showSaveFilePicker({ suggestedName: name, types: [{ description: "MöbiusCAD drawing", accept: { "application/zip": [DRAWING_EXT] } }] });
+        else {
+          const c = await overwriteAsk(this.handle, this.handle.name);
+          if (c === "as") { await this.save(true); return; }
+          if (!c) return;
+        }
         saved = this.handle.name;
         await writeHandle(this.handle, new Blob([bytes as BlobPart], { type: "application/zip" }));
       } catch (err) {
