@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1016.0] - 2026-12-23
+## [1.1017.0] - 2026-12-23
 
 ### Added
 
@@ -19,6 +19,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A save that fails (disk full, no permission, the file changed by another program) now says so in plain words, says the file on disk was not changed, offers Save as… and drops the half-written copy. Before, the browser's own technical message was shown. In the desktop app a failed write no longer leaves a `.mc-saving` file beside the document, and a write is on disk before it replaces the old file.
 - A drawing now saves into a file chosen in the save dialog and then in place, like parts and assemblies, instead of downloading a new copy on every save.
 - Damaged files: a file cut short says "The file is damaged or incomplete."; a changed byte inside is caught by the file's checksums; a broken document, a file with offsets past its end or with an unknown compression now give one plain message instead of a JSON or range error. Parts saved without a schema number open again.
+
+## [1.1016.0] - 2026-12-23
+
+### Fixed
+
+- Vault shared by two people: Get latest on a file someone else has checked out no longer overwrites their unsaved work in the vault folder. It now says who holds it, and Get latest for several files skips those files.
+- Vault shared by two people: when both add a file with the same name at the same moment, only one record is kept, and the other person is told it is already in the vault.
+- Checking in a document that did not change no longer makes a new version, even though saving it again gives it new time stamps.
+
+### Changed
+
+- A shared vault reads the files list again when you come back to its window, so another person's check-out or check-in shows at once.
+- When Check out is unavailable, the Vault menu says who has the file checked out.
 
 ## [1.1015.0] - 2026-12-22
 
@@ -7296,7 +7309,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1016.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1017.0...HEAD
+[1.1017.0]: https://github.com/kothf/step-viewer/compare/v1.1016.0...v1.1017.0
 [1.1016.0]: https://github.com/kothf/step-viewer/compare/v1.1015.0...v1.1016.0
 [1.1015.0]: https://github.com/kothf/step-viewer/compare/v1.1014.0...v1.1015.0
 [1.1014.0]: https://github.com/kothf/step-viewer/compare/v1.1013.0...v1.1014.0

@@ -17561,6 +17561,48 @@ try {
     await ctx.close();
   }
 
+  // --- 1.1016.0: a shared vault worked on by two people (two windows of one profile, own user and computer names) ---
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const two = async (user, pc) => {
+      const pg = await ctx.newPage();
+      pg.on("pageerror", e => errors.push(e.message));
+      await pg.addInitScript(([u, c]) => {
+        const get = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (k) { return k === "mc:vaultUser" ? u : k === "mc:computer" ? c : get.call(this, k); };
+        localStorage.setItem("sv:tips", "off");
+      }, [user, pc]);
+      await pg.goto(`${origin}/index.html?debug`);
+      await pg.waitForFunction(() => window.__sv);
+      return pg;
+    };
+    const menuOf = async (pg, id) => { await pg.click("#vault-btn"); await pg.waitForSelector(`#vault-menu [data-v="${id}"]`); await pg.click(`#vault-menu [data-v="${id}"]`); };
+    const vname = `Two${Date.now() % 100000}`;
+    const A = await two("Andrey", "PC-A");
+    await menuOf(A, "new-ws");
+    await A.waitForTimeout(400);
+    await A.keyboard.type(vname);
+    await A.keyboard.press("Enter");
+    await A.waitForFunction(() => document.querySelector("#vault-btn").classList.contains("on"));
+    const id = await A.evaluate(async () => {
+      const v = window.__sv.vault.vault;
+      await v.saveSettings({ shared: true, roles: { Andrey: ["Designer", "Admin"], Olga: ["Designer"] } });
+      return (await v.add("Plate.step", new TextEncoder().encode("v1"))).id;
+    });
+    const B = await two("Olga", "PC-O");
+    await menuOf(B, `ws:${vname}`);
+    await B.waitForFunction(() => document.querySelector("#vault-btn").classList.contains("on"));
+    const race = await Promise.allSettled([A.evaluate(i => window.__sv.vault.vault.checkOut(i), id), B.evaluate(i => window.__sv.vault.vault.checkOut(i), id)]);
+    const won = race.filter(r => r.status === "fulfilled").length;
+    const holder = await A.evaluate(async i => (await window.__sv.vault.vault.file(i)).checkout?.user, id);
+    const other = holder === "Andrey" ? B : A;
+    const latest = await other.evaluate(i => window.__sv.vault.vault.getLatest(i).then(() => "ok", e => e.message), id);
+    const twin = await other.evaluate(() => window.__sv.vault.vault.add("plate.step", new TextEncoder().encode("x")).then(() => "ok", e => e.message));
+    check(won === 1 && /Checked out by/.test(latest) && /already in the vault/.test(twin),
+      `vault two users: one check-out wins a race, the other user's Get latest and a second file of the same path are refused (${won} | ${latest} | ${twin})`);
+    await ctx.close();
+  }
+
   // --- Buckling study (1.936.0): a 20 × 20 × 200 steel bar held at one end and pushed on the other with 10 kN.
   // Euler, fixed-free: P = π² E I / (4 L²) = π² · 210 000 · 13 333 / 160 000 = 172.7 kN, so the lowest load factor is 17.3. ---
   if (inShard(7)) {
@@ -24125,7 +24167,7 @@ return res.maxDisplacement;`);
       `settings 1.917: Assemblies and Analysis pages set what new studies start with (${JSON.stringify({ stored, th, fl })})`);
     await ctx.close();
   }
-  // --- File safety (1.1016.0, /mnt/project-files/tests/file-safety-tests.md): damaged files, failed saves, unsaved work kept ---
+  // --- File safety (1.1017.0, /mnt/project-files/tests/file-safety-tests.md): damaged files, failed saves, unsaved work kept ---
   if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const fp = await ctx.newPage();
@@ -24179,7 +24221,7 @@ return res.maxDisplacement;`);
     });
     check(cut.some(m => /damaged or incomplete/.test(m)) && /Not enough space/.test(failed.msg) && !/QuotaExceeded|DOMException/.test(failed.msg) && failed.dirty && failed.aborted === 1
       && close.asked && close.kinds.join() === "assembly,part" && drw.writes === 2 && drw.asked === 1 && !drw.dirty && !downloads && !errs.length,
-      `file safety 1.1016: a cut file and a failed save say so plainly, closing with unsaved work asks and keeps it, a drawing saves in place (${JSON.stringify({ cut, failed, close, drw, downloads, errs: errs.slice(0, 3) })})`);
+      `file safety 1.1017: a cut file and a failed save say so plainly, closing with unsaved work asks and keeps it, a drawing saves in place (${JSON.stringify({ cut, failed, close, drw, downloads, errs: errs.slice(0, 3) })})`);
     await ctx.close();
   }
 } catch (err) {

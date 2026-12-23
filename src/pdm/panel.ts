@@ -266,6 +266,22 @@ export class VaultPanel {
     void this.startCard();
     // Leaving the page with changed files still checked out here: the browser asks first.
     window.addEventListener("beforeunload", e => { if (this.pendingCheckIns.length) e.preventDefault(); });
+    // A vault on a shared folder changes under us: coming back to the window reads the other computers' check-ins and locks.
+    const back = () => { if (document.visibilityState === "visible") void this.refreshShared(); };
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+  }
+
+  private sharedAt = 0;
+  /** Shared vault read again when the window comes back, at most every 2 s, never under a field being typed in. */
+  private async refreshShared() {
+    const v = this.vault;
+    if (!v?.info.shared || v.locked || Date.now() - this.sharedAt < 2000) return;
+    const a = document.activeElement;
+    if (a instanceof HTMLElement && this.host.contains(a) && a.matches("input, textarea, select")) return;
+    if (document.querySelector("dialog[open]")) return;
+    this.sharedAt = Date.now();
+    await this.refresh().catch(() => {});
   }
 
   /**
@@ -934,6 +950,7 @@ export class VaultPanel {
     const v = this.vault;
     if (!v) return;
     const st = this.state.get(id);
+    if (st?.by && !st.mine) { toast(t("{name} was not updated: the copy in the vault folder is {user}'s work until it is checked in.", { name: this.rec(id).path, user: st.by }), "warn"); return; }
     if (st?.modified && !await confirmModal(t("The local copy of {name} has changes that are not checked in. Replace it with the latest version?", { name: this.rec(id).path }), t("Get latest"))) return;
     await this.run(() => v.getLatest(id, true));
     if (this.openId === id) await this.reopen(id);
@@ -1505,6 +1522,13 @@ export class VaultPanel {
   async latestMany(ids: string[]) {
     const v = this.vault;
     if (!v) return;
+    // Files checked out on another computer keep the holder's copy in the vault folder.
+    const held = ids.filter(id => { const st = this.state.get(id); return st?.by && !st.mine; });
+    if (held.length) {
+      toast(t("{n} file is checked out by someone else and was left as it is.|{n} files are checked out by someone else and were left as they are.", { n: held.length }), "warn");
+      ids = ids.filter(id => !held.includes(id));
+      if (!ids.length) return;
+    }
     const changed = ids.filter(id => this.state.get(id)?.modified);
     if (changed.length && !await confirmModal(t("{n} of the files have local changes that are not checked in. Replace them with the latest versions?", { n: changed.length }), t("Get latest"))) return;
     await this.run(async () => {
@@ -1551,7 +1575,7 @@ export class VaultPanel {
   // ---------- what's behind (FR-PDM-022) ----------
 
   /** Local copies that are not the latest version (and not checked out here). */
-  private get outdatedCopies() { return this.files.filter(f => { const st = this.state.get(f.id); return st && !st.mine && st.modified && !st.missing; }); }
+  private get outdatedCopies() { return this.files.filter(f => { const st = this.state.get(f.id); return st && !st.mine && !f.checkout && st.modified && !st.missing; }); }
   /** How many things are behind the vault: shown on the panel's button. */
   get behindCount() { return this.behindList.length + this.outdatedCopies.length; }
 

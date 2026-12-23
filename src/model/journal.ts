@@ -41,7 +41,7 @@ export function journalList(): JournalEntry[] {
     for (const k of keys) {
       try {
         const e = JSON.parse(localStorage.getItem(k)!) as JournalEntry;
-        // entries written before 1.1016.0 have no kind: they are parts
+        // entries written before 1.1017.0 have no kind: they are parts
         const kind = e.kind ?? "part";
         if (kind === "part") e.doc = validate(e.doc as unknown as Record<string, unknown>);
         else if (kind === "assembly") validateAsm(e.doc as AsmDoc);

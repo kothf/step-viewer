@@ -179,6 +179,28 @@ export async function docJson(bytes: Uint8Array): Promise<Record<string, unknown
   return m ? readJson(m, "document.json") : null;
 }
 
+/**
+ * Whether two saved documents hold the same content: every entry alike, the manifest apart from the time it
+ * was written. A document packed again unchanged differs from its last version only by that time and the ZIP
+ * entry dates, which must not make a new version.
+ */
+export async function sameDoc(path: string, a: Uint8Array, b: Uint8Array): Promise<boolean> {
+  if (!isDoc(path)) return false;
+  const [ma, mb] = await Promise.all([entries(a), entries(b)]);
+  if (!ma || !mb || ma.size !== mb.size) return false;
+  const same = (x: Uint8Array, y: Uint8Array) => x.length === y.length && x.every((v, i) => v === y[i]);
+  for (const [name, d] of ma) {
+    const e = mb.get(name);
+    if (!e) return false;
+    if (name !== "manifest.json") { if (!same(d, e)) return false; continue; }
+    const ja = readJson(ma, name), jb = readJson(mb, name);
+    if (!ja || !jb) return false;
+    delete ja.modified; delete jb.modified;
+    if (JSON.stringify(ja) !== JSON.stringify(jb)) return false;
+  }
+  return true;
+}
+
 /** Rewrites the references of a document (`map` gives the new relative path, or null to keep it). Null when nothing changed. */
 export async function rewriteRefs(path: string, bytes: Uint8Array, map: (rel: string) => string | null): Promise<Uint8Array | null> {
   if (!isDoc(path)) return null;
