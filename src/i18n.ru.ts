@@ -2728,6 +2728,8 @@ export const RU: Record<string, string> = {
   "Insert a MöbiusCAD part or assembly, or a STEP, IGES or BREP model.": "Вставьте деталь или сборку MöbiusCAD либо модель STEP, IGES или BREP.",
   "{n} mate could not find its face on the new component.|{n} mates could not find their faces on the new component.": "{n} сопряжение не нашло свою грань на новом компоненте.|{n} сопряжения не нашли свои грани на новом компоненте.|{n} сопряжений не нашли свои грани на новом компоненте.",
   "Component colour…": "Цвет компонента…",
+  "Component colour ({n})…": "Цвет компонентов ({n})…",
+  "Part colour": "Цвет детали",
   "Replace component…": "Заменить компонент…",
   "BOM type": "Тип спецификации",
   "Top level": "Верхний уровень",
