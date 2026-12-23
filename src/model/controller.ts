@@ -90,7 +90,7 @@ import { sketchPath, sketchProfile, textPath } from "../sketch/profile";
 import { blockFile, readBlockFile } from "../sketch/blocks";
 import type { SketchBlock } from "./types";
 import { regionAt, regionPoint, sketchRegions, type Region } from "../sketch/regions";
-import { SEL_FILTER } from "../tools/Snapper";
+import { SEL_FILTER, SNAP_FILTERS } from "../tools/Snapper";
 import { lassoMode, mergeSel, rectRegion, regionInside, regionProbe, regionTaken, type Rect, type Region as SelArea } from "../boxSelect";
 import { SelDrag } from "../selDrag";
 import { bodyMasses, combine } from "../tools/inertia";
@@ -618,9 +618,10 @@ export class ModelController {
   /**
    * Edges of context components near the pointer (within `px` screen pixels), nearest first, in this part's
    * coordinates; each carries its external reference for the sketcher (`edgeRef`). With `face`, every edge of
-   * the context face under the pointer when none is near.
+   * the context face under the pointer when none is near. With `centre` > 0, also circles and arcs whose centre is
+   * within that many pixels (a hole's centre lies away from its rim).
    */
-  private ctxEdgesAt(x: number, y: number, px = 8, face = false): ModelEdge[] {
+  private ctxEdgesAt(x: number, y: number, px = 8, face = false, centre = 0): ModelEdge[] {
     const ctx = this.context;
     if (!ctx || !this.ctxPickable || !ctx.comps.some(c => c.edges?.length)) return [];
     const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
@@ -645,6 +646,10 @@ export class ModelController {
         if (prev && s2) best = Math.min(best, segDist(prev, s2));
         prev = s2;
       }
+      if (centre && ed.center && SNAP_FILTERS.center && !(best <= px)) {
+        const s2 = scr(...ed.center), d = s2 ? Math.hypot(s2[0] - x, s2[1] - y) : Infinity;
+        if (d <= centre) { near.push({ c, ed, d }); continue; }
+      }
       if (best <= px) near.push({ c, ed, d: best });
     }
     near.sort((a, b) => a.d - b.d);
@@ -656,7 +661,52 @@ export class ModelController {
       const f = c && c.faces.find(g => hit!.faceIndex! >= g.triStart && hit!.faceIndex! < g.triStart + g.triCount);
       if (c && f?.name) list = (c.edges ?? []).filter(ed => ed.faces.includes(f.name)).map(ed => ({ c, ed }));
     }
-    return list.map(({ c, ed }) => this.ctxEdge(c, ed));
+    // An edge this part hides counts as farther than one that is seen, so what is on screen wins.
+    return list.map(({ c, ed }, i) => {
+      const me = this.ctxEdge(c, ed);
+      me.away = i < 8 && this.ctxSeen(me, x, y) ? 2 : 6;
+      return me;
+    });
+  }
+
+  /** Whether this part leaves another component's edge in sight at its point nearest the pointer (or at its centre). */
+  private ctxSeen(ed: ModelEdge, x: number, y: number): boolean {
+    if (!this.host.visibleAt || !ed.pts) return true;
+    const near = this.linePx(ed.pts, x, y);
+    // A hole half behind this part counts as seen when its centre is.
+    return !near.at || this.host.visibleAt(near.at) || (!!ed.center && this.host.visibleAt(ed.center));
+  }
+
+  /** How far the pointer is on screen from a polyline of this part's coordinates, and the polyline's point there. */
+  private linePx(P: ArrayLike<number>, x: number, y: number): { px: number; at: V3 | null } {
+    const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect(), q = new THREE.Vector3();
+    let px = Infinity, at: V3 | null = null, prev: [number, number] | null = null;
+    for (let k = 0; k + 2 < P.length; k += 3) {
+      q.set(P[k], P[k + 1], P[k + 2]).project(v.camera);
+      const s: [number, number] = [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height];
+      if (prev) {
+        const dx = s[0] - prev[0], dy = s[1] - prev[1], l2 = dx * dx + dy * dy, u = l2 ? Math.max(0, Math.min(1, ((x - prev[0]) * dx + (y - prev[1]) * dy) / l2)) : 0;
+        const d = Math.hypot(prev[0] + dx * u - x, prev[1] + dy * u - y);
+        if (d < px) { px = d; at = [0, 1, 2].map(j => P[k - 3 + j] + (P[k + j] - P[k - 3 + j]) * u) as V3; }
+      }
+      prev = s;
+    }
+    return { px, at };
+  }
+
+  /** The vertex, midpoint or hole centre of another component within `px` screen pixels, in this part's coordinates (status bar snap boxes apply). */
+  private ctxPointAt(x: number, y: number, px = 9): V3 | null {
+    const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
+    let best: V3 | null = null, bd = px;
+    for (const ed of this.ctxEdgesAt(x, y, px, false, px)) {
+      const pts = [...(SNAP_FILTERS.vertex && !ed.closed ? [ed.start, ed.end] : []), ...(SNAP_FILTERS.midpoint && !ed.closed ? [ed.mid] : []), ...(SNAP_FILTERS.center && ed.center ? [ed.center] : [])];
+      for (const p of pts) {
+        const q = new THREE.Vector3(...p).project(v.camera);
+        const d = Math.hypot(r.left + ((q.x + 1) / 2) * r.width - x, r.top + ((1 - q.y) / 2) * r.height - y);
+        if (d < bd) { bd = d; best = p.slice() as V3; }
+      }
+    }
+    return best;
   }
 
   /** A context component's edge in this part's coordinates, with its external reference kept for `edgeRef`. */
@@ -1996,11 +2046,10 @@ export class ModelController {
         const sil = this.silhouetteAt(e.clientX, e.clientY, editor.frame.n);
         const near = hit?.edge ? null : this.host.edgeNear?.(e.clientX, e.clientY);
         if (sil && (sil.px < 4 || !(hit?.edge || near))) return [sil.ed];
-        // Edges of other components while editing in context (FR-ASM-030) come after this part's own edge.
-        if (hit?.edge) return [hit.edge];
-        if (near) return [near.edge];
-        const cx = this.ctxEdgesAt(e.clientX, e.clientY);
-        if (cx.length) return cx.slice(0, 1);
+        // This part's edge or one of another component (FR-ASM-030), whichever is nearer the pointer.
+        const own = hit?.edge ?? near?.edge, cx = this.ctxEdgesAt(e.clientX, e.clientY)[0];
+        if (cx && (!own || this.linePx(cx.pts!, e.clientX, e.clientY).px + (cx.away ?? 0) < this.linePx(own.pts, e.clientX, e.clientY).px)) return [cx];
+        if (own) return [own];
         if (hit && data && hit.faceId != null) return data.edges.filter(x => x.faces.includes(hit.faceId!));
         const cf = this.ctxEdgesAt(e.clientX, e.clientY, 8, true);
         return cf.length ? cf : null;
@@ -2019,7 +2068,7 @@ export class ModelController {
       },
       edgeRef: ed => this.ctxEdgeRefs.get(ed) ?? this.silRefs.get(ed) ?? this.refOfEdge(ed as EdgeInfo),
       convertPick: (e, chain): ConvItem | null => this.convertPickAt(e.clientX, e.clientY, chain, editor.frame.n, Math.max(0, this.doc.features.findIndex(f => f.id === id))),
-      modelEdge: e => {
+      modelEdge: (e, reach = 9) => {
         // The edge under the pointer, then every edge that ends or is centred at the snapped point (a vertex
         // snap may name an edge square to the sketch, which projects to nothing).
         const out: ModelEdge[] = [];
@@ -2036,7 +2085,7 @@ export class ModelController {
           const near = (q?: V3) => !!q && Math.hypot(q[0] - sp.point[0], q[1] - sp.point[1], q[2] - sp.point[2]) < 1e-4 * (1 + Math.hypot(...sp.point));
           for (const x of data.edges) if (!out.includes(x) && (near(x.start) || near(x.end) || near(x.center) || near(x.mid))) out.push(x);
         }
-        return [...out, ...this.ctxEdgesAt(e.clientX, e.clientY)];
+        return [...out, ...this.ctxEdgesAt(e.clientX, e.clientY, 8, false, reach)];
       },
       renamedDim: (from, to) => this.store!.change("Rename dimension", d => renameEverywhere(d, from, to)),
     }, sk, this.frameOf(sk));
@@ -5757,17 +5806,20 @@ export class ModelController {
       // Snapped as later clicks are (origin, vertices, centres on the face): the face's plane stands in for the sketch frame.
       const fc = hit ? this.host.viewer.parts[0]?.data.faces[hit.faceId] : undefined;
       const sn = hit && fc?.normal ? this.holeSnap(e, { o: fc.centroid, n: fc.normal, x: [1, 0, 0], y: [0, 1, 0] }) : null;
-      void this.holePositions(hit && "face" in r ? sn ?? hit.point : undefined);
+      void this.holePositions(hit && "face" in r ? sn ?? hit.point : undefined, e);
       return;
     }
     const hit = this.host.faceAt(e.clientX, e.clientY);
     const fr = this.last?.frames[f.id];
+    // A vertex, midpoint or hole centre of another component (edit in context) places a hole over it, seen past this part or not.
+    const cp = fr && !(hit && this.holeSnap(e, fr)) ? this.ctxPointAt(e.clientX, e.clientY) : null;
+    if (cp) { void this.holePositions(cp, e); return; }
     if (!hit) return;
     // A face other than the hole's face (FR-FT-052): a hole there, square to that face where it was clicked (curved faces too).
     const other = f.plane && "face" in f.plane ? this.faceRef(hit.faceId) : null;
     if (other && !other.name.startsWith(`${f.id}:`) && "face" in f.plane! && other.name !== f.plane.face.name) { this.toggleSpot(f, other, hit.point); return; }
     // On the hole's face: into the position sketch, with a point here.
-    if (fr) { void this.holePositions(this.holeSnap(e, fr) ?? hit.point); return; }
+    if (fr) { void this.holePositions(this.holeSnap(e, fr) ?? hit.point, e); return; }
     // Clicks made before the plane's frame arrives are placed once it does.
     if (!fr || this.pendingHole.length) { this.pendingHole.push({ p: hit.point, at: { clientX: e.clientX, clientY: e.clientY } }); return; }
     this.placeHole(f, this.holeSnap(e, fr) ?? hit.point, fr);
@@ -5854,7 +5906,7 @@ export class ModelController {
    * dimensioned and constrained like any sketch points; ✓ on the sketch comes back to the hole. `at` = a point
    * clicked on the face: the first new point.
    */
-  private async holePositions(at?: V3) {
+  private async holePositions(at?: V3, ev?: PointerEvent) {
     const m = this.mode;
     if (m.kind !== "feature" || m.draft.type !== "hole" || !this.store) return;
     const f = m.draft;
@@ -5885,7 +5937,7 @@ export class ModelController {
     mm.editor.setTool("point");
     if (at) {
       const fr = mm.editor.frame, d: V3 = [at[0] - fr.o[0], at[1] - fr.o[1], at[2] - fr.o[2]];
-      mm.editor.addPointAt([d[0] * fr.x[0] + d[1] * fr.x[1] + d[2] * fr.x[2], d[0] * fr.y[0] + d[1] * fr.y[1] + d[2] * fr.y[2]]);
+      mm.editor.addPointAt([d[0] * fr.x[0] + d[1] * fr.x[1] + d[2] * fr.x[2], d[0] * fr.y[0] + d[1] * fr.y[1] + d[2] * fr.y[2]], ev);
     }
     toast(t("Hole positions: place points, dimension them, then ✓ to go back to the hole."));
     this.renderBar();
@@ -11379,14 +11431,16 @@ export class ModelController {
     const f = UNITS[units.current].f;
     const LABEL: Record<string, string> = { x: "X", y: "Y", x1: "Start X", y1: "Start Y", x2: "End X", y2: "End Y", len: "Length", ang: "Angle", cx: "Centre X", cy: "Centre Y", r: "Radius", sweep: "Arc angle" };
     const TITLE: Record<EntityProps["kind"], string> = { point: "Point", line: "Line", circle: "Circle", arc: "Arc" };
+    // A model edge picked for a relation: it is named as such and its values are only read.
+    const comp = ed.refOf(pr.id);
     const field = (k: string) => {
       const angle = k === "ang" || k === "sweep";
       const val = angle ? trimNum((pr.v[k] * 180) / Math.PI, 4) : trimNum(pr.v[k] * f, 4);
-      const ro = k === "sweep";
+      const ro = k === "sweep" || comp != null;
       return `<label class="pm-field"><span>${esc(t(LABEL[k]))}</span><span class="pm-in"><input type="text" inputmode="decimal" class="pm-n" data-ep="${k}" value="${val}"${ro ? " readonly" : ""} /><span class="muted">${angle ? "°" : units.current}</span></span></label>`;
     };
-    return `<div class="pm-sec pm-entprops"><h4>${esc(t(TITLE[pr.kind]))}</h4>${Object.keys(pr.v).map(field).join("")}`
-      + `<p class="muted pm-help">${esc(t("Type a value to move it; relations and dimensions still hold."))}</p></div>`;
+    return `<div class="pm-sec pm-entprops"><h4>${esc(comp == null ? t(TITLE[pr.kind]) : comp ? pr.kind === "point" ? `${t("Point")} · ${comp}` : t("Edge of {comp}", { comp }) : t(pr.kind === "point" ? "Point" : "Edge"))}</h4>${Object.keys(pr.v).map(field).join("")}`
+      + (comp != null ? "</div>" : `<p class="muted pm-help">${esc(t("Type a value to move it; relations and dimensions still hold."))}</p></div>`);
   }
 
   private bindEntityBox(pm: HTMLElement, ed: SketchEditor) {
@@ -11771,6 +11825,9 @@ export class ModelController {
       const ref = ed ? this.edgeRefs([ed])[0] : undefined;
       return ref ? { p: snap.point, model: { t: "onVertex", vertex: { edge: ref, at: snap.point }, geo: { k: "point", o: snap.point } } } : { p: snap.point };
     }
+    // A vertex, midpoint or hole centre of another component (edit in context) places it there.
+    const cp = this.ctxPointAt(e.clientX, e.clientY);
+    if (cp) return { p: cp };
     const eh = free ? null : this.host.edgeAt(e.clientX, e.clientY);
     if (eh?.edge) {
       const on = this.edgeClick(eh.edge, e.clientX, e.clientY, scr), ref = this.edgeRefs([eh.edge])[0];
