@@ -11,7 +11,7 @@ for (let k = 0; k < 2; k++) {
   await pg.click('#asm-tools [data-ac="insert"]');
   await pg.waitForTimeout(300);
   await snap(pg, "insert-popup");
-  const opt = pg.getByText(/^Open document:/).first();
+  const opt = pg.locator("#asm-menu [data-doc]:not([aria-disabled])").first();
   await opt.click();
   await pg.waitForTimeout(800);
   await snap(pg, "inserting");

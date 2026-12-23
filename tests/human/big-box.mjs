@@ -151,7 +151,7 @@ await pg.click('#asm-tools [data-ac="insert"]');
 await pg.waitForSelector("#asm-menu");
 const items = await pg.$$eval("#asm-menu button", b => b.map(x => x.textContent));
 console.log("insert items", JSON.stringify(items));
-await pg.locator("#asm-menu button", { hasText: /Open document: (Case|Part1)/ }).first().click();
+await pg.locator('#asm-menu [data-doc^="Case"], #asm-menu [data-doc^="Part1"]').first().click();
 await pg.waitForFunction(() => (n0) => window.__sv.asm.doc?.components.length === n0 + 1 && !window.__sv.asm.building, n0, { timeout: 300000 });
 await idle(pg);
 await pg.click('#asm-tools [data-ac="move"]');

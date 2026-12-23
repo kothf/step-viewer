@@ -9,7 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- Open sub-assembly in a component's menu opens the sub-assembly in a tab of its own. Components inside a sub-assembly have Open part too.
+- A click on a component in an assembly, in the view or the tree, brings up a small toolbar beside it, as in other CAD apps: Open first, then Edit in context, hide, transparency, suppress, fix, View mates and colour. The right-click menu has the same icons on top and is shorter for it.
+- Open works on sub-assemblies too. For a part inside a sub-assembly, the arrow beside Open lists the part and the sub-assemblies around it.
 
 ### Changed
 
@@ -24,6 +25,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The first items of a long component menu, Open part among them, were hidden under the header.
 - An assembly no longer reports a sub-assembly as changed in its file when only the parts' fingerprints inside it moved on.
 - The tab on screen scrolls into sight when many documents are open, and screen readers hear which tabs have unsaved changes.
+- Insert component offers every document open in another tab: parts, STEP, IGES and BREP files, and assemblies (as sub-assemblies). Before, only open parts were listed; with a STEP file open, nothing but a file from disk was offered. An open document that cannot go in stays in the list and says why.
+- Linux app: a file picked in Insert component is inserted. Before, the dialog closed and nothing happened, since the browser engine dropped its answer.
+- Replace component and Insert body offer the open documents too.
+- A replaced component gets the next free number, so two components no longer share one name.
+- Commands that read a file (Insert component, Insert body, DXF, pictures, tables, blocks, Gerber) use one file dialog. In the Linux app it names the file types.
 
 ## [1.1031.0] - 2026-12-23
 

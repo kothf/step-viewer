@@ -91,6 +91,20 @@ await partReady();
 check("T2", (await names()).join() === "Machine.mcadasm,Cube 10x10.mcadprt" && (await onTab()) === "Cube 10x10.mcadprt" && /Machine/.test(await bar("mc-ret")),
   "Open part on the STEP cube opens it in a new tab; the assembly's tab stays; the bar names the assembly", { items, tabs: await tabs(), bar: await bar("mc-ret") }, await snap(pg, "open-part"));
 
+// ---- T2b: a click on a component brings up its toolbar, Open first, as in other CAD apps; a part inside a sub-assembly
+// offers the sub-assembly under the small arrow; Esc and a click elsewhere take it away.
+await tab("Machine"); await asmReady();
+await row("Part2").click(); await pg.waitForTimeout(300);
+const bar2 = await pg.locator("#asm-cbar button").evaluateAll(x => x.map(e => e.title)), img2b = await snap(pg, "toolbar");
+await pg.click("#asm-cbar .ctx-caret"); await pg.waitForTimeout(200);
+const pick2 = await pg.locator("#asm-menu button").allTextContents();
+await pg.keyboard.press("Escape");
+await row("Cube").click(); await pg.waitForTimeout(200);
+const cube2 = await pg.locator("#asm-cbar button").evaluateAll(x => x.map(e => e.title));
+await pg.keyboard.press("Escape");
+check("T2b", /^Open part: Part2/.test(bar2[0]) && pick2.some(x => /^Open sub-assembly: Frame/.test(x)) && cube2[1] === "Edit in context" && !(await pg.locator("#asm-cbar").count()),
+  "a click on a component shows its icons, Open first; ▾ lists the part and its sub-assembly; Esc hides them", { bar2, pick2, cube2 }, img2b);
+
 // ---- T3: a part inside the sub-assembly, edited, then back by clicking the assembly's tab.
 await tab("Machine"); await asmReady();
 const u0 = await asmUndo();

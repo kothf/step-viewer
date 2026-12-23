@@ -15758,7 +15758,7 @@ try {
     const offered = await dp.evaluate(() => [...document.querySelectorAll("#asm-menu button")].map(b => b.textContent));
     await dp.click("#asm-menu button >> nth=0");
     await dp.waitForFunction(() => window.__sv.asm.doc.components.length === 2);
-    check(offered.join("|") === "Open document: Part1.mcadprt|Browse…", `tabs: Insert component lists the parts open in other tabs (${offered.join(" | ")})`);
+    check(offered.join("|") === "Part1.mcadprt|Browse…", `tabs: Insert component lists the parts open in other tabs (${offered.join(" | ")})`);
     // A drawing opens in its own tab over the assembly; the assembly tab brings the 3D view back.
     await dp.click("#new-more"); await dp.click("#new-drawing");
     await dp.waitForFunction(() => document.querySelector("#app").classList.contains("drawing") && document.querySelectorAll("#doc-tabs .dt").length === 3, null, { timeout: 90000 });
@@ -24559,6 +24559,37 @@ return res.maxDisplacement;`);
     const part = await look();
     check(!start.header && start.top === 0 && !step.header && step.row && step.styles && !part.header && part.row && part.styles && !errs.length,
       `desktop row 1.1027: no header row in the desktop app; panels, Display and Assistant in the row of tabs, display styles over the model (${JSON.stringify({ start, step, part, errs })})`);
+    await ctx.close();
+  }
+
+  // ---------- insert open documents: a STEP file, a part and an assembly open in other tabs go into an assembly ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    const errs = [];
+    dp.on("pageerror", e => errs.push(e.message));
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    await dp.setInputFiles("#file-input", resolve("node_modules/occt-import-js/test/testfiles/simple-basic-cube/cube.stp"));
+    await dp.waitForFunction(() => window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    await dp.evaluate(() => void window.__sv.modeller.newPart("Blank"));
+    await dp.waitForFunction(() => document.querySelector("#app").classList.contains("model"), null, { timeout: 60000 });
+    await dp.click("#new-more"); await dp.click("#new-asm");
+    await dp.waitForFunction(() => document.querySelector("#app").classList.contains("asm"), null, { timeout: 60000 });
+    const rows = () => dp.$$eval("#asm-menu button", b => b.map(x => (x.getAttribute("aria-disabled") === "true" ? "-" : "+") + x.textContent));
+    await dp.click('#asm-tools [data-ac="insert"]');
+    const offered = await rows();
+    await dp.click("#asm-menu button >> nth=0");
+    await dp.waitForFunction(() => window.__sv.asm.doc.components.length === 1 && window.__sv.viewer.parts.length === 1, null, { timeout: 90000 });
+    const first = await dp.evaluate(() => window.__sv.asm.doc.components[0].name);
+    await dp.click("#new-more"); await dp.click("#new-asm");
+    await dp.waitForFunction(() => window.__sv.asm.doc?.components.length === 0, null, { timeout: 60000 });
+    await dp.click('#asm-tools [data-ac="insert"]');
+    await dp.click('#asm-menu button:has-text(".mcadasm")');
+    await dp.waitForFunction(() => window.__sv.asm.doc.components.length === 1 && window.__sv.viewer.parts.length === 1, null, { timeout: 90000 });
+    const sub = await dp.evaluate(() => Object.values(window.__sv.asm.doc.parts).some(p => p.asm));
+    check(offered.length === 3 && /^\+.*cube/i.test(offered[0]) && /^-.*Blank.*the part is empty/.test(offered[1]) && first.startsWith("cube") && sub && !errs.length,
+      `insert open documents: an open STEP file and an open assembly go in, an empty part is off with the reason (${JSON.stringify({ offered, first, sub, errs })})`);
     await ctx.close();
   }
 } catch (err) {

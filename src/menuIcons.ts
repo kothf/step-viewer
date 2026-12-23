@@ -39,6 +39,10 @@ export const MI = {
   view: S('<path d="M8 1.8l5.5 3.1v6.2L8 14.2l-5.5-3.1V4.9z"/><path d="M2.5 4.9L8 8l5.5-3.1M8 8v6.2"/>'),
   sketch: S('<path d="M2 13h12"/><path d="M3 11l3-7 3 5 2-3 2 5"/>'),
   plane: S('<path d="M1.5 11.5l3-7h10l-3 7z" fill="currentColor" fill-opacity=".15"/>'),
+  openPart: S('<path d="M6.5 5L11 7.2v5L6.5 14.5 2 12.2v-5z"/><path d="M2 7.2l4.5 2.3L11 7.2M6.5 9.5v5"/><path d="M10 1.8h4.2V6M14 2l-4 4"/>'),
+  openAsm: S('<path d="M1.5 9.5l3-1.5 3 1.5V13l-3 1.5-3-1.5zM7.5 9.5l3-1.5 3 1.5V13l-3 1.5-3-1.5zM4.5 8V4.8l3-1.5"/><path d="M10 1.8h4.2V6M14 2l-4 4"/>'),
+  editPart: S('<path d="M7 4.5l5 2.5v5l-5 2.5L2 12V7z" stroke-dasharray="2 1.3"/><path d="M13 1.5l1.7 1.7-5.4 5.4-2.3.6.6-2.3z" fill="currentColor" fill-opacity=".25"/>'),
+  mates: S('<path d="M6 9.5a3 3 0 0 1 0-4.2l1.8-1.8A3 3 0 0 1 12 7.700l-.9.9"/><path d="M10 6.500a3 3 0 0 1 0 4.200l-1.800 1.800A3 3 0 0 1 4 8.300l.9-.9"/>'),
   open: S('<path d="M1.5 12.5V3.5h4l1.5 1.5h5.5v2"/><path d="M1.5 12.5l2-5h11l-2 5z"/>'),
   save: S('<path d="M2.5 2.5h9l2 2v9h-11z"/><path d="M5 2.5v3.5h5V2.5M5 13.5v-4h6v4"/>'),
   saveAs: S('<path d="M2.5 2.5h7l2 2v3"/><path d="M2.5 2.5v11h5M5 2.5V6h4"/><path d="M11.5 9.5l2 2-3.5 3.5h-2v-2z"/>'),
@@ -160,6 +164,11 @@ export type MenuIconName = keyof typeof MI;
 
 // Rules in order: the first whose pattern matches the label's English text wins.
 const RULES: [RegExp, MenuIconName][] = [
+  [/^open part/, "openPart"],
+  [/^open sub-assembly/, "openAsm"],
+  [/^edit in context/, "editPart"],
+  [/^view mates/, "mates"],
+  [/^change transparency/, "fade"],
   [/assistant/, "ai"],
   // the desktop app's own menu bar
   [/^(light|dark) theme/, "theme"],
