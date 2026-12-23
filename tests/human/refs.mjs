@@ -88,7 +88,7 @@ await pg.click('#file-menu [data-f="asm-part"]');
 await toAsm();
 await pg.click('#asm-tools [data-ac="insert"]');
 await pg.waitForTimeout(300);
-await pg.getByText(/^Open document:.*Part1/).first().click();
+await pg.locator('#asm-menu [data-doc*="Part1"]').first().click();
 await pg.waitForTimeout(800);
 const vp = await pg.$eval("#viewport", e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
 await pg.mouse.click(vp[0] + 200, vp[1] - 120);
