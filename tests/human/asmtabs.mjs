@@ -57,7 +57,7 @@ const insert = async (path, dx, dy) => {
   const wait = pg.waitForEvent("filechooser", { timeout: 15000 });
   await pg.click('#asm-tools [data-ac="insert"]');
   await pg.waitForTimeout(400);
-  const file = pg.locator("#asm-menu button, .mc-menu button").filter({ hasText: /file|File/ }).first();
+  const file = pg.locator("#asm-menu button, .mc-menu button").filter({ hasText: /^Browse/ }).first();
   if (await file.isVisible().catch(() => false)) await file.click();
   await (await wait).setFiles(path);
   await pg.waitForTimeout(1500);
@@ -71,7 +71,7 @@ await makeBlock(pg, 100, 60, 20);
 await makeBlock(pg, 40, 40, 10);
 await pg.click("#file-btn"); await pg.click('#file-menu [data-f="asm-part"]'); await asmReady();
 await pg.click('#asm-tools [data-ac="insert"]'); await pg.waitForTimeout(300);
-await pg.getByText(/^Open document:.*Part1/).first().click(); await pg.waitForTimeout(800);
+await pg.locator("#asm-menu button").filter({ hasText: "Part1" }).first().click(); await pg.waitForTimeout(800);
 { const v = await pg.$eval("#viewport", e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }); await pg.mouse.click(v[0] + 200, v[1] - 120); }
 await pg.waitForTimeout(1200); await asmReady();
 await saveAs("Frame.mcadasm");
