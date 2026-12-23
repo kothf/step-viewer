@@ -16868,8 +16868,8 @@ try {
     const ready = pg => pg.waitForFunction(() => window.__sv.drw.ready() && !document.querySelector(".drw.stale"), null, { timeout: 90000 });
     await p1.waitForFunction(() => window.__sv.drw.doc()?.sheets[0].views.length === 3, null, { timeout: 90000 });
     await ready(p1);
-    // The load and the three views are stored (the load first).
-    await p1.waitForFunction(() => window.__sv.buildCache.stats.puts >= 5, null, { timeout: 20000 });
+    // The part, that it has no flush faces to join, the load and the three views are stored.
+    await p1.waitForFunction(() => window.__sv.buildCache.stats.puts >= 6, null, { timeout: 20000 });
     const lines1 = await p1.evaluate(() => window.__sv.drw.prims().filter(x => x.layer === "VISIBLE" || x.layer === "HIDDEN").length);
     const hits1 = await p1.evaluate(() => ({ part: window.__sv.model.kernel.cacheHits, drw: window.__sv.drw.helper().diskHits }));
     await p1.close();
