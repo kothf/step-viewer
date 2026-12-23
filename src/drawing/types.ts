@@ -109,7 +109,10 @@ export interface ViewBreak { axis: "u" | "v"; a: number; b: number }
 /** Where a linear dimension meets a circle: its centre, nearest or farthest point. */
 export type ArcCond = "center" | "min" | "max";
 
-export type GeoRef = { e: string; h: V3; p: "a" | "b" | "c" | "e"; q?: V3; s?: 1 | -1; rv?: true } | { pt: V3; com?: true };
+/** What a reference's edge was when last found (drawings `refFollow.ts`): kind, a line's direction, a circle's centre, radius and axis. */
+export interface RefSeen { t: "l" | "c" | "o"; d?: V3; c?: V3; r?: number; ax?: V3 }
+/** `g`: what the edge was when last found, so the reference can find it again once its face names are gone. */
+export type GeoRef = { e: string; h: V3; p: "a" | "b" | "c" | "e"; q?: V3; s?: 1 | -1; rv?: true; g?: RefSeen } | { pt: V3; com?: true };
 
 /** Tolerance (FR-DRW-021): symmetric ±up, deviations +up/−lo, limits, or an ISO 286 fit code. */
 /** A dimension tolerance; "none" turns the drawing's default tolerance (`DraftStyle.tol`/`atol`) off for one dimension. */
