@@ -29,8 +29,17 @@ const depth = async v => {
   await pg.idle();
 };
 const m0 = fs.statSync(`${DIR}/Bar.mcadprt`).mtimeMs;
+// first, while no right-click was made: the driver leaves the right button down, and a second button gives no pointerdown
+{
+  const p = await a.js(`const v = window.__sv.viewer, i = v.parts.findIndex(p => /Bar/.test(p.data.name)), d = v.parts[i].data, q = v.toWorld(v.parts[i], [(d.bboxMin[0] + d.bboxMax[0]) / 2, (d.bboxMin[1] + d.bboxMax[1]) / 2, d.bboxMax[2]]).project(v.camera), r = v.renderer.domElement.getBoundingClientRect(); return [r.left + (q.x + 1) / 2 * r.width, r.top + (1 - q.y) / 2 * r.height]`);
+  await pointer(a, p[0], p[1]); await sleep(800);
+  const bar = await a.js(`return [...document.querySelectorAll("#asm-cbar button")].map(b => b.title)`); shot("PT-0");
+  await press("#asm-cbar button", "Open part"); await part();
+  row("PT-0", /^Open part: Bar/.test(bar[0]) && (await tabs()).some(x => x.startsWith("Bar.mcadprt*")), `a click on Bar in the view: ${bar.join(", ")}; its Open: ${(await tabs()).join(", ")}`);
+}
+await press("#doc-tabs [data-dt]", "Machine"); await asm();
 await menu("Post", "Open part"); await part();
-row("PT-1", (await tabs()).join() === "Machine.mcadasm,Post.mcadprt*", `Open part: ${(await tabs()).join(", ")}`); shot("PT-1");
+row("PT-1", (await tabs()).join() === "Machine.mcadasm,Bar.mcadprt,Post.mcadprt*", `Open part: ${(await tabs()).join(", ")}`); shot("PT-1");
 await press("#doc-tabs [data-dt]", "Machine"); await asm();
 await menu("Bar", "Open part"); await part(); await depth(35);
 await press("#doc-tabs [data-dt]", "Machine"); await asm();
@@ -47,4 +56,11 @@ await a.js(`return 0`);
 await asm();
 const q = await a.js(`return document.querySelectorAll("dialog[open]").length`);
 row("PT-5", !q && (await hs()).includes(15) && !(await tabs()).some(x => x.startsWith("Bar")), `closed with edits: questions ${q}, heights ${await hs()}, tabs ${(await tabs()).join(", ")}`); shot("PT-5");
+{
+  const n = (await tabs()).length;
+  fs.copyFileSync("node_modules/occt-import-js/test/testfiles/cube-10x10mm/Cube 10x10.stp", `${DIR}/Cube.stp`);
+  await a.js(`window.__mcDesktopOpen(arguments[0])`, [`${DIR}/Cube.stp`, `${DIR}/Base.mcadprt`]); await sleep(8000);
+  const t6 = await tabs();
+  row("PT-6", t6.length === n + 2 && t6.some(x => x.startsWith("Cube.stp")) && t6.some(x => x.startsWith("Base.mcadprt*")), `a STEP file and a part opened together: ${t6.join(", ")}`); shot("PT-6");
+}
 await a.quit(); report("parttabs.md", "Part tabs in the installed app");
