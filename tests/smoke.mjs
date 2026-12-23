@@ -24395,6 +24395,8 @@ return res.maxDisplacement;`);
     await cp.waitForTimeout(500);
     const scr = p => cp.evaluate(p => { const v = window.__sv.viewer, q = new v.camera.position.constructor(...p).project(v.camera), r = v.renderer.domElement.getBoundingClientRect(); return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height]; }, p);
     const state = () => cp.evaluate(() => { const e = window.__sv.modeller.mode.editor, s = e.sk, used = new Set(s.ents.flatMap(x => [x.a, x.b, x.c]).filter(Boolean)); return { free: s.ents.filter(x => x.t === "point" && !used.has(x.id)).map(x => [x.x, x.y].map(v => Math.round(v * 1e6) / 1e6)), ctx: s.rels.filter(r => r.ext?.ctx).length, dof: e.info.dof, lit: e.litCount, says: document.querySelector("#mc-status").textContent, head: document.querySelector(".pm-entprops h4")?.textContent ?? "" }; });
+    // the turn glides on after the button is up: wait until the view stands still
+    for (let was = "", i = 0; i < 40; i++) { const now = (await scr([-35, -35, -11])).map(v => v.toFixed(2)).join(); if (now === was) break; was = now; await cp.waitForTimeout(250); }
     const c = await scr([-35, -35, -11]), rim = await scr([-35, -37, -11]);
     await cp.click('#mc-tools [data-c="sk:point"]');
     await cp.mouse.move(c[0] - 3, c[1] - 2); await cp.mouse.move(c[0], c[1]); await cp.waitForTimeout(150);
