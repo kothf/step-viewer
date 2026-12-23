@@ -10,9 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - Insert component offers every document open in another tab: parts, STEP, IGES and BREP files, and assemblies (as sub-assemblies). Before, only open parts were listed; with a STEP file open, nothing but a file from disk was offered. An open document that cannot go in stays in the list and says why.
+- Linux app: a file picked in Insert component is inserted. Before, the dialog closed and nothing happened, since the browser engine dropped its answer.
 - Replace component and Insert body offer the open documents too.
 - A replaced component gets the next free number, so two components no longer share one name.
-- Commands that read a file (Insert component, Insert body, DXF, pictures, tables, blocks, Gerber) use one file dialog. In the installed app it is the system's own, with the file types named.
+- Commands that read a file (Insert component, Insert body, DXF, pictures, tables, blocks, Gerber) use one file dialog. In the Linux app it names the file types.
 
 ## [1.1030.0] - 2026-12-23
 

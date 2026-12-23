@@ -235,6 +235,13 @@ Each row: done by clicks/keys, picture of the result, number checked where there
 | G | `tests/desktop/storage.mjs` |
 | B11, H1–H3 | `mobiuscad --self-test out.json` + `scripts/self-test-check.mjs` |
 | I | `tests/desktop/areas.mjs`; I15 to I19 `tests/desktop/colour.mjs` |
+| I20 | Insert component with a part and a STEP model open in other tabs |
+| I21 | Insert component, Browse…, pick a part file |
+| I22 | the same with a STEP file |
+| I23 | Insert the open part from the list |
+| I24 | Insert the open STEP model from the list |
+| I25 | In a new assembly, insert the open assembly |
+| I26 | After all of these |
 | J1 | `tests/desktop/long.mjs` |
 
 All runners need `bash tests/desktop/rig.sh` first (Xvfb :99, openbox, D-Bus session, tauri-driver on :4444) and
