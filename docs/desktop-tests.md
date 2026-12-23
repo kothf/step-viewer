@@ -212,6 +212,13 @@ Each row: done by clicks/keys, picture of the result, number checked where there
 - **I17** · Esc in the colour window → nothing changes.
 - **I18** · Part: right-click a face, Face colour… → window, the face takes the colour.
 - **I19** · Part: Feature colour… → window, the feature takes the colour.
+- **I20** · Insert component with a part and a STEP model open in other tabs → both are listed.
+- **I21** · Insert component, Browse…, pick a part file → the part is inserted.
+- **I22** · The same with a STEP file → the model is inserted.
+- **I23** · Pick the open part in the list → it is inserted.
+- **I24** · Pick the open STEP model in the list → it is inserted.
+- **I25** · In a new assembly, pick the open assembly → it goes in as a sub-assembly.
+- **I26** · After I20 to I25 → no error message.
 
 ## J. Long session (short form; the long form is point 7 of the round)
 
@@ -234,14 +241,7 @@ Each row: done by clicks/keys, picture of the result, number checked where there
 | F | `tests/desktop/storage.mjs`, and with no network `tests/desktop/offline.sh` |
 | G | `tests/desktop/storage.mjs` |
 | B11, H1–H3 | `mobiuscad --self-test out.json` + `scripts/self-test-check.mjs` |
-| I | `tests/desktop/areas.mjs`; I15 to I19 `tests/desktop/colour.mjs` |
-| I20 | Insert component with a part and a STEP model open in other tabs |
-| I21 | Insert component, Browse…, pick a part file |
-| I22 | the same with a STEP file |
-| I23 | Insert the open part from the list |
-| I24 | Insert the open STEP model from the list |
-| I25 | In a new assembly, insert the open assembly |
-| I26 | After all of these |
+| I | `tests/desktop/areas.mjs`; I15 to I19 `tests/desktop/colour.mjs`; I20 to I26 `tests/desktop/insert.mjs` |
 | J1 | `tests/desktop/long.mjs` |
 
 All runners need `bash tests/desktop/rig.sh` first (Xvfb :99, openbox, D-Bus session, tauri-driver on :4444) and
