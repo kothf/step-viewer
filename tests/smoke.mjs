@@ -24377,7 +24377,7 @@ return res.maxDisplacement;`);
     await ctx.close();
   }
   if (inShard(7)) {
-    // model 1.1027: Merge result joins the faces a boss leaves flush with the body; older parts join them when opened, if nothing else changes.
+    // model 1.1028: Merge result joins the faces a boss leaves flush with the body; older parts join them when opened, if nothing else changes.
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const jp = await ctx.newPage();
     jp.on("pageerror", e => errors.push(e.message));
@@ -24416,7 +24416,35 @@ return res.maxDisplacement;`);
     const tinted = { ...(await facts()), flag: await jp.evaluate(() => window.__sv.model.store.doc.joinFaces ?? null) };
     check(joined.ok && joined.n === 6 && !joined.end && Math.abs(joined.v - 144000) < 0.5 && after.ok && after.n === 6 && after.end === "f1:end" && !after.dirty && !after.toasts && Math.abs(after.v - 144000) < 0.5
       && tinted.ok && tinted.n === 10 && tinted.flag === null,
-      `model 1.1027: a boss flush with the body leaves one face per side; an older part opens joined, one with a colour on the boss's face keeps its seams (${JSON.stringify({ joined, after, tinted })})`);
+      `model 1.1028: a boss flush with the body leaves one face per side; an older part opens joined, one with a colour on the boss's face keeps its seams (${JSON.stringify({ joined, after, tinted })})`);
+    await ctx.close();
+  }
+
+  // ---------- desktop row 1.1027: no header row in the desktop app, its buttons sit in the row of tabs ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    const errs = [];
+    dp.on("pageerror", e => errs.push(e.message));
+    await dp.addInitScript(() => { window.__TAURI_INTERNALS__ = { transformCallback: () => 0, invoke: async c => /launch_files|list_dir|pick_/.test(c) ? [] : null }; });
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    const look = () => dp.evaluate(() => {
+      const box = s => { const r = document.querySelector(s).getBoundingClientRect(); return r.width ? r : null; };
+      const foot = box(".cm-foot"), ids = ["#nav-toggle", "#display-btn", "#ai-btn", "#panel-toggle"];
+      return { header: !!box(".topbar"), top: Math.round(box("#viewport").top), row: !!foot && ids.every(s => { const r = box(s); return !!r && r.top >= foot.top - 1 && r.bottom <= foot.bottom + 1; }), styles: !!document.querySelector("#hud:not([hidden]) #display-mode") };
+    });
+    const start = await look();
+    await dp.setInputFiles("#file-input", resolve("node_modules/occt-import-js/test/testfiles/simple-basic-cube/cube.stp"));
+    await dp.waitForFunction(() => window.__sv.viewer.parts.length > 0 && !document.querySelector("#cm").hidden, null, { timeout: 60000 });
+    await dp.waitForTimeout(300);
+    const step = await look();
+    await dp.evaluate(() => void window.__sv.modeller.newPart("Row"));
+    await dp.waitForFunction(() => document.querySelector("#app").classList.contains("model"), null, { timeout: 60000 });
+    await dp.waitForTimeout(300);
+    const part = await look();
+    check(!start.header && start.top === 0 && !step.header && step.row && step.styles && !part.header && part.row && part.styles && !errs.length,
+      `desktop row 1.1027: no header row in the desktop app; panels, Display and Assistant in the row of tabs, display styles over the model (${JSON.stringify({ start, step, part, errs })})`);
     await ctx.close();
   }
 } catch (err) {

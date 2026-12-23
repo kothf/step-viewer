@@ -72,7 +72,7 @@ ${also("См. также",[["display","Режимы отображения"],["k
 ${fig("view-modes","The display mode buttons: shaded with edges, shaded, wireframe, hidden lines removed and X-ray")}
 <ul>
 <li><b>Display modes</b>: Shaded+Edges, Shaded, Wire, HLR (hidden lines removed) and X-ray; <b>Persp</b> / <b>Ortho</b> projection; standard views Fit, Iso, Front, Top, Right.</li>
-<li>The <b>Display</b> menu in the header:<ul class="hp-sub">
+<li>The <b>Display</b> menu in the header (in the desktop app, at the right end of the row of tabs):<ul class="hp-sub">
 <li><b>Origin axes</b> shows X, Y, Z from the model origin.</li>
 <li><b>Ambient occlusion</b> adds soft contact shadows in corners and gaps (slower on large models, off while sectioning).</li>
 <li><b>Analysis</b> colours the model:</li>
@@ -85,7 +85,7 @@ ${also("See also",[["navigate","Moving the view"],["section","Section"]])}
 ${fig("view-modes","Кнопки режимов отображения: закраска с рёбрами, закраска, каркас, без скрытых линий и рентген")}
 <ul>
 <li><b>Режимы отображения</b>: тонировка с рёбрами, тонировка, каркас, HLR (без невидимых линий) и рентген; проекция <b>Персп.</b> / <b>Орто</b>; стандартные виды: вписать, изометрия, спереди, сверху, справа.</li>
-<li>Меню <b>Отображение</b> в заголовке:<ul class="hp-sub">
+<li>Меню <b>Отображение</b> в заголовке (в настольном приложении — справа в строке вкладок):<ul class="hp-sub">
 <li><b>Оси начала координат</b> показывают X, Y, Z от начала координат модели.</li>
 <li><b>Затенение</b> добавляет мягкие тени в углах и зазорах (медленнее на больших моделях, при сечении выключено).</li>
 <li><b>Анализ</b> раскрашивает модель:</li>

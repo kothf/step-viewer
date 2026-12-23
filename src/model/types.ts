@@ -1390,7 +1390,7 @@ export interface PartDoc {
    * Face naming version: 2 = sweep side faces are matched to sketch curves by a point on each edge (exam #77). Absent (files from
    * before 1.410.0): by the edge's centre of mass, which can give an arc's face the name of a smaller concentric curve; kept so the
    * faces their mates and references name stay the same. 3 (new parts from 1.1008.0) = also a revolve's flat faces (lines square to
-   * the axis) are named after their sketch lines, not `:new:k`. 4 (new parts from 1.1027.0) = also a merged boss or a cut joins the
+   * the axis) are named after their sketch lines, not `:new:k`. 4 (new parts from 1.1028.0) = also a merged boss or a cut joins the
    * faces it leaves flush with the body's into one face (no seam), and the joined face keeps the body's older name.
    */
   naming?: 2 | 3 | 4;

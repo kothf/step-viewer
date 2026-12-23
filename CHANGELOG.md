@@ -5,17 +5,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1027.0] - 2026-12-23
+## [1.1028.0] - 2026-12-23
 
 ### Fixed
 
 - Merge result joins faces that end up flush: a boss level with the body leaves one face per side with no seam between them, where before the two looked like separate bodies. This covers extrudes, cuts, revolves, sweeps, lofts and ribs, and the copies made by mirrors and patterns.
-
 - Seams left on the body's own faces where a feature runs into it (a wall drawn through its base) go as well. Split lines stay.
 
 ### Changed
 
 - Parts made in earlier versions join their flush faces when they are opened. Fillets, sketches, mates, in-context references and drawing annotations follow to the joined faces. A part keeps its seams when something is attached to one: a parting line, a load or a colour on one of the two faces, a mate or a dimension on the seam.
+
+## [1.1027.0] - 2026-12-23
+
+### Changed
+
+- Desktop app: the almost empty row under the menu bar is gone, so the model gets that height. Its buttons (left panel, Vault, Display, Assistant, right panel) sit in the row of tabs under the commands; the file name stays in the window title and the document tab. The browser version keeps its header.
+- Desktop app: an opened STEP, IGES or mesh file has its display styles, projection and views in the bar over the model, as parts and assemblies do.
+- Desktop app: View menu ▸ Assistant (Ctrl+I).
+- In a narrow window the command tab in use scrolls into view.
 
 ## [1.1026.0] - 2026-12-23
 
@@ -7416,7 +7424,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1027.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1028.0...HEAD
+[1.1028.0]: https://github.com/kothf/step-viewer/compare/v1.1027.0...v1.1028.0
 [1.1027.0]: https://github.com/kothf/step-viewer/compare/v1.1026.0...v1.1027.0
 [1.1026.0]: https://github.com/kothf/step-viewer/compare/v1.1025.0...v1.1026.0
 [1.1025.0]: https://github.com/kothf/step-viewer/compare/v1.1024.0...v1.1025.0
