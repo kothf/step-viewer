@@ -5,9 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1023.0] - 2026-12-23
+## [1.1024.0] - 2026-12-23
 
-<<<<<<< HEAD
 ### Added
 
 - Installed Linux app tests: the rest of the list now runs too (`tests/desktop/more.mjs` for a file changed by another program, saving an assembly into a folder, editing its part, drawings, Pack and Go, drops from a file manager, a 109 MB STEP and opening the app's files in the browser; `tests/desktop/long.mjs` for 30 minutes of work), and the list says which runner covers each row.
@@ -19,7 +18,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Several models, parts or drawings opened together (picked, given on the command line or in a dropped folder) open each in its own tab; before, only the first opened. A text file beside them no longer counts as a board's drill file unless its content says so.
 - A file dropped on a drawing sheet or a side panel opens, as on the 3D view.
 - The window title names the drawing on screen.
-=======
+
+## [1.1023.0] - 2026-12-23
+
 ### Fixed
 
 - Plasticity in assemblies with round joints: a post bonded on a plate, studied with plasticity, stalled on its third pass and ended with only a quarter of the load and a message that the part gave way (97 minutes for a small model). The yield test was also made at integration points that lie outside the part on faces between cut cells; these points now lie inside the part, as in the cells themselves. The case now reaches its full load in 7 minutes and matches CalculiX within 1.1 %.
@@ -28,7 +29,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Verification of assembly analysis (docs/verification-manual.md VM-S41 to VM-S46): the bonded joints checked against CalculiX at the app's own three passes, a rigid component, large deflection and plasticity of bonded assemblies against CalculiX, and buckling of a column made of two bodies against the exact formula. Test list `tests/assembly-analysis-tests.md` in the project files.
->>>>>>> origin/main
 
 ## [1.1022.0] - 2026-12-23
 
@@ -7391,7 +7391,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1023.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1024.0...HEAD
+[1.1024.0]: https://github.com/kothf/step-viewer/compare/v1.1023.0...v1.1024.0
 [1.1023.0]: https://github.com/kothf/step-viewer/compare/v1.1022.0...v1.1023.0
 [1.1022.0]: https://github.com/kothf/step-viewer/compare/v1.1021.0...v1.1022.0
 [1.1021.0]: https://github.com/kothf/step-viewer/compare/v1.1020.0...v1.1021.0
