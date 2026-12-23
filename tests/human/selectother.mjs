@@ -10,7 +10,8 @@ const list = pg => pg.evaluate(() => {
   const m = document.querySelector("#sel-other"); if (!m) return null;
   let lit = null; window.__sv.viewer.scene.traverse(o => { if (o.userData?.selectOther) lit = o.userData.selectOther; });
   const r = m.getBoundingClientRect();
-  return { rows: [...m.querySelectorAll("button")].map(b => [b.childNodes[1].textContent, b.querySelector("small")?.textContent ?? ""].join(" | ")), at: [...m.querySelectorAll("button")].indexOf(document.activeElement), lit, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, box: [r.left, r.top] };
+  const f = document.activeElement, shown = m.contains(f) && getComputedStyle(f).backgroundColor !== "rgba(0, 0, 0, 0)";
+  return { shown, rows: [...m.querySelectorAll("button")].map(b => [b.childNodes[1].textContent, b.querySelector("small")?.textContent ?? ""].join(" | ")), at: [...m.querySelectorAll("button")].indexOf(document.activeElement), lit, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, box: [r.left, r.top] };
 });
 const menu = pg => pg.$$eval("#mc-menu:not([hidden]) button, #asm-menu button", b => b.map(x => x.textContent.trim()));
 /** Right-click at a screen point, then Select other… in the menu that opens. */
@@ -37,7 +38,7 @@ if (only.includes("A")) {
   const P = [20, 0, 20];
   await row(pg, "SO-A1", async () => {
     const l = await other(pg, await screenOf(pg, P));
-    check("SO-A1", l.items[0] === "Select other…" && l.rows.length >= 2 && /in front/.test(l.rows[0]) && l.at === 1 && l.lit === "face" && l.inside, "right-click ▸ Select other… lists the faces, front to back, and starts on the first hidden one, lit through the part", l, await snap(pg, "list"));
+    check("SO-A1", l.items[0] === "Select other…" && l.rows.length >= 2 && /in front/.test(l.rows[0]) && l.at === 1 && l.shown && l.lit === "face" && l.inside, "right-click ▸ Select other… lists the faces, front to back, and starts on the first hidden one, lit through the part", l, await snap(pg, "list"));
     await pg.keyboard.press("ArrowUp");
     const up = await list(pg);
     await pg.keyboard.press("Escape"); await pg.waitForTimeout(80);
