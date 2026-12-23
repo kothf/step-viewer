@@ -3,6 +3,7 @@
 // Undo keeps whole snapshots: part documents are small JSON, and snapshots can't drift.
 import { weldRefs } from "../weldments/refs";
 import { SCHEMA, pathId, dir2Apart, type Feature, type FeatureType, type PartDoc, type LineRef, type PlaneRef, type VertexRef } from "./types";
+import { snap, restore, sameSnap, isSnapOf, snapSize, type Snap } from "../undoSnap";
 
 const UNDO_DEPTH = 200;
 
@@ -40,19 +41,19 @@ export function isDefaultName(name: string): boolean {
 }
 
 export class DocStore {
-  private undoStack: { doc: string; label: string; seq?: number }[] = [];
-  private redoStack: { doc: string; label: string }[] = [];
+  private undoStack: { doc: Snap; label: string; seq?: number }[] = [];
+  private redoStack: { doc: Snap; label: string }[] = [];
   private seq = 0;
   private listeners: ((why: string) => void)[] = [];
   /** Snapshot at the last save, to tell whether there are unsaved changes. */
-  private savedAt: string;
+  private savedAt: Snap;
   doc: PartDoc;
   /** Runs on every change before it is stored (re-evaluates equations). */
   normalize: ((d: PartDoc) => void) | null = null;
 
   constructor(doc: PartDoc) {
     this.doc = doc;
-    this.savedAt = JSON.stringify(doc);
+    this.savedAt = snap(doc);
   }
 
   onChange(fn: (why: string) => void) { this.listeners.push(fn); }
@@ -60,11 +61,11 @@ export class DocStore {
 
   /** Applies a change; the label names it in the undo button ("Undo Extrude1 depth"). */
   change(label: string, fn: (d: PartDoc) => void) {
-    const before = JSON.stringify(this.doc);
-    const next: PartDoc = JSON.parse(before);
+    const before = snap(this.doc);
+    const next = restore<PartDoc>(before);
     fn(next);
     this.normalize?.(next);
-    if (JSON.stringify(next) === before) return false;
+    if (sameSnap(snap(next), before)) return false;
     this.undoStack.push({ doc: before, label, seq: ++this.seq });
     if (this.undoStack.length > UNDO_DEPTH) this.undoStack.shift();
     this.redoStack = [];
@@ -84,7 +85,7 @@ export class DocStore {
   amendQuiet(fn: (d: PartDoc) => void) {
     const clean = !this.dirty;
     fn(this.doc);
-    if (clean) this.savedAt = JSON.stringify(this.doc);
+    if (clean) this.savedAt = snap(this.doc);
   }
 
   /** Replaces the document without an undo step (opening a file). */
@@ -92,7 +93,7 @@ export class DocStore {
     this.doc = doc;
     this.undoStack = [];
     this.redoStack = [];
-    this.savedAt = JSON.stringify(doc);
+    this.savedAt = snap(doc);
     this.emit("open");
   }
 
@@ -114,7 +115,7 @@ export class DocStore {
   discardSince(mark: number) {
     const i = this.undoStack.findIndex(s => (s.seq ?? 0) >= mark);
     if (i < 0) return false;
-    this.doc = JSON.parse(this.undoStack[i].doc) as PartDoc;
+    this.doc = restore<PartDoc>(this.undoStack[i].doc);
     this.undoStack.splice(i);
     this.redoStack = [];
     this.emit("discard");
@@ -132,16 +133,16 @@ export class DocStore {
   undo() {
     const s = this.undoStack.pop();
     if (!s) return;
-    this.redoStack.push({ doc: JSON.stringify(this.doc), label: s.label });
-    this.doc = this.keepViews(JSON.parse(s.doc));
+    this.redoStack.push({ doc: snap(this.doc), label: s.label });
+    this.doc = this.keepViews(restore<PartDoc>(s.doc));
     this.emit("undo");
   }
 
   redo() {
     const s = this.redoStack.pop();
     if (!s) return;
-    this.undoStack.push({ doc: JSON.stringify(this.doc), label: s.label });
-    this.doc = this.keepViews(JSON.parse(s.doc));
+    this.undoStack.push({ doc: snap(this.doc), label: s.label });
+    this.doc = this.keepViews(restore<PartDoc>(s.doc));
     this.emit("redo");
   }
 
@@ -151,10 +152,12 @@ export class DocStore {
     return d;
   }
 
-  get dirty() { return JSON.stringify(this.doc) !== this.savedAt; }
-  markSaved() { this.savedAt = JSON.stringify(this.doc); this.emit("saved"); }
+  get dirty() { return !isSnapOf(this.doc, this.savedAt); }
+  /** What the undo history holds, long strings counted once (tests, debug handle). */
+  historySize() { return snapSize([...this.undoStack.map(s => s.doc), ...this.redoStack.map(s => s.doc), this.savedAt]); }
+  markSaved() { this.savedAt = snap(this.doc); this.emit("saved"); }
   /** Marks a parked document saved without telling the listeners (its tab is not shown). */
-  markSavedQuiet() { this.savedAt = JSON.stringify(this.doc); }
+  markSavedQuiet() { this.savedAt = snap(this.doc); }
 
   /** A feature by id; an id inside a custom feature's output (`<id>~<k>`) gives that custom feature (SC11). */
   feature(id: string): Feature | undefined {

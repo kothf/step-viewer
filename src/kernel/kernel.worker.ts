@@ -92,6 +92,9 @@ let lastBody: { shape: unknown; faces: unknown[]; names?: string[] } | null = nu
 let lastParts: { key: string; part: { shape: unknown; faces: unknown[] } }[] = [];
 /** What the view last showed of the part (shown solids and surface bodies), for mesh export. */
 let lastShown: { shape: unknown } | null = null;
+// The shown body's view data, kept for the next rebuild (long work B4): a change that builds nothing (a rename, a
+// comment, its undo) gives back the same body object, so meshing and analysing it again would only cost time.
+let viewMemo: { body: unknown; sheets: unknown; shown: Named; key: string; data: PartData; meshes: Kernel["meshes"] } | null = null;
 let heap: () => number = () => 0;
 let occ: unknown = null;
 const post = (msg: unknown, transfer: Transferable[] = []) => (self as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
@@ -129,7 +132,7 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
     if (!kernel) throw new Error("Kernel not started");
     if (r.type === "ping") { post({ id: r.id, ok: true }); return; }
     if (r.type === "reset") {
-      modeller = null; assembler = null; shared = null; lastBody = null; lastParts = []; lastShown = null;
+      modeller = null; assembler = null; shared = null; lastBody = null; lastParts = []; lastShown = null; viewMemo = null;
       if (occ) memoOf(occ as object).clear();
       kernel = new Kernel(occ as ConstructorParameters<typeof Kernel>[0]);
       post({ id: r.id, ok: true, heap: heap() });
@@ -164,16 +167,23 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
       lastBody = res.body;
       // The Bodies folder (FR-BODY-001): hidden bodies leave the view, coloured ones get their colour.
       const info = res.body ? modeller.bodyInfo(res.body, r.doc) : [];
+      const tInfo = performance.now();
       lastParts = info.map(b => ({ key: b.key, part: b.part }));
       const state = r.doc.bodies ?? {};
       const vis = info.filter(b => !state[b.key]?.hidden);
       const looks = !!(r.doc.faceColors && Object.keys(r.doc.faceColors).length) || !!(r.doc.featureColors && Object.keys(r.doc.featureColors).length);
       const split = info.length > 1 || vis.length < info.length || info.some(b => state[b.key]?.color);
-      const solidShown = !res.body ? null : !split || !info.length ? res.body : vis.length ? modeller.shownBodies(vis.map(b => b.part)) : null;
+      // The same body objects with the same looks (a rename, its undo) show the same view: reuse it.
+      const viewKey = JSON.stringify([r.doc.name, r.color, r.quality, r.verify, state, r.doc.faceColors, r.doc.featureColors]);
+      const same = !!viewMemo && viewMemo.body === res.body && viewMemo.sheets === res.sheets && viewMemo.key === viewKey;
+      const solidShown = same ? null : !res.body ? null : !split || !info.length ? res.body : vis.length ? modeller.shownBodies(vis.map(b => b.part)) : null;
       // Surface bodies (FRS 9.11) come after the solids in the view, so solid face indices stay put.
-      const shown = res.sheets ? (solidShown ? modeller.shownBodies([solidShown, res.sheets]) : res.sheets) : solidShown;
+      const shown = same ? viewMemo!.shown : res.sheets ? (solidShown ? modeller.shownBodies([solidShown, res.sheets]) : res.sheets) : solidShown;
       if (r.previewAt == null) lastShown = shown;
-      if (shown) {
+      if (same && shown) {
+        data = viewMemo!.data;
+        kernel.meshes = viewMemo!.meshes;
+      } else if (shown) {
         const mesh = modeller.mesh(shown, r.doc.name, r.color, r.quality);
         if (split) {
           let at = 0;
@@ -196,7 +206,9 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
         data.color = r.color;
         kernel.meshes = [{ shape: shown.shape, faces: shown.faces, name: r.doc.name, color: r.color, solid: true }];
         applyPatch(data, kernel.exact(0, probe(data)));
+        viewMemo = { body: res.body, sheets: res.sheets, shown, key: viewKey, data, meshes: kernel.meshes };
       }
+      const tView = performance.now();
       if (res.body) props = modeller.props(res.body);
       // `faces`: how many of the view's faces the body has (in order; 0 when hidden), so the tree can light it up.
       // Each body's own mass properties when there are several or one has its own material (FR-MAT-001).
@@ -228,7 +240,7 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
         }
         preview = { position, status };
       }
-      post({ id: r.id, ok: true, statuses: res.statuses, frames: res.frames, sketches: res.sketches, refs: res.refs, curves: res.curves, regions: res.regions, spots: res.spots, sheet: res.sheet, data, faceNames: shown?.names ?? [], sheetFaces: res.sheets?.faces.length ?? 0, bodies, cutList: cut, props, preview, heap: heap(), ms: { eval: t1 - t0, mesh: performance.now() - t1 } });
+      post({ id: r.id, ok: true, statuses: res.statuses, frames: res.frames, sketches: res.sketches, refs: res.refs, curves: res.curves, regions: res.regions, spots: res.spots, sheet: res.sheet, data, faceNames: shown?.names ?? [], sheetFaces: res.sheets?.faces.length ?? 0, bodies, cutList: cut, props, preview, heap: heap(), ms: { eval: t1 - t0, mesh: performance.now() - t1, info: tInfo - t1, view: tView - tInfo, rest: performance.now() - tView } });
     } else if (r.type === "prebuild") {
       // Parallel assembly builds (pool.ts): a helper worker evaluates one part and sends its body
       // as BREP text with the face order, plus the analysed mesh, to the assembly's own worker.

@@ -17782,6 +17782,40 @@ try {
     await ctx.close();
   }
 
+  // --- long work: undo steps share one copy of an imported body (docs/long-work-tests.md B2/B3) ---
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const lw = await ctx.newPage();
+    lw.on("pageerror", e => errors.push(e.message));
+    lw.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await lw.goto(`${origin}/index.html?debug`);
+    await lw.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await lw.goto(`${origin}/index.html?debug`);
+    await lw.waitForFunction(() => window.__sv);
+    await lw.setInputFiles("#file-input", [resolve("node_modules/occt-import-js/test/testfiles/cax-if/dm1-oc-214.stp")]);
+    await lw.waitForFunction(() => window.__sv.viewer.parts.length > 0, null, { timeout: 120000 });
+    await lw.waitForTimeout(500);
+    await lw.click("#file-btn");
+    await lw.click('#file-menu [data-f="part-model"]');
+    await lw.waitForFunction(() => window.__sv.modeller.active && window.__sv.modeller.store?.doc.features.some(f => f.type === "import") && /V [\d.]+ mm/.test(document.querySelector("#st-stats")?.textContent ?? ""), null, { timeout: 180000 });
+    const lwStart = await lw.evaluate(() => JSON.stringify(window.__sv.modeller.store.doc));
+    const body = await lw.evaluate(() => window.__sv.modeller.store.doc.features.find(f => f.type === "import").brep.length);
+    // 60 steps that each change the document (the imported feature's name), then undo and redo them all with the keys
+    await lw.evaluate(() => { const s = window.__sv.model.store; for (let i = 1; i <= 60; i++) s.change(`Rename ${i}`, d => { d.features.find(f => f.type === "import").name = `Body ${i}`; }); });
+    const lwHist = await lw.evaluate(() => window.__sv.model.store.historySize());
+    const lwEnd = await lw.evaluate(() => JSON.stringify(window.__sv.modeller.store.doc));
+    await lw.mouse.move(900, 500);
+    for (let i = 0; i < 60; i++) await lw.keyboard.press("Control+z");
+    await lw.waitForTimeout(300);
+    const lwBack = await lw.evaluate(() => JSON.stringify(window.__sv.modeller.store.doc));
+    for (let i = 0; i < 60; i++) await lw.keyboard.press("Control+y");
+    await lw.waitForTimeout(300);
+    const lwFwd = await lw.evaluate(() => JSON.stringify(window.__sv.modeller.store.doc));
+    check(body > 50000 && lwHist.long <= body * 1.05 && lwHist.text < 200000 && lwBack === lwStart && lwFwd === lwEnd,
+      `long work: 60 undo steps on a part with a ${body}-character imported body keep one copy of it, and undo/redo all come back byte for byte (${JSON.stringify({ body, lwHist, back: lwBack === lwStart, fwd: lwFwd === lwEnd })})`);
+    await ctx.close();
+  }
+
   // --- Topology study (1.1004.0): a 100 × 40 × 10 steel plate held at one end and pulled down 1 kN at the other.
   // At 35 % kept the optimiser must keep that share, make it less stiff than the full plate, and keep the loaded face whole. ---
   if (inShard(2)) {

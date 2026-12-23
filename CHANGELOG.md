@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- Long sessions no longer fill the memory. Every undo step kept its own copy of the whole document, so a part made from a STEP file (whose body sits in the document) or an assembly of such parts grew by the size of that body with every edit: a part with a 4 MB body took 900 MB after 200 edits. Undo steps of parts, assemblies and drawings now share one copy of long unchanged text, and the same part stays at its opening size.
+- Renaming a feature and undoing the rename no longer rebuild the model. On a part made from a STEP file a rename took about 8 s; it now takes well under a second, and a rebuild that makes the same body no longer meshes it again.
+
+### Added
+
+- Test list for long work on big projects (`docs/long-work-tests.md`) and its hands-on runner `tests/human/longwork.mjs`: hundreds of edits, undo and redo of all of them, assemblies of 500 and 2000 parts, several open documents and repeated open and close, with the memory measured as it goes.
+
 ## [1.1015.0] - 2026-12-22
 
 ### Added

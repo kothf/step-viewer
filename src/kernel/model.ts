@@ -8099,8 +8099,9 @@ export class Modeller {
       const hit = this.cache[i];
       const keep = i < frozen && hit && hit.status.id === f.id && next.length === i;
       const prior = chain;
-      // A feature comment (gap list M5) and who suppressed it change nothing built.
-      chain = keep ? hit.key : `${chain}|${JSON.stringify(f, (k, v) => (k === "comment" || k === "supBy" ? undefined : v))}`;
+      // A feature comment (gap list M5), who suppressed it and its own name (a rename) change nothing built; names
+      // inside the feature (face references) still count.
+      chain = keep ? hit.key : `${chain}|${JSON.stringify(f, function (this: unknown, k, v) { return this === f && (k === "comment" || k === "supBy" || k === "name") ? undefined : v; })}`;
       if (hit && (hit.key === chain || (hit.alt !== undefined && hit.alt === chain))) {
         // The document may already hold the references as they resolved (`alt`): the same result, the same chain on.
         chain = hit.key;
