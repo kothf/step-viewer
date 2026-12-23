@@ -312,9 +312,11 @@ export interface DrawingDoc {
   /** The model shown: a part document, or a STEP/IGES/BREP file kept in the drawing file. */
   /** Drafting style for every sheet (FR-DRW-025); absent fields take the ISO defaults. */
   style?: DraftStyle;
-  source: { kind: "part"; doc: PartDoc; name: string } | { kind: "file"; name: string }
+  source: { kind: "part"; doc: PartDoc; name: string; seams?: string[] } | { kind: "file"; name: string }
     /** An assembly (FR-DRW-030): its document, and `flat` = with pattern instances and sub-assemblies' parts placed (what the kernel builds). */
-    | { kind: "asm"; doc: AsmDoc; flat: AsmDoc; name: string };
+    | { kind: "asm"; doc: AsmDoc; flat: AsmDoc; name: string;
+      /** Parts (document ids) drawn with the seams between their flush faces, since an annotation is on one (src/model/joined.ts). */
+      seams?: string[] };
 }
 
 /** Annotation text height (mm), arrowhead (filled, open, dot or oblique tick) and ISO 128 line group (thick line width, mm). */

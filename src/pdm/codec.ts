@@ -5,6 +5,9 @@
 // An assembly or drawing writes them when it saves; the vault indexes them at each check-in, redirects them on
 // rename/move and copy tree. Properties: `document.json` → `props` ({ partNumber, description, title, author,
 // revision, custom: {…} }).
+import { settleDrawing, settleJoins } from "../model/joined";
+import type { AsmDoc } from "../asm/types";
+import type { DrawingDoc } from "../drawing/types";
 import { toJson } from "../model/file";
 import { unzipLimited, zip } from "../model/zip";
 
@@ -105,6 +108,7 @@ export async function embedDocs(bytes: Uint8Array, parts: Map<string, unknown>, 
   const doc = m && readJson(m, "document.json") as { parts?: Record<string, { file?: unknown; doc?: unknown; asm?: unknown; name?: unknown; link?: { path: string; hash: string } }> } | null;
   if (!m || !doc?.parts) return null;
   let n = 0;
+  const was = JSON.parse(JSON.stringify(doc)) as AsmDoc;
   for (const p of Object.values(doc.parts)) {
     const key = partPath(p);
     if (!key) continue;
@@ -115,6 +119,7 @@ export async function embedDocs(bytes: Uint8Array, parts: Map<string, unknown>, 
     if (p.link && h && p.link.hash !== h) { p.link.hash = h; n++; }
   }
   if (!n) return null;
+  settleJoins(was, doc as unknown as AsmDoc);
   m.set("document.json", new TextEncoder().encode(toJson(doc)));
   return rezip(m);
 }
@@ -132,8 +137,10 @@ export async function embedModel(bytes: Uint8Array, doc: Record<string, unknown>
   const asm = doc.kind === "assembly" || Array.isArray(doc.components);
   if ((src.kind === "asm") !== asm) return null;
   if (JSON.stringify(src.doc) === JSON.stringify(doc)) return null;
-  src.doc = doc;
+  const was = { ...src } as DrawingDoc["source"];
+  src.doc = JSON.parse(JSON.stringify(doc));
   if (src.kind === "asm" && flat) src.flat = flat(src.flat ?? null);
+  settleDrawing(was, d as unknown as DrawingDoc);
   m.set("drawing.json", new TextEncoder().encode(toJson(d)));
   return rezip(m);
 }
