@@ -30,6 +30,10 @@ for (const m of menu?.menus || []) for (const it of m.items || []) if (it.id) it
 row("D2-list", items.length > 20, `${items.length} items: ${(menu?.menus || []).map(m => `${m.label} (${(m.items || []).filter(i => i.id).length})`).join(", ")}`);
 console.log(JSON.stringify(menu?.menus?.map(m => [m.label, m.items.map(i => (i.id ? `${i.id}${i.on === false ? "(off)" : ""}` : "-"))]), null, 0));
 
+// D14: every command has an icon with something drawn in it (headings, `v:-<n>`, have none)
+const bare = items.filter(i => i.id && !i.id.startsWith("v:-") && !(i.icon?.length === 256 && i.icon.some(v => v > 100)));
+row("D14", bare.length === 0, bare.length ? `no icon: ${bare.map(i => i.label).join(", ")}` : `${items.length} items, each command with an icon`);
+
 // D2: each File item that is on opens something visible (dialog, toast, new tab) or is a known action
 const visible = `(() => { const d = [...document.querySelectorAll("dialog[open]")].map(d => d.id || d.className); const t = [...document.querySelectorAll(".toast")].map(t => t.textContent.slice(0, 60)); return { d, t, title: document.title, tabs: document.querySelectorAll("#doc-tabs [data-dt]").length, calls: window.__dtCalls.filter(c => /^pick_|write_file|open_url/.test(c[0])).map(c => c[0]) }; })()`;
 const skip = new Set(["f:exit", "f:open", "f:open-drawing", "f:recent-clear"]);
