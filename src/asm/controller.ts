@@ -4128,7 +4128,7 @@ export class AsmController {
     }
     if (bar.dataset.of === r.label + t("Return to assembly")) return;
     bar.dataset.of = r.label + t("Return to assembly");
-    bar.innerHTML = `<span>${esc(t("Editing a sub-assembly of {asm}", { asm: r.label }))}</span><button class="btn small primary" data-a="ret">${esc(t("Return to assembly"))}</button>`;
+    bar.innerHTML = `<span>${esc(t("Opened from {asm}", { asm: r.label }))}</span><button class="btn small primary" data-a="ret">${esc(t("Return to assembly"))}</button>`;
   }
 
   /** The part entry a shown component stands for, sub-assembly components included; null for a derived one (a mirrored copy). */

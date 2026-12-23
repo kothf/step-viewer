@@ -2758,7 +2758,7 @@ export const RU: Record<string, string> = {
   "Change transparency": "Изменить прозрачность",
   "Open part": "Открыть деталь",
   "Open sub-assembly": "Открыть подсборку",
-  "Editing a sub-assembly of {asm}": "Редактирование подсборки из {asm}",
+  "Opened from {asm}": "Открыто из {asm}",
   "{name} is not in {asm} any more. It stays open as a document of its own.": "{name} больше нет в {asm}. Документ остаётся открытым сам по себе.",
   "Changes from {asm}": "Изменения из {asm}",
   "{name} now has the changes made in {asm}": "В {name} внесены изменения, сделанные в {asm}",
