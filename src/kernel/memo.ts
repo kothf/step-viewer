@@ -68,20 +68,28 @@ export function massOf(oc: any, shape: any): Mass {
   return memoOf(oc).get("mass", shape, () => {
     let vp = new oc.GProp_GProps_1();
     // OCCT's quick integration takes a fixed number of Gauss points per face, which is exact on planes, cylinders,
-    // cones, spheres and tori but not on every spline face: a NACA 0012 wing read 0.4 % light and its centroid
-    // 0.2 mm off, its ruled loft 1.3 % light (big test 2026-12-07). The span-wise Gauss-Kronrod integration is
-    // right there, but with the centre and inertia it took a minute on a one-span B-spline tube the quick one
-    // already had right. So its volume alone (milliseconds) decides: the quick answer stays when the two agree.
+    // cones, spheres and tori but not on spline faces: a NACA 0012 wing read 0.4 % light, threaded bolts of a
+    // CAx-IF test file 0.6 %, the B-spline nuts of another 7e-5 (import tests 2026-12-23). So with spline faces the
+    // span-wise Gauss-Kronrod volume alone (milliseconds) judges: the quick answer stays when it agrees to
+    // `GK_AGREE`, else the adaptive integration (volume, centre and inertia in one pass, about as quick) when that
+    // agrees to `GK_CLOSE`, and only else the span-wise one with centre and inertia (a minute on a B-spline tube,
+    // seven on the threaded bolts: never the first choice).
     oc.BRepGProp.VolumeProperties_1(shape, vp, true, false, false);
     if (curvedFaces(oc, shape)) {
       const gk = new oc.GProp_GProps_1();
-      oc.BRepGProp.VolumePropertiesGK_1(shape, gk, GK_AGREE, true, true, false, false, false);
-      const off = Math.abs(gk.Mass() - vp.Mass()) > GK_AGREE * Math.abs(gk.Mass());
+      oc.BRepGProp.VolumePropertiesGK_1(shape, gk, GK_JUDGE, true, true, false, false, false);
+      const judge = gk.Mass();
       gk.delete();
-      if (off) {
+      const near = (p: any, tol: number) => Math.abs(p.Mass() - judge) <= tol * Math.abs(judge);
+      if (!near(vp, GK_AGREE)) {
         vp.delete();
         vp = new oc.GProp_GProps_1();
-        oc.BRepGProp.VolumePropertiesGK_1(shape, vp, GK_EPS, true, true, true, true, false);
+        oc.BRepGProp.VolumeProperties_2(shape, vp, ADAPTIVE_EPS, true, false);
+        if (!near(vp, GK_CLOSE)) {
+          vp.delete();
+          vp = new oc.GProp_GProps_1();
+          oc.BRepGProp.VolumePropertiesGK_1(shape, vp, GK_EPS, true, true, true, true, false);
+        }
       }
     }
     const c = vp.CentreOfMass(), m = vp.MatrixOfInertia();
@@ -117,8 +125,13 @@ export function seedMass(oc: any, shape: any, mass: Mass, area: number): void {
 
 /** Relative accuracy asked of the span-wise Gauss-Kronrod mass properties (the wing's volume lands within 2e-4). */
 export const GK_EPS = 1e-4;
-/** The quick volume is kept when it is within this share of the span-wise one. */
-export const GK_AGREE = 1e-4;
+/** Relative accuracy of the span-wise volume that judges the quick and the adaptive ones. */
+export const GK_JUDGE = 1e-7;
+/** The quick volume is kept when it is within this share of the judge. */
+export const GK_AGREE = 1e-7;
+/** The adaptive integration's own relative accuracy, and how near the judge it must land to be kept. */
+export const ADAPTIVE_EPS = 1e-9;
+export const GK_CLOSE = 1e-6;
 
 /** True when a face of the shape is not a plane, cylinder, cone, sphere or torus. */
 export function curvedFaces(oc: any, shape: any): boolean {
@@ -136,13 +149,24 @@ export function curvedFaces(oc: any, shape: any): boolean {
 
 /** `BRepGProp::SurfaceProperties` area, once per shape. */
 export function areaOf(oc: any, shape: any): number {
-  return memoOf(oc).get("area", shape, () => {
-    const sp = new oc.GProp_GProps_1();
-    oc.BRepGProp.SurfaceProperties_1(shape, sp, false, false);
-    const a = sp.Mass();
-    sp.delete();
-    return a;
-  });
+  return memoOf(oc).get("area", shape, () => exactArea(oc, shape));
+}
+
+/** Relative accuracy of the adaptive area of spline faces. */
+export const AREA_EPS = 1e-8;
+
+/**
+ * The area of a face or shape. The quick integration (fixed Gauss points per face) is exact on analytic faces but
+ * read threaded bolts' spline faces 0.1 % large (CAx-IF dm1, import tests 2026-12-23): with any spline face the
+ * adaptive one is taken (about 4 × the time, still milliseconds a face).
+ */
+export function exactArea(oc: any, shape: any): number {
+  const sp = new oc.GProp_GProps_1();
+  if (curvedFaces(oc, shape)) oc.BRepGProp.SurfaceProperties_2(shape, sp, AREA_EPS, false);
+  else oc.BRepGProp.SurfaceProperties_1(shape, sp, false, false);
+  const a = sp.Mass();
+  sp.delete();
+  return a;
 }
 
 /**

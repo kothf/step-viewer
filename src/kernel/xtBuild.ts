@@ -57,6 +57,8 @@ export interface PsBody {
   faces: number;
   /** Faces that could not be built (left out of the shape). */
   failed: number;
+  /** Faces built with wrong bounds (no area): the body's volume and area are off. */
+  inexact?: number;
 }
 
 const S = 1000; // metres to millimetres
@@ -350,7 +352,13 @@ export class XtBuilder {
     const pipe = new oc.GeomFill_Pipe_2(spine, r);
     pipe.Perform_2(1e-4, false, oc.GeomAbs_Shape.GeomAbs_C1, 9, 200);
     if (!pipe.IsDone()) throw new Error("blend pipe failed");
-    return pipe.Surface().get();
+    // The tube is periodic around itself; round a closed spine (a fillet all the way round a boss) it is closed
+    // along it too, and made periodic there: X_T writes no seam, and on a merely closed surface ShapeFix's parameter
+    // curves jumped across the join, so such faces came out with no area and the body light (NIST CTC 02 read 9 %
+    // light, import tests 2026-12-23).
+    const g = new oc.Handle_Geom_BSplineSurface_2(oc.GeomConvert.SurfaceToBSplineSurface(pipe.Surface()).get()).get();
+    try { if (g.IsVClosed() && !g.IsVPeriodic()) g.SetVPeriodic(); } catch { /* knots that do not allow it: as it was */ }
+    return g;
   }
 
   // ---------- topology ----------
@@ -693,9 +701,25 @@ export class XtBuilder {
         });
         this.builder.Add(solid, shell);
       }
-      out.push({ id: b.id, shape: this.fix(solid), color: this.colorOf(b.id), faces: count, failed });
+      const fixed = this.fix(solid);
+      out.push({ id: b.id, shape: fixed, color: this.colorOf(b.id), faces: count, failed, inexact: this.inexact(fixed) });
     }
     return out;
+  }
+
+  /**
+   * Faces whose bounds on their surface came out wrong (no area, or a negative one): the body's volume and area are
+   * then off. Counted so the import can say so instead of showing wrong numbers silently.
+   */
+  private inexact(shape: any) {
+    const oc = this.oc;
+    let n = 0;
+    for (const ex = new oc.TopExp_Explorer_2(shape, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE); ex.More(); ex.Next()) {
+      const g = new oc.GProp_GProps_1();
+      try { oc.BRepGProp.SurfaceProperties_1(ex.Current(), g, false, false); if (!(g.Mass() > 0)) n++; } catch { n++; }
+      g.delete();
+    }
+    return n;
   }
 
   /** ShapeFix adds parameter curves, seams and tolerances. */

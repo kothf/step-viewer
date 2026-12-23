@@ -2,7 +2,7 @@
 // document.json (the feature history) and an optional thumbnail. Plus the
 // autosave journal in the browser, for crash recovery (FR-STO-003).
 import { SCHEMA, type PartDoc } from "./types";
-import { unzipLimited, zip } from "./zip";
+import { parseEntry, unzipLimited, zip } from "./zip";
 import { FEATURE_TYPES } from "./doc";
 import { PREVIEW_FILE } from "./preview";
 import { RESULTS_ENTRY } from "../sim/resultsFile";
@@ -46,15 +46,15 @@ export async function unpackPart(buf: ArrayBuffer): Promise<PartDoc> {
 /** The document and, when the file keeps one, its display mesh (`preview.bin`). */
 export async function unpackPartFile(buf: ArrayBuffer): Promise<{ doc: PartDoc; preview: Uint8Array | null; results: Uint8Array | null }> {
   const files = await unzipLimited(buf, 512 * 1024 ** 2);
-  const dec = new TextDecoder();
   const mf = files.get("manifest.json"), dj = files.get("document.json");
   if (!mf || !dj) throw new FileError("Not a MöbiusCAD file: manifest or document missing.");
-  const manifest = JSON.parse(dec.decode(mf)) as Manifest;
+  const manifest = parseEntry<Manifest>(mf, "Not a MöbiusCAD file.");
   if (manifest.format !== FORMAT) throw new FileError("Not a MöbiusCAD file.");
   if (manifest.kind !== "part") throw new FileError("Only part files can be opened in this version.");
   if (manifest.schema > SCHEMA) throw new FileError(`This file was made by a newer MöbiusCAD (schema ${manifest.schema}). Update the app to open it.`);
-  let doc = JSON.parse(dec.decode(dj)) as Record<string, unknown>;
-  for (let s = Number(doc.schema ?? 1); s < SCHEMA; s++) doc = MIGRATIONS[s](doc);
+  let doc = parseEntry<Record<string, unknown>>(dj, "The document is damaged.");
+  // Schemas before the first (none, 0) are read as the first; a step with no migration keeps the document as it is.
+  for (let s = Math.max(1, Math.floor(Number(doc.schema) || 1)); s < SCHEMA; s++) doc = MIGRATIONS[s]?.(doc) ?? doc;
   return { doc: validate(doc), preview: files.get(PREVIEW_FILE) ?? null, results: files.get(RESULTS_ENTRY) ?? null };
 }
 
@@ -68,29 +68,4 @@ export function validate(d: Record<string, unknown>): PartDoc {
   const known = new Set(FEATURE_TYPES);
   for (const f of doc.features) if (!known.has(f.type)) throw new FileError(`Unknown feature type "${f.type}". Update the app to open this file.`);
   return doc;
-}
-
-// ---------- autosave journal ----------
-
-const JOURNAL = "mcad:journal";
-
-export interface JournalEntry { doc: PartDoc; at: string; fileName: string }
-
-export function journalSave(doc: PartDoc, fileName: string) {
-  try { localStorage.setItem(`${JOURNAL}:${doc.id}`, JSON.stringify({ doc, at: new Date().toISOString(), fileName })); } catch { /* full or private */ }
-}
-export function journalDrop(id: string) {
-  try { localStorage.removeItem(`${JOURNAL}:${id}`); } catch { /* private mode */ }
-}
-export function journalList(): JournalEntry[] {
-  const out: JournalEntry[] = [];
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (!k?.startsWith(`${JOURNAL}:`)) continue;
-      try { const e = JSON.parse(localStorage.getItem(k)!) as JournalEntry; e.doc = validate(e.doc as unknown as Record<string, unknown>); out.push(e); }
-      catch { localStorage.removeItem(k); }
-    }
-  } catch { /* private mode */ }
-  return out.sort((a, b) => b.at.localeCompare(a.at));
 }

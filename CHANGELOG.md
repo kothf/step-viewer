@@ -5,6 +5,91 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1022.0] - 2026-12-23
+
+### Added
+
+- Opens STEP files whose shape is stored only as facets (AP242 tessellated geometry, such as lightweight exports). Before, such a file opened empty without a word; a file with no shape at all now says so.
+- Opens glTF files (.glb, .gltf) as meshes, so a model exported as GLB can be opened again.
+- Import and export test list (docs/import-export-tests.md) and its runner: STEP, IGES, BREP, SLDPRT and SLDASM from other people (the NIST MBE PMI models and the CAx-IF files) are checked against OpenCASCADE's own values, and every export is read back by another program (OpenCASCADE, trimesh, ezdxf, LibreDWG, Pillow, pdfinfo).
+
+### Fixed
+
+- Volume and area of parts with spline faces: the quick integration read threaded bolts' area up to 0.27 % large and B-spline nuts' volume 7e-5 off. The volume is now checked to 1e-7 and spline faces take the adaptive area.
+- Opening a STEP file with threaded bolts (CAx-IF dm1) took 160 s before its exact values came: 2 s now.
+- Surfaces and supplemental geometry in a STEP file (open shells, datum discs in NIST AP242 files) no longer count a volume: one NIST part read 6 % heavy.
+- A solid whose display mesh had small gaps kept the mesh's approximate volume instead of the exact one.
+- A STEP file with AP242 edition 3 PMI that the reader gave up on (NIST STC 07) now opens: the full geometry kernel reads and shows it.
+- SLDPRT: a fillet that runs all the way round a boss lost its area on its surface's join, so a NIST part read 9 % light; it is now 4.7 % light, and faces that still cannot be rebuilt exactly are named in a warning.
+- SLDASM: parts that cannot be read are named in a warning instead of being left out silently.
+- GLB export is now in metres, as glTF asks: web and AR viewers showed models 1000 times too big.
+
+## [1.1021.0] - 2026-12-23
+
+### Fixed
+
+- Long sessions no longer fill the memory. Every undo step kept its own copy of the whole document, so a part made from a STEP file (whose body sits in the document) or an assembly of such parts grew by the size of that body with every edit: a part with a 4 MB body took 900 MB after 200 edits. Undo steps of parts, assemblies and drawings now share one copy of long unchanged text, and the same part stays at its opening size.
+- Renaming a feature and undoing the rename no longer rebuild the model. On a part made from a STEP file a rename took about 8 s; it now takes well under a second, and a rebuild that makes the same body no longer meshes it again.
+
+### Added
+
+- Test list for long work on big projects (`docs/long-work-tests.md`) and its hands-on runner `tests/human/longwork.mjs`: hundreds of edits, undo and redo of all of them, assemblies of 500 and 2000 parts, several open documents and repeated open and close, with the memory measured as it goes.
+
+## [1.1020.0] - 2026-12-23
+
+### Added
+
+- A test list for the installed Linux app (`docs/desktop-tests.md`, about 120 checks on the package, start-up, window, menus, files, offline use, storage, native solvers, app areas and upgrades) and runners in `tests/desktop/` that drive the installed .deb with real input.
+
+### Fixed
+
+- Desktop app: a failed save from the native file dialogs (read-only folder, full disk) said "Could not save: undefined". It now says what went wrong.
+- Desktop app: a file given on the command line that is gone or cannot be read now says so instead of opening nothing.
+- Desktop app: several model files given on the command line or dropped together open one after another, each in its own tab (only the last one opened before).
+- Desktop app: "Saved …" no longer shows while the native save dialog for an export is still open; it shows once the file is written.
+- The tip about the board's Gerber files no longer stays over an assembly opened after the board.
+
+## [1.1019.0] - 2026-12-23
+
+### Fixed
+
+- The list of unsaved work on the start screen named an unsaved drawing like its part ("Recover Part1" twice): an assembly or drawing that has no file yet now shows its kind's extension ("Recover Part1.mcaddrw").
+
+## [1.1018.0] - 2026-12-23
+
+### Fixed
+
+- Drawings keep their dimensions and other annotations when the model is changed a lot. Before, an annotation knew its model edge only by the names of the two faces that meet there. Drawing a sketch again or deleting and remaking a hole gives those faces new names, so the annotation was left hanging with a "?". Now each annotation also remembers the edge itself: whether it is a line or a circle, its direction, centre and radius. When the old names are gone, it takes the nearest edge of the same kind. That edge must be clearly the nearest one; when two are about as near, nothing is guessed and the annotation stays hanging. A message says how many annotations found their edges again. This is not an undo step, and a saved drawing stays saved.
+- In a shared vault, two people adding the same new file within the same millisecond could both get a record for it. The earlier one now always keeps the file.
+
+## [1.1017.0] - 2026-12-23
+
+### Added
+
+- Unsaved assemblies and drawings are kept for recovery, like parts: after a crash, a reload or a closed window the start screen lists them under "Unsaved work from an earlier session", and Recover opens them as unsaved (a drawing of a STEP file is not kept: its model is too big for the browser's store).
+- When the browser has no room left to keep unsaved work, the app says so once per document, so it can be saved to a file in time.
+
+### Fixed
+
+- Closing or reloading the window asked about unsaved work only for a part that was on screen: an unsaved assembly, drawing or a document in another tab could be lost without a question. Now every unsaved document asks and is kept for recovery.
+- A recovered part showed as saved, so closing it again lost the work.
+- A save that fails (disk full, no permission, the file changed by another program) now says so in plain words, says the file on disk was not changed, offers Save as… and drops the half-written copy. Before, the browser's own technical message was shown. In the desktop app a failed write no longer leaves a `.mc-saving` file beside the document, and a write is on disk before it replaces the old file.
+- A drawing now saves into a file chosen in the save dialog and then in place, like parts and assemblies, instead of downloading a new copy on every save.
+- Damaged files: a file cut short says "The file is damaged or incomplete."; a changed byte inside is caught by the file's checksums; a broken document, a file with offsets past its end or with an unknown compression now give one plain message instead of a JSON or range error. Parts saved without a schema number open again.
+
+## [1.1016.0] - 2026-12-23
+
+### Fixed
+
+- Vault shared by two people: Get latest on a file someone else has checked out no longer overwrites their unsaved work in the vault folder. It now says who holds it, and Get latest for several files skips those files.
+- Vault shared by two people: when both add a file with the same name at the same moment, only one record is kept, and the other person is told it is already in the vault.
+- Checking in a document that did not change no longer makes a new version, even though saving it again gives it new time stamps.
+
+### Changed
+
+- A shared vault reads the files list again when you come back to its window, so another person's check-out or check-in shows at once.
+- When Check out is unavailable, the Vault menu says who has the file checked out.
+
 ## [1.1015.0] - 2026-12-22
 
 ### Added
@@ -7281,7 +7366,14 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1015.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1022.0...HEAD
+[1.1022.0]: https://github.com/kothf/step-viewer/compare/v1.1021.0...v1.1022.0
+[1.1021.0]: https://github.com/kothf/step-viewer/compare/v1.1020.0...v1.1021.0
+[1.1020.0]: https://github.com/kothf/step-viewer/compare/v1.1019.0...v1.1020.0
+[1.1019.0]: https://github.com/kothf/step-viewer/compare/v1.1018.0...v1.1019.0
+[1.1018.0]: https://github.com/kothf/step-viewer/compare/v1.1017.0...v1.1018.0
+[1.1017.0]: https://github.com/kothf/step-viewer/compare/v1.1016.0...v1.1017.0
+[1.1016.0]: https://github.com/kothf/step-viewer/compare/v1.1015.0...v1.1016.0
 [1.1015.0]: https://github.com/kothf/step-viewer/compare/v1.1014.0...v1.1015.0
 [1.1014.0]: https://github.com/kothf/step-viewer/compare/v1.1013.0...v1.1014.0
 [1.1013.0]: https://github.com/kothf/step-viewer/compare/v1.1012.0...v1.1013.0

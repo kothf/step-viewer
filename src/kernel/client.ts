@@ -136,6 +136,7 @@ export class KernelClient {
       if (this.pending.size) this.stop();
       this.file = null;
       this.lazy = null;
+      this.loadDone = null;
       // Opened before: the exact values are on disk, and the worker reads the file only when it is needed.
       const key = await cacheKey("exact", bytes, quality);
       const kept = await cacheGet<(PartPatch | null)[]>(key);
@@ -180,7 +181,12 @@ export class KernelClient {
       }
       await this.take();
       lap("init");
-      const { counts, heap } = await this.call<{ counts: number[]; heap: number }>({ type: "load", buffer: bytes, name }, [bytes]);
+      let loaded!: (ok: boolean) => void;
+      this.loadDone = new Promise<boolean>(r => (loaded = r));
+      let counts: number[], heap: number;
+      try { ({ counts, heap } = await this.call<{ counts: number[]; heap: number }>({ type: "load", buffer: bytes, name }, [bytes])); }
+      catch (err) { loaded(false); throw err; }
+      loaded(true);
       this.heap = heap ?? 0;
       lap("load");
       const ps = await parts;
@@ -204,6 +210,18 @@ export class KernelClient {
       if (stillCurrent()) this.set("error", (err as Error).message);
       return 0;
     }
+  }
+
+  /** Settles once the worker has read (true) or failed to read (false) the file `open` was given. */
+  private loadDone: Promise<boolean> | null = null;
+
+  /**
+   * The meshes of the file `open` is reading, made by this worker (occt-import-js's result format), for a file the
+   * import worker could not read; null when the kernel could not read it either. `open` must be waiting for parts.
+   */
+  async meshes(ratio: number, ang: number): Promise<{ meshes: unknown[]; root: { name: string; meshes: number[]; children: unknown[] } } | null> {
+    if (!this.loadDone || !(await this.loadDone) || !this.worker) return null;
+    try { return await this.call({ type: "tessellate", ratio, ang }); } catch { return null; }
   }
 
   /** Reads a file whose exact values came from the disk cache into the worker (once), for its B-rep. */

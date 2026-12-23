@@ -1,5 +1,6 @@
 import { t as tr } from "./i18n";
-import { toast } from "./ui";
+import { quietSaves, toast } from "./ui";
+import { saveFailText } from "./saveFile";
 import { flushUserConfig } from "./userConfig";
 // The desktop app (src-tauri): files by path. The page keeps using the File System Access API it uses in
 // Chrome; here showOpenFilePicker / showSaveFilePicker / showDirectoryPicker are native dialogs and the
@@ -15,7 +16,10 @@ export function isDesktop(): boolean { return typeof window !== "undefined" && !
 export const tApp = (browser: string, app: string, params?: Record<string, string | number>) => tr(isDesktop() ? app : browser, params);
 
 export const desktopCall = <T>(cmd: string, args?: unknown) => call<T>(cmd, args);
-const call = <T>(cmd: string, args?: unknown, opts?: { headers?: Record<string, string> }) => internals()!.invoke(cmd, args, opts) as Promise<T>;
+const call = <T>(cmd: string, args?: unknown, opts?: { headers?: Record<string, string> }) =>
+  // the shell fails with the system's text, not an Error, so `(e as Error).message` read undefined
+  (internals()!.invoke(cmd, args, opts) as Promise<T>).catch((e: unknown) => { throw e instanceof Error ? e : new Error(String(e)); });
+
 
 import { baseOf, dirOf, joinPath } from "./desktopPath";
 export { baseOf, dirOf, joinPath };
@@ -202,7 +206,7 @@ export function openTypes(accept: string): PickerType[] {
     [tr("MöbiusCAD parts, assemblies and drawings"), ["mcadprt", "mcadasm", "mcaddrw"]],
     [tr("STEP, IGES and BREP models"), ["step", "stp", "iges", "igs", "brep"]],
     [tr("SLDPRT and SLDASM models"), ["sldprt", "sldasm"]],
-    [tr("STL, OBJ and 3MF meshes"), ["stl", "obj", "3mf"]],
+    [tr("STL, OBJ, 3MF and glTF meshes"), ["stl", "obj", "3mf", "glb", "gltf"]],
   ];
   const named = new Set(groups.flatMap(g => g[1]).concat(["mcadres", "mcadplugin", "vtu", "json", "csv"]));
   const pcb = exts.filter(e => !named.has(e));
@@ -225,15 +229,20 @@ export async function pickFiles(accept: string): Promise<File[]> {
 
 /** A download (an export) goes through a native save dialog. */
 async function saveDownload(href: string, name: string) {
+  quietSaves(true);
+  let saved = "";
   try {
     const bytes = new Uint8Array(await (await fetch(href)).arrayBuffer());
     const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "";
     const h = await showSaveFilePicker({ suggestedName: name, types: ext ? [{ description: ext.toUpperCase(), accept: { "*/*": [ext] } }] : [] });
     await writeBytes(h.path, bytes);
-    toast(tr("Saved {name}", { name: h.name }), "success");
+    saved = h.name;
   } catch (e) {
-    if ((e as Error).name !== "AbortError") toast(tr("Could not save: {err}", { err: String((e as Error).message ?? e) }), true);
+    if ((e as Error).name !== "AbortError") toast(saveFailText(e, name), true);
+  } finally {
+    quietSaves(false);
   }
+  if (saved) toast(tr("Saved {name}", { name: saved }), "success");
 }
 
 // Files dragged in from the file manager. WebKitGTK gives a page no files for such a drop, so the shell takes
@@ -335,7 +344,14 @@ export function installDesktop(open: (files: File[]) => void) {
     Object.defineProperty(navigator, "storage", { configurable: true, value: { getDirectory, persist: async () => true, persisted: async () => true, estimate: async () => ({}) } });
   } else if (!nav.storage.getDirectory) nav.storage.getDirectory = getDirectory;
   // a second launch (double-click on another file) hands its paths here; files of this launch are asked for once
-  w.__mcDesktopOpen = (paths: string[]) => { void filesAt(paths).then(fs => { if (fs.length) open(fs); }); };
+  w.__mcDesktopOpen = (paths: string[]) => {
+    void filesAt(paths).then(fs => {
+      // a path on the command line (or from a file manager) that is gone says so instead of opening nothing
+      const got = new Set(fs.map(f => f.name));
+      for (const p of paths) if (!got.has(baseOf(p))) toast(tr("Could not open {name}: the file is gone or cannot be read.", { name: baseOf(p) }), true);
+      if (fs.length) open(fs);
+    });
+  };
   const launched: string[] = [];
   void call<string[]>("launch_files").then(paths => { launched.push(...paths.map(baseOf)); if (paths.length) (w.__mcDesktopOpen as (p: string[]) => void)(paths); }).catch(() => {});
   // `mobiuscad --self-test <out.json> [file]`: the checks run once the page is up (selfTest.ts)

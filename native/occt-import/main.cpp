@@ -130,11 +130,13 @@ static bool curvature(const TopoDS_Face& face, const std::vector<int>& nodes, do
 static void facePatch(std::ostringstream& o, const TopoDS_Face& face, const std::vector<int>& nodes)
 {
   try {
+    BRepAdaptor_Surface s(face, Standard_True);
+    // as src/kernel/memo.ts exactArea: the quick integration is exact only on analytic faces
     GProp_GProps props;
-    BRepGProp::SurfaceProperties(face, props);
+    if (s.GetType() > GeomAbs_Torus) BRepGProp::SurfaceProperties(face, props, 1e-8);
+    else BRepGProp::SurfaceProperties(face, props);
     std::ostringstream f;
     f << "{\"area\":"; num(f, props.Mass());
-    BRepAdaptor_Surface s(face, Standard_True);
     switch (s.GetType()) {
       case GeomAbs_Plane: f << ",\"type\":\"plane\""; break;
       case GeomAbs_Cylinder: {
@@ -238,8 +240,25 @@ static std::string exactOf(const ExactJob& job)
       BRep_Builder b;
       b.MakeCompound(comp);
       for (const TopoDS_Face& f : job.faces) b.Add(comp, f);
+      // as src/kernel/memo.ts massOf: with spline faces the span-wise volume judges the quick and adaptive ones
       GProp_GProps vp;
       BRepGProp::VolumeProperties(comp, vp, Standard_False, Standard_False, Standard_False);
+      bool spline = false;
+      for (const TopoDS_Face& f : job.faces) if (BRepAdaptor_Surface(f, Standard_False).GetType() > GeomAbs_Torus) { spline = true; break; }
+      if (spline) {
+        GProp_GProps gk;
+        BRepGProp::VolumePropertiesGK(comp, gk, 1e-7, Standard_False, Standard_True, Standard_False, Standard_False, Standard_False);
+        double judge = gk.Mass();
+        auto near = [&](const GProp_GProps& p, double tol) { return std::fabs(p.Mass() - judge) <= tol * std::fabs(judge); };
+        if (!near(vp, 1e-7)) {
+          vp = GProp_GProps();
+          BRepGProp::VolumeProperties(comp, vp, 1e-9, Standard_False);
+          if (!near(vp, 1e-6)) {
+            vp = GProp_GProps();
+            BRepGProp::VolumePropertiesGK(comp, vp, 1e-4, Standard_False, Standard_True, Standard_True, Standard_True, Standard_False);
+          }
+        }
+      }
       if (vp.Mass() != 0 && std::isfinite(vp.Mass())) {
         gp_Pnt c = vp.CentreOfMass();
         gp_Mat m = vp.MatrixOfInertia();

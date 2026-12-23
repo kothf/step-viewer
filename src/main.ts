@@ -1,6 +1,7 @@
 // Desktop app: the config folder fills localStorage before any other module reads it (userConfig.ts).
 import "./keyLayout";
 import "./userConfig";
+import { isSnapOf } from "./undoSnap";
 import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from "./sim/resultsFile";
 import { MI, iconSlot } from "./menuIcons";
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
@@ -25,7 +26,8 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { Viewer, type DisplayMode, type Part } from "./viewer/Viewer";
 import { NavCube } from "./viewer/NavCube";
 import { DocTabs, type DocTab } from "./docTabs";
-import { journalDrop, packPart, PART_EXT, toJson, unpackPart } from "./model/file";
+import { packPart, PART_EXT, toJson, unpackPart } from "./model/file";
+import { journalDrop, journalKeep, onJournalFull, type JournalDoc } from "./model/journal";
 import type { PartTab } from "./model/controller";
 import type { AsmTab } from "./asm/controller";
 import type { DrawingTab } from "./drawing/workspace";
@@ -57,7 +59,8 @@ import type { ExportMesh } from "./kernel/occ";
 import { csys, makeCsys, type Csys } from "./tools/csys";
 import { fmtArea, fmtLen, fmtMass, fmtNum, fmtVec, fmtVol, unitMm, units, type Unit } from "./tools/units";
 import { readStepMeta, type StepMeta } from "./stepMeta";
-import { analyzeMesh, type EdgeInfo, type PartData, type TreeNode, type V3 } from "./topology";
+import { analyzeMesh, convertTree, type EdgeInfo, type PartData, type TreeNode, type V3 } from "./topology";
+import { IMPORT_QUALITY } from "./importQuality";
 import ImportWorker from "./worker/import.worker?worker";
 import { GerberView } from "./gerber/GerberView";
 import { bindGerberPanel } from "./gerber/panel";
@@ -78,7 +81,7 @@ import { isPluginFile } from "./script/plugins";
 import { eventRun, hasEventMacros } from "./script/events";
 import { bindCommandBar, cmTab, onCmTab, relabelCmTabs, selectCmTab, setCmTabs, type CmTabId } from "./commandBar";
 import { initHelp } from "./help";
-import { hint, relocalizeHint, setTips, tipsOn } from "./hints";
+import { hint, hintFitsView, relocalizeHint, setTips, tipsOn } from "./hints";
 import { initTutorial } from "./tutorialUi";
 import { sparesOn, warmSpare } from "./kernel/spare";
 import { KernelClient, type KernelStatus } from "./kernel/client";
@@ -89,7 +92,7 @@ import { SimController } from "./sim/ui";
 import { asmModel, partModel, type AsmModel } from "./sim/model";
 import { gestureDialog } from "./gestureUi";
 import { openPrefs, type SettingsPage } from "./prefsUi";
-import { getPref, nativeWanted, onPrefs } from "./prefs";
+import { autosaveDelay, getPref, nativeWanted, onPrefs } from "./prefs";
 import { DrawingWorkspace } from "./drawing/workspace";
 import { isDrawingName } from "./drawing/file";
 import { AsmController, TOOLBOX_MIME } from "./asm/controller";
@@ -304,6 +307,12 @@ const modeller = new ModelController({
   leaveOthers: () => { docs?.before3d(); asm.close(); },
   opened: label => docs?.opened("part", label),
   openNames: () => (docs?.tabs ?? []).map(x => x.label.replace(/\s*•$/, "").replace(/\.[^.]+$/, "")),
+  // an assembly or drawing on the start screen's list of unsaved work (FR-STO-003)
+  recover: async j => {
+    if (j.kind === "assembly") { modeller.close(); asm.recover(j.doc, j.fileName); return true; }
+    if (j.kind === "drawing") { await drawing.recover(j.doc, j.fileName); return true; }
+    return false;
+  },
   appVersion: __APP_VERSION__,
 }, new URL("occt/", document.baseURI).href);
 // Assemblies (FRS 10): components placed by the kernel, shown as one viewer part each.
@@ -902,8 +911,9 @@ docs = new DocTabs({
   view: () => ($("#empty").hidden && viewer.parts.length ? viewer.getView() : null),
   park(kind) {
     if (kind === "part") return modeller.park();
-    if (kind === "asm") return asm.park();
-    if (kind === "drawing") return drawing.park();
+    // an unsaved document going into a tab is kept by the journal too (a part keeps itself when it closes)
+    if (kind === "asm") { const j = asm.journalEntry(); if (j) journalKeep(j.doc, j.fileName); return asm.park(); }
+    if (kind === "drawing") { const j = drawing.journalEntry(); if (j) journalKeep(j.doc, j.fileName); return drawing.park(); }
     const src = modelSrc;
     modelSrc = null;
     return src;
@@ -924,16 +934,16 @@ docs = new DocTabs({
   },
   close(kind) {
     if (kind === "drawing") { drawing.park(); return; }
-    // Closed for good: the recovery journal drops the part too.
+    // Closed for good: the recovery journal drops the document too.
     if (kind === "part") { const id = modeller.store?.doc.id; modeller.close(); if (id) journalDrop(id); }
-    else if (kind === "asm") asm.close();
+    else if (kind === "asm") { const id = asm.doc?.id; asm.close(); if (id) journalDrop(id); }
     clearModelView();
   },
   label: kind => (kind === "drawing" ? (drawing.title ? `${drawing.title}${drawing.vault ? ` · ${drawing.vault.label}` : ""}` : null) : docState[0] || null),
   dirty(tab) {
     const st = tab.state;
     if (tab.kind === "part") return st ? (st as PartTab).store.dirty : modeller.dirty;
-    if (tab.kind === "asm") return st ? JSON.stringify((st as AsmTab).doc) !== (st as AsmTab).savedAt : asm.dirty;
+    if (tab.kind === "asm") return st ? !isSnapOf((st as AsmTab).doc, (st as AsmTab).savedAt) : asm.dirty;
     if (tab.kind === "drawing") return st ? (st as DrawingTab).store.dirty : drawing.dirty;
     return false;
   },
@@ -944,10 +954,52 @@ docs = new DocTabs({
     return vaultPanel.closeReminder(tie);
   },
   forget(tab) {
-    // Closed without saving: no "recover unsaved part" card for it later.
-    if (tab.kind === "part" && tab.state) journalDrop((tab.state as PartTab).store.doc.id);
+    // Closed without saving: no "recover unsaved work" entry for it later.
+    const kept = tabDoc(tab);
+    if (kept) journalDrop(kept.doc.id);
   },
 }, $("#doc-tabs"));
+
+/** The document behind a tab, parked or live (live ones only while unsaved), for the autosave journal. */
+function tabDoc(tab: DocTab): { doc: JournalDoc; fileName: string } | null {
+  const st = tab.state;
+  if (tab.kind === "part") return st ? { doc: (st as PartTab).store.doc, fileName: (st as PartTab).fileName } : modeller.journalEntry();
+  if (tab.kind === "asm") return st ? { doc: (st as AsmTab).doc, fileName: (st as AsmTab).fileName } : asm.journalEntry();
+  if (tab.kind === "drawing") return st ? { doc: (st as DrawingTab).store.doc, fileName: (st as DrawingTab).fileName } : drawing.journalEntry();
+  return null;
+}
+/** Every unsaved document: the live ones and the ones parked in tabs. */
+function unsavedDocs(): { doc: JournalDoc; fileName: string }[] {
+  const out = new Map<string, { doc: JournalDoc; fileName: string }>();
+  for (const tab of docs?.dirtyTabs() ?? []) { const d = tabDoc(tab); if (d) out.set(d.doc.id, d); }
+  for (const d of [modeller.journalEntry(), asm.journalEntry(), drawing.journalEntry()]) if (d) out.set(d.doc.id, d);
+  return [...out.values()];
+}
+// No room in the browser to keep unsaved work: said once per document, so the person saves it to a file (FR-STO-003).
+onJournalFull(name => toast(t("There is no room left in this browser to keep unsaved changes of {name}. Save it to a file now.", { name }), "warn"));
+// Closing or reloading the window with unsaved work anywhere asks first, and keeps every unsaved document for recovery.
+window.addEventListener("beforeunload", e => {
+  const unsaved = unsavedDocs();
+  if (!unsaved.length) return;
+  for (const d of unsaved) journalKeep(d.doc, d.fileName);
+  e.preventDefault();
+});
+// Assemblies and drawings are kept by the journal while open, like parts (a part keeps itself after each change).
+{
+  const last = new Map<string, string>();
+  const tick = () => {
+    const wait = autosaveDelay();
+    window.setTimeout(tick, Math.max(3000, wait ?? 3000));
+    if (wait === null) return;
+    for (const d of [asm.journalEntry(), drawing.journalEntry()]) {
+      if (!d) continue;
+      const text = JSON.stringify(d.doc);
+      if (last.get(d.doc.id) === text) continue;
+      if (journalKeep(d.doc, d.fileName)) last.set(d.doc.id, text);
+    }
+  };
+  window.setTimeout(tick, 3000);
+}
 
 /** File name and status (idle / loading / ready / error) in the header. */
 let docState: [string, "idle" | "loading" | "ready" | "error"] = ["", "idle"];
@@ -1048,7 +1100,7 @@ function pcbStats() {
   $("#st-stats").textContent = `${t("{n} layer|{n} layers", { n })} · ${t("{n} objects", { n: gerber.layers.reduce((s, l) => s + l.L.objs.length, 0).toLocaleString() })}`;
 }
 
-const is3dName = (n: string) => /\.(step|stp|p21|iges|igs|brep|stl|obj|3mf|sldprt|sldasm)$/i.test(n);
+const is3dName = (n: string) => /\.(step|stp|p21|iges|igs|brep|stl|obj|3mf|glb|gltf|sldprt|sldasm)$/i.test(n);
 
 /** Opens dropped or chosen files: one 3D model, an SLDASM assembly with its parts, or any number of PCB layers / zips. */
 async function openFiles(files: File[]) {
@@ -1094,7 +1146,7 @@ async function openFiles(files: File[]) {
     void recentAdd([main, ...files.filter(f => f !== main)].map(f => ({ name: f.name, data: f })));
   }
   const drawingFile = files.find(f => isDrawingName(f.name));
-  if (drawingFile) return drawing.openFile(drawingFile);
+  if (drawingFile) return drawing.openFile(drawingFile, handleOf(drawingFile));
   // an assembly picked with its part files (its whole folder): the assembly opens, the parts are its references
   const asmFile = files.find(f => asm.isAsmName(f.name));
   if (asmFile) { if (!(await toOpenTab(asmFile, "asm"))) await asm.openFile(asmFile, handleOf(asmFile)); return; }
@@ -1187,6 +1239,8 @@ async function openSldFiles(files: File[]) {
   if (loadToken !== token + 1) return;
   if (report.missing.length) toast(t("{n} part file is missing and left out: {list}. Drop the assembly together with its parts, or the whole folder.|{n} part files are missing and left out: {list}. Drop the assembly together with its parts, or the whole folder.|{n} part files are missing and left out: {list}. Drop the assembly together with its parts, or the whole folder.", { n: report.missing.length, list: listNames(report.missing) }), "warn");
   else if (report.failedFaces) toast(t("{n} face could not be rebuilt and is left out.|{n} faces could not be rebuilt and are left out.|{n} faces could not be rebuilt and are left out.", { n: report.failedFaces }), "warn");
+  else if (report.empty.length) toast(t("{n} part could not be read and is left out: {list}.|{n} parts could not be read and are left out: {list}.|{n} parts could not be read and are left out: {list}.", { n: report.empty.length, list: listNames(report.empty) }), "warn");
+  else if (report.inexactFaces) toast(t("{n} face could not be rebuilt exactly: the volume and area shown may be off.|{n} faces could not be rebuilt exactly: the volume and area shown may be off.|{n} faces could not be rebuilt exactly: the volume and area shown may be off.", { n: report.inexactFaces }), "warn");
   if (report.notes.length) console.info("SLDPRT/SLDASM import notes:", report.notes);
 }
 const listNames = (a: string[]) => (a.length > 4 ? `${a.slice(0, 4).join(", ")} (+${a.length - 4})` : a.join(", "));
@@ -1266,9 +1320,15 @@ async function openFile(file: File) {
   await openBuffer(buffer, file.name);
 }
 
+/** An import error in words: an OpenCASCADE exception reaches the page as a bare object or number. */
+function readerMessage(err: Error) {
+  const m = err.message ?? "";
+  return !m || /^\[object|^\d+$|Exception/.test(m) ? "OpenCASCADE could not read this file." : m;
+}
+
 /** Runs the import worker on one request; null when it failed (the error is shown). */
 let importSeq = 0;
-function runImport(name: string, msg: unknown, transfer: Transferable[]) {
+function runImport(name: string, msg: unknown, transfer: Transferable[], onError?: (err: Error) => void) {
   const seq = ++importSeq;
   return new Promise<{ parts: PartData[]; tree: TreeNode; timing?: Record<string, number> }>((resolve, reject) => {
     worker.onmessage = (e: MessageEvent) => {
@@ -1282,7 +1342,10 @@ function runImport(name: string, msg: unknown, transfer: Transferable[]) {
       else reject(new Error(d.text));
     };
     worker.postMessage({ ...(msg as object), id: seq, cacheLimit: cacheLimit() }, transfer);
-  }).catch(err => { setLoading(false); setDoc(name, "error"); toast(t("Could not open {name}: {err}", { name, err: t(err.message) }), true); return null; });
+  }).catch(err => {
+    if (onError) { onError(err); return null; }
+    setLoading(false); setDoc(name, "error"); toast(t("Could not open {name}: {err}", { name, err: t(err.message) }), true); return null;
+  });
 }
 
 type Imported = { parts: PartData[]; tree: TreeNode; timing?: Record<string, number> };
@@ -1322,11 +1385,11 @@ let lastSplit: { pieces: number; reason?: string; ms: number } | null = null;
 /** Desktop app: the path each opened file's bytes were read from (the native reader reads it there). */
 const bufferPaths = new WeakMap<ArrayBuffer, string>();
 
-async function importModel(name: string, buffer: ArrayBuffer, occtBase: string, quality: string, key: string | null): Promise<Imported | null> {
+async function importModel(name: string, buffer: ArrayBuffer, occtBase: string, quality: string, key: string | null, onError?: (err: Error) => void): Promise<Imported | null> {
   // desktop app: its native reader when it answers (the worker asks; `?nonative` = WebAssembly only)
   const native = nativeWanted() !== false;
   const path = bufferPaths.get(buffer);
-  const whole = (b: ArrayBuffer) => runImport(name, { buffer: b, name, occtBase, quality, cacheKey: key, native, path }, [b]);
+  const whole = (b: ArrayBuffer) => runImport(name, { buffer: b, name, occtBase, quality, cacheKey: key, native, path }, [b], onError);
   // the native reader takes the file whole (it meshes on every core and has no heap limit); cutting a big file
   // into pieces in the page first only costs memory there (a 228 MB file ran the desktop page out of it)
   const k = native && await nativeImportOn() ? 0 : splitPieces(name, buffer.byteLength);
@@ -1627,7 +1690,21 @@ async function openBuffer(buffer: ArrayBuffer, name: string) {
   if (cached) timings.cached = 1;
   // Its exact values are most likely on disk too: no need to let the first frames draw before reading them.
   const parts = startKernel(src.slice(0), name, token, t0, quality, !!cached);
-  const result = cached ?? (token === loadToken ? await importModel(name, buffer, occtBase, quality, key) : null);
+  let failed: Error | null = null;
+  let result = cached ?? (token === loadToken ? await importModel(name, buffer, occtBase, quality, key, err => (failed = err)) : null);
+  // occt-import-js gave up on the file (it throws on some AP242 edition 3 PMI): the full kernel, which reads it
+  // alongside, meshes it instead, and its exact values then match those meshes (import tests 2026-12-23)
+  if (!result && failed && token === loadToken && !kernelOff) {
+    setLoading(true, t("Reading {name} with the full geometry kernel…", { name }), 60);
+    const q = IMPORT_QUALITY[quality as keyof typeof IMPORT_QUALITY] ?? IMPORT_QUALITY.normal;
+    const got = await kernel.meshes(q.linearDeflection, q.angularDeflection);
+    if (got && got.meshes.length && token === loadToken) {
+      const ps = got.meshes.map(m => analyzeMesh(m as Parameters<typeof analyzeMesh>[0]));
+      result = { parts: ps, tree: convertTree({ ...got.root, name: got.root.name || name.replace(/\.[^.]+$/, "") }), timing: { kernelMesh: 1 } };
+      void cachePut(key, { parts: ps, tree: result.tree });
+    }
+  }
+  if (!result && failed && token === loadToken) { setLoading(false); setDoc(name, "error"); toast(t("Could not open {name}: {err}", { name, err: t(readerMessage(failed)) }), true); }
   parts(result?.parts ?? null, result?.timing?.nativeJob ?? null);
   if (!result || token !== loadToken) return;
   Object.assign(timings, result.timing, { worker: performance.now() - t0 });
@@ -1893,7 +1970,12 @@ vpEl.addEventListener("dragover", e => {
 // The user is about to open a file: start the exact-geometry kernel now (it takes seconds to set up).
 $("#file-input").addEventListener("click", () => warmKernel());
 // the desktop app: native file dialogs, files given at start or by a double-click on a file
-installDesktop(fs => { warmKernel(); void openFiles(fs); });
+installDesktop(fs => {
+  warmKernel();
+  // several plain models from the command line or a file manager are separate documents: one tab each
+  const apart = fs.length > 1 && fs.every(f => (is3dName(f.name) && !isSldName(f.name)) || modeller.isPartName(f.name) || isDrawingName(f.name));
+  void (apart ? fs.reduce((p, f) => p.then(() => openFiles([f])), Promise.resolve()) : openFiles(fs));
+});
 window.addEventListener("dragenter", e => { if (e.dataTransfer?.types.includes("Files")) warmKernel(); });
 vpEl.addEventListener("dragleave", () => { vpEl.classList.remove("drag"); asm.toolboxDragLeave(); });
 vpEl.addEventListener("drop", e => {
@@ -3119,6 +3201,7 @@ const showLeftTab = bindTabs($("#left-tabs"), tab => { $$(".tab").forEach(t => t
  */
 function syncDocTabs() {
   const app = $("#app"), isAsm = app.classList.contains("asm"), own = isAsm || app.classList.contains("model");
+  hintFitsView(app.classList.contains("gerber"));
   const tree = $("#t-tree");
   if (tree.hidden !== own) {
     tree.hidden = own;
@@ -4816,7 +4899,7 @@ const fileMenu = new FileMenu({
   get partFromModel() {
     if (fileMenuLive() !== "model" || !modelSrc) return null;
     const ext = modelSrc.name.split(".").pop()?.toLowerCase() ?? "";
-    if (["step", "stp", "iges", "igs", "brep", "stl", "obj", "3mf"].includes(ext)) return { run: () => void partFromModel(), why: "" };
+    if (["step", "stp", "iges", "igs", "brep", "stl", "obj", "3mf", "glb", "gltf"].includes(ext)) return { run: () => void partFromModel(), why: "" };
     return { run: null, why: t("Export this model as STEP, open the STEP file, then make the part from it") };
   },
   async close() { const a = docs?.active; if (a) await docs!.close(a.id); },

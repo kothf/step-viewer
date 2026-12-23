@@ -31,7 +31,9 @@ import { canCopy, copyClip, pasteClip, type Clip } from "./paste";
 import { activate, addConfig, applyConfigTable, configTable, nextConfigName, removeConfig, renameConfig } from "./configs";
 import { download } from "../tools/exporters";
 import { evaluate, ExprError, isPlain } from "./expr";
-import { journalDrop, journalList, journalSave, packPart, unpackPart, unpackPartFile, PART_EXT, type JournalEntry } from "./file";
+import { packPart, unpackPart, unpackPartFile, PART_EXT } from "./file";
+import { saveFailText, writeHandle } from "../saveFile";
+import { journalDrop, journalKeep, journalList, type JournalEntry } from "./journal";
 import { resultsOf, takeResults } from "../sim/resultsFile";
 import { decodePreview, encodePreview } from "./preview";
 import { snapshotList, snapshotRead, snapshotSave, SNAPSHOT_KEEP } from "./snapshots";
@@ -127,7 +129,13 @@ import { autosaveDelay, getPref, loadPrefs, newPartMaterial, onPrefs, qualityFac
 /** A drag handle in the view: an arrow, or the revolve angle grip (`ang`: centre on the axis, unit axis, radius vector at 0°). */
 type DragArrow = { obj: THREE.Group; pick: THREE.Mesh; base: THREE.Vector3; dir: THREE.Vector3; scale: number; mid: boolean; key: string; label?: HTMLElement; ang?: { c: THREE.Vector3; u: THREE.Vector3; r: THREE.Vector3; arc: THREE.Line; head: THREE.Group } };
 
+/** The name a journal entry goes by on the recovery list: its file, else its name with the kind's extension, so a drawing
+ * and its part (both "Part1" until saved) can be told apart. */
+const recoverName = (j: JournalEntry) => j.fileName || (j.kind === "drawing" ? `${j.doc.name}.mcaddrw` : j.kind === "assembly" ? `${j.doc.name}.mcadasm` : j.doc.name);
+
 export interface ModelHost {
+  /** Opens an assembly or a drawing kept by the autosave journal (the start screen's recovery list); false = not opened. */
+  recover?(j: JournalEntry): Promise<boolean>;
   /** Runs a custom feature's plugin command again (SC11): its new output, or why not. */
   customRun?(doc: PartDoc, f: CustomFeature): Promise<{ made?: Feature[]; error?: string; params?: Record<string, string> }>;
   /** Asks a custom feature's values again (its plugin's values window), or null when cancelled or not installed. */
@@ -1146,7 +1154,7 @@ export class ModelController {
   /** Starts a new, empty part. */
   newPart(base?: string, quiet = false) {
     let n = 1;
-    const used = new Set([...journalList().map(j => j.doc.name), ...(this.host.openNames?.() ?? [])]);
+    const used = new Set([...journalList().filter(j => j.kind === "part").map(j => j.doc.name), ...(this.host.openNames?.() ?? [])]);
     const name = (k: number) => (base ? (k === 1 ? base : `${base} ${k}`) : `Part${k}`);
     while (used.has(name(n))) n++;
     const doc = newPart(name(n));
@@ -1311,6 +1319,8 @@ export class ModelController {
 
   /** Whether the part has unsaved changes. */
   get dirty() { return !!this.store?.dirty; }
+  /** The unsaved part for the autosave journal (FR-STO-003); null when it is saved. */
+  journalEntry(): { doc: PartDoc; fileName: string } | null { return this.store?.dirty ? { doc: this.doc, fileName: this.fileName } : null; }
 
   private load(doc: PartDoc, fileName: string, handle: FileSystemFileHandle | null, keep?: DocStore) {
     // The same part coming in again from the vault (saved, checked in) keeps the user on the Vault tab.
@@ -1380,7 +1390,7 @@ export class ModelController {
   close() {
     if (!this.store) return;
     this.exitMode(false);
-    if (this.store.dirty) journalSave(this.doc, this.fileName);
+    if (this.store.dirty) journalKeep(this.doc, this.fileName);
     if (csys.active?.src) this.host.setCsys?.(null, true);
     this.store = null;
     this.selected = null;
@@ -1447,7 +1457,7 @@ export class ModelController {
     if (why !== "saved" && why !== "open") {
       clearTimeout(this.journalTimer);
       const wait = autosaveDelay();
-      if (wait !== null) this.journalTimer = window.setTimeout(() => { if (this.store?.dirty) journalSave(this.doc, this.fileName); }, wait);
+      if (wait !== null) this.journalTimer = window.setTimeout(() => { if (this.store?.dirty) journalKeep(this.doc, this.fileName); }, wait);
     }
     this.syncCustom();
   }
@@ -3448,9 +3458,7 @@ export class ModelController {
         await this.beforeSave(this.handle.name);
         if (!this.store) return;
         bytes = await pack();
-        const out = await (this.handle as FileSystemFileHandle & { createWritable(): Promise<FileSystemWritableFileStream> }).createWritable();
-        await out.write(new Blob([bytes], { type: "application/zip" }));
-        await out.close();
+        await writeHandle(this.handle, new Blob([bytes as BlobPart], { type: "application/zip" }));
         this.fileName = this.handle.name;
       } else {
         // No save dialog in this browser: ask for the name on the first save and on Save as (exam #9).
@@ -3465,7 +3473,8 @@ export class ModelController {
       }
     } catch (err) {
       if ((err as Error).name === "AbortError") return;
-      toast(t("Could not save: {err}", { err: (err as Error).message }), true);
+      // the work stays unsaved (and in the journal); the old file is untouched
+      toast(saveFailText(err, this.handle?.name || this.fileName || suggested), true, { label: t("Save as…"), run: () => void this.save(true) });
       return;
     }
     this.store.markSaved();
@@ -3603,18 +3612,22 @@ export class ModelController {
     if (!box) return;
     const list = journalList().slice(0, 3);
     box.hidden = !list.length;
-    box.innerHTML = list.length ? `<p class="muted">${esc(t("Unsaved parts from an earlier session:"))}</p>` + list.map((j, i) =>
-      `<div class="mc-rec"><button class="btn small" data-rec="${i}">${esc(t("Recover {name}", { name: j.fileName || j.doc.name }))}</button><span class="muted">${esc(new Date(j.at).toLocaleString())}</span><button class="icon" data-drop="${i}" title="${esc(t("Discard"))}" aria-label="${esc(t("Discard"))}">✕</button></div>`).join("") : "";
+    box.innerHTML = list.length ? `<p class="muted">${esc(t("Unsaved work from an earlier session:"))}</p>` + list.map((j, i) =>
+      `<div class="mc-rec"><button class="btn small" data-rec="${i}">${esc(t("Recover {name}", { name: recoverName(j) }))}</button><span class="muted">${esc(new Date(j.at).toLocaleString())}</span><button class="icon" data-drop="${i}" title="${esc(t("Discard"))}" aria-label="${esc(t("Discard"))}">✕</button></div>`).join("") : "";
     box.querySelectorAll<HTMLElement>("[data-rec]").forEach(b => b.addEventListener("click", () => this.recover(list[+b.dataset.rec!])));
     box.querySelectorAll<HTMLElement>("[data-drop]").forEach(b => b.addEventListener("click", () => { journalDrop(list[+b.dataset.drop!].doc.id); this.renderRecovery(); }));
   }
 
-  private recover(j: JournalEntry) {
-    this.load(j.doc, j.fileName, null);
-    // Recovered work is unsaved until saved again.
-    this.store!.change("Recover", d => { d.props = { ...d.props }; });
-    this.warm();
-    toast(t("Recovered {name}. Save it to keep it.", { name: j.fileName || j.doc.name }));
+  private async recover(j: JournalEntry) {
+    const name = recoverName(j);
+    if (j.kind === "part") {
+      this.load(j.doc, j.fileName, null);
+      // Recovered work is unsaved until saved again.
+      this.store!.markUnsaved();
+      this.host.setDoc(this.docLabel());
+      this.warm();
+    } else if (!this.host.recover || !(await this.host.recover(j))) return;
+    toast(t("Recovered {name}. Save it to keep it.", { name }));
   }
 
   // ---------- pointer and keys ----------
@@ -3801,7 +3814,7 @@ export class ModelController {
       else if (onCanvas(e) && m.kind === "none") this.showInstant(e.clientX, e.clientY);
     }, true);
     window.addEventListener("keydown", e => this.key(e), true);
-    window.addEventListener("beforeunload", e => { if (this.store?.dirty) { journalSave(this.doc, this.fileName); e.preventDefault(); } });
+    // Closing the window with unsaved work: main.ts asks and keeps every unsaved document (open or in a tab).
 
     $("#new-part").addEventListener("click", () => this.newPart());
     $("#empty-new").addEventListener("click", () => this.newPart());

@@ -26,8 +26,17 @@ const MAX_TOASTS = 4;
 export const ACTION_MS = 10000;
 export interface ToastAction { label: string; run: () => void }
 
+/**
+ * Desktop app: while a native save dialog for a download is open, the page's own "Saved …" notes are not shown. They
+ * come the moment the file is handed over, before the person has chosen a name (or pressed Cancel); the dialog says
+ * what was really saved once it closes. Warnings and errors still show.
+ */
+let quiet = 0;
+export function quietSaves(on: boolean) { quiet = Math.max(0, quiet + (on ? 1 : -1)); }
+
 export function toast(msg: string, kind: ToastKind | boolean = "info", action?: ToastAction) {
   const k: ToastKind = kind === true ? "error" : kind === false ? "info" : kind;
+  if (quiet && !action && (k === "info" || k === "success")) return;
   const host = $("#toasts");
   if (!host) return;
   // The same message again just restarts its timer instead of stacking duplicates.

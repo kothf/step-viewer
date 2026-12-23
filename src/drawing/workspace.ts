@@ -22,7 +22,10 @@ import { NO_FAST_LINES } from "../kernel/drawing";
 import type { ModelSnap } from "./drawing.worker";
 import { BREAK_GAP, composeSheet, fromSheet, HATCH_PATTERNS, hatchOf, inPoly, nextLetter, polyBox, placement, toSheet, viewBody, viewPrims, viewRect, type Placement } from "./compose";
 import { DrawingStore, newSheet, uid } from "./doc";
+import { followRefs, type FollowResult } from "./refFollow";
 import { DRAWING_EXT, packDrawing, savedViewsText, unpackDrawing, type SavedViews, type SheetPicture } from "./file";
+import { journalDrop } from "../model/journal";
+import { saveFailText, writeHandle } from "../saveFile";
 import { drawnSymbols, printHtml, sheetDxf, sheetDxf2000, sheetPng, sheetSvg, sheetsPdf, svgBody, FONT } from "./output";
 import type { Prim } from "./prims";
 import { editTitleBlock } from "./tbEditor";
@@ -170,6 +173,8 @@ const LAY_NAMES: Record<string, string> = { "": "None", "=": "Parallel to the vi
 let clipAnnot: { a: Annot; at: Pt; drawing: string } | null = null;
 const ANNOT_KINDS = new Set(["dim", "dimset", "htable", "btable", "wtable", "ctable", "hole", "note", "gtol", "datum", "surf", "balloon", "cloud", "cline", "weld", "dtarget", "sk"]);
 const isAnnotMode = (m: Mode): m is AnnotMode => ANNOT_KINDS.has(m.kind);
+/** What a re-found annotation is called in the toast (English keys, translated). */
+const ANNOT_KIND: Record<string, string> = { dim: "Dimension", note: "Note", hole: "Hole callout", gtol: "Geometric tolerance", datum: "Datum feature", surf: "Surface finish", balloon: "Balloon", htable: "Hole table", cline: "Centerline", weld: "Weld symbol", dtarget: "Datum target" };
 type Line4 = [number, number, number, number];
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -313,7 +318,7 @@ const ICON = {
 type ViewTool = "brokenout" | "break" | "crop" | "altpos" | "valign" | "dspace" | "delview";
 
 /** A drawing kept in a document tab while another document is shown. */
-export interface DrawingTab { store: DrawingStore; model: Uint8Array | undefined; fileName: string; info: DrawingModel["info"]; modelKey: string; sheetIdx: number; vault: VaultTie | null }
+export interface DrawingTab { store: DrawingStore; model: Uint8Array | undefined; fileName: string; handle?: FileSystemFileHandle | null; info: DrawingModel["info"]; modelKey: string; sheetIdx: number; vault: VaultTie | null }
 
 /** Undo step and toast for a tolerance frame attached to a dimension, hole callout or note. */
 const hostStep = (h: Annot) => h.t === "dim" ? "Attach to dimension" : h.t === "hole" ? "Attach to hole callout" : "Attach to note";
@@ -327,6 +332,8 @@ export class DrawingWorkspace {
   private facts: ModelFacts | null = null;
   private model: Uint8Array | undefined;
   private fileName = "";
+  /** The file the drawing was opened from or saved to (save dialog browsers and the desktop app): Save writes there again. */
+  private handle: FileSystemFileHandle | null = null;
   private sheetIdx = 0;
   /** The listeners on `el` itself are on (see `build`). */
   private bound = false;
@@ -662,7 +669,7 @@ export class DrawingWorkspace {
   /** Sets the drawing kernel up ahead of the first drawing (main.ts calls it once a model is shown). */
   warm() { this.kernel.warm(); }
 
-  async openFile(file: File | { name: string; data: ArrayBuffer }) {
+  async openFile(file: File | { name: string; data: ArrayBuffer }, handle: FileSystemFileHandle | null = null) {
     const buf = file instanceof File ? await file.arrayBuffer() : file.data;
     try {
       const { doc, model, views } = await unpackDrawing(buf);
@@ -670,6 +677,7 @@ export class DrawingWorkspace {
       if (doc.source.kind === "part") this.info = partInfo(doc.source.doc);
       else if (doc.source.kind === "asm") this.info = { title: doc.source.doc.name };
       this.load(doc, model, file.name);
+      this.handle = handle;
       if (views) this.seedViews(views);
       await this.loadModel();
     } catch (err) { toast(t("Could not open {name}: {err}", { name: file.name, err: t((err as Error).message) }), true); }
@@ -693,6 +701,7 @@ export class DrawingWorkspace {
   private load(doc: DrawingDoc, model: Uint8Array | undefined, fileName: string) {
     this.host.beforeOpen?.();
     this.store = new DrawingStore(doc);
+    this.handle = null;
     this.store.onChange(() => { this.renderAll(); this.dropGone(); });
     this.lastShown.clear();
     this.model = model;
@@ -719,6 +728,7 @@ export class DrawingWorkspace {
       this.facts = await this.kernel.load(src.kind === "part" ? { part: src.doc } : src.kind === "asm" ? { asm: src.flat } : { file: { name: src.name, bytes: this.model! } }, pre);
       this.boms = src.kind === "asm" ? new Map() : null;
       this.stale = false;
+      this.followModel();
       this.renderAll();
       // The palette's thumbnails queue behind the sheet's previews and views, so the sheet shows first.
       setTimeout(() => void this.renderPalette(), 0);
@@ -733,7 +743,7 @@ export class DrawingWorkspace {
   park(): DrawingTab | null {
     if (!this.store) return null;
     this.cancelMode();
-    const tab: DrawingTab = { store: this.store, model: this.model, fileName: this.fileName, info: this.info, modelKey: this.modelKey, sheetIdx: this.sheetIdx, vault: this.vault };
+    const tab: DrawingTab = { store: this.store, model: this.model, fileName: this.fileName, handle: this.handle, info: this.info, modelKey: this.modelKey, sheetIdx: this.sheetIdx, vault: this.vault };
     this.vault = null;
     this.hide();
     this.store = null;
@@ -745,6 +755,7 @@ export class DrawingWorkspace {
     this.store = tab.store;
     this.model = tab.model;
     this.fileName = tab.fileName;
+    this.handle = tab.handle ?? null;
     this.info = tab.info;
     this.modelKey = tab.modelKey;
     this.vault = tab.vault;
@@ -800,6 +811,16 @@ export class DrawingWorkspace {
   /** The drawing's name for its tab, and whether it has unsaved changes. */
   get title() { return this.store ? this.fileName || `${this.doc.name}.mcaddrw` : ""; }
   get dirty() { return !!this.store?.dirty; }
+  /** The unsaved drawing for the autosave journal (FR-STO-003); null when it is saved. */
+  journalEntry(): { doc: DrawingDoc; fileName: string } | null { return this.store?.dirty ? { doc: this.doc, fileName: this.fileName } : null; }
+  /** Opens a drawing kept by the autosave journal; it stays unsaved until it is saved again. */
+  async recover(doc: DrawingDoc, fileName: string) {
+    this.info = doc.source.kind === "part" ? partInfo(doc.source.doc) : doc.source.kind === "asm" ? { title: doc.source.doc.name } : {};
+    this.load(doc, undefined, fileName);
+    this.store!.markUnsaved();
+    this.renderAll();
+    await this.loadModel();
+  }
 
   show() {
     if (!this.store) return;
@@ -1784,6 +1805,27 @@ export class DrawingWorkspace {
   }
 
   /** The model facts a view draws on: its part configuration's (FR-DRW-010) once built, else the loaded model's. */
+  /**
+   * After the model changed, references whose edge lost its face names take the edge that is there now (same kind,
+   * near where it was, clearly the nearest), as mates do. Not an undo step; a saved drawing stays saved.
+   */
+  private followModel() {
+    if (!this.store || !this.facts) return;
+    const [lo, hi] = this.facts.box, size = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+    let res: FollowResult = { found: [], changed: false };
+    this.store.amend(d => {
+      res = followRefs(d, (sh, v) => {
+        // A view of another configuration is checked once that configuration is built.
+        const c = viewConfig(sh, v);
+        if (c && !this.kernel.configs.get(c)) return null;
+        return this.factsOf(v.id, sh)?.topo ?? null;
+      }, size);
+    });
+    if (!res.found.length) return;
+    const names = [...new Set(res.found.map(f => t(ANNOT_KIND[f.t] ?? "Annotation")))].join(", ");
+    toast(t("Annotations found their model edges again: {n} ({kinds})", { n: res.found.length, kinds: names }));
+  }
+
   private factsOf(view: string, sh = this.sheet): ModelFacts | null {
     const v = findView(sh, view), c = v && viewConfig(sh, v), only = v && viewOnly(sh, v);
     // A section view also measures its cut faces' edges (FR-DRW-021).
@@ -4660,7 +4702,7 @@ export class DrawingWorkspace {
   /** Marks the open drawing saved (the vault wrote it). */
   markSaved() {
     if (!this.store) return;
-    this.store.markSaved();
+    this.store.markSaved(); journalDrop(this.doc.id);
     this.renderAll();
   }
 
@@ -4675,7 +4717,7 @@ export class DrawingWorkspace {
       if (this.vault.readOnly) { readOnlySaveToast(this.vault); return; }
       try { await this.vault.save(bytes); }
       catch (err) { toast(t("Could not save: {err}", { err: t((err as Error).message) }), true); return; }
-      this.store.markSaved();
+      this.store.markSaved(); journalDrop(this.doc.id);
       this.renderAll();
       toast(t("Saved {name}", { name }), "success");
       return;
@@ -4687,17 +4729,31 @@ export class DrawingWorkspace {
       catch (err) { toast(t("Could not save: {err}", { err: t((err as Error).message) }), true); return; }
       if (tie) {
         this.vault = tie;
-        this.store.markSaved();
+        this.store.markSaved(); journalDrop(this.doc.id);
         this.renderAll();
         return;
       }
     }
-    this.host.download(new Blob([bytes], { type: "application/zip" }), name);
-    this.fileName = name;
-    this.store.markSaved();
+    // Browsers with a save dialog (and the desktop app) save into a file the person picks, then in place (S3 of the
+    // file safety list); others download it.
+    const w = window as Window & { showSaveFilePicker?: (o: unknown) => Promise<FileSystemFileHandle> };
+    let saved = name;
+    if (w.showSaveFilePicker) {
+      try {
+        if (!this.handle || as) this.handle = await w.showSaveFilePicker({ suggestedName: name, types: [{ description: "MöbiusCAD drawing", accept: { "application/zip": [DRAWING_EXT] } }] });
+        saved = this.handle.name;
+        await writeHandle(this.handle, new Blob([bytes as BlobPart], { type: "application/zip" }));
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") toast(saveFailText(err, saved), true, { label: t("Save as…"), run: () => void this.save(true) });
+        return;
+      }
+      if (!this.store) return;
+    } else this.host.download(new Blob([bytes as BlobPart], { type: "application/zip" }), name);
+    this.fileName = saved;
+    this.store.markSaved(); journalDrop(this.doc.id);
     this.renderAll();
-    this.host.saved?.(name, bytes);
-    toast(t("Saved {name}", { name }), "success");
+    this.host.saved?.(saved, bytes);
+    toast(t("Saved {name}", { name: saved }), "success");
   }
 
   /** Waits until every view of the sheets has its lines. */

@@ -1,10 +1,11 @@
 // Reads STL, OBJ and 3MF files with the three.js loaders into triangle soups
 // (world positions, one per object) for the import worker, which groups the
-// triangles into faces. Mesh files carry no units: millimetres are assumed.
+// triangles into faces. STL and OBJ carry no units: millimetres are assumed; 3MF is written in millimetres here;
+// glTF is in metres by its specification and is scaled to millimetres.
 import * as THREE from "three";
 import type { MeshRequest } from "./worker/import.worker";
 
-export const isMeshName = (n: string) => /\.(stl|obj|3mf)$/i.test(n);
+export const isMeshName = (n: string) => /\.(stl|obj|3mf|glb|gltf)$/i.test(n);
 
 export async function parseMesh(buffer: ArrayBuffer, name: string): Promise<MeshRequest["meshes"]> {
   const ext = name.split(".").pop()!.toLowerCase();
@@ -17,6 +18,12 @@ export async function parseMesh(buffer: ArrayBuffer, name: string): Promise<Mesh
   } else if (ext === "obj") {
     const { OBJLoader } = await import("three/addons/loaders/OBJLoader.js");
     root = new OBJLoader().parse(new TextDecoder().decode(buffer));
+  } else if (ext === "glb" || ext === "gltf") {
+    const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
+    const g = await new GLTFLoader().parseAsync(ext === "glb" ? buffer : new TextDecoder().decode(buffer), "");
+    root = new THREE.Group();
+    root.scale.setScalar(1000);
+    root.add(g.scene);
   } else {
     const { ThreeMFLoader } = await import("three/addons/loaders/3MFLoader.js");
     root = new ThreeMFLoader().parse(buffer);

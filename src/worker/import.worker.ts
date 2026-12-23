@@ -6,6 +6,8 @@ import { facetFaces } from "../meshFaces";
 import { fixResultNames } from "../names";
 import { cacheEnable, cacheOpen, cachePut } from "../buildCache";
 import { splitStep } from "../stepSplit";
+import { readTessellated } from "../stepTess";
+import { IMPORT_QUALITY } from "../importQuality";
 import { nativeImportOn, nativeRead, NativeImportError, type NativeRead } from "../nativeImport";
 // A 16×10×4 mm block with a hole (written by the app's own STEP export), read once while idle.
 import warmupStep from "./warmup.step?raw";
@@ -56,11 +58,7 @@ export interface ImportRequest {
   path?: string;
 }
 
-const QUALITY = {
-  draft: { linearDeflection: 0.002, angularDeflection: 0.5 },
-  normal: { linearDeflection: 0.0008, angularDeflection: 0.25 },
-  fine: { linearDeflection: 0.0002, angularDeflection: 0.12 },
-};
+const QUALITY = IMPORT_QUALITY;
 
 let occtPromise: Promise<any> | null = null;
 
@@ -147,6 +145,8 @@ async function readNatively(r: ImportRequest): Promise<{ parts: PartData[]; tree
     // same name repair as the WebAssembly result (the names are the raw bytes decoded as UTF-8 both ways)
     fixResultNames(res);
     lap("read");
+    // OpenCASCADE 7.6 reads no tessellated geometry: such a file goes the WebAssembly way, which reads the facets
+    if (!res.meshes.length && kind === "step") { res.free(); return null; }
     const parts: PartData[] = [];
     const n = res.meshes.length;
     for (let i = 0; i < n; i++) {
@@ -214,10 +214,17 @@ self.onmessage = async (e: MessageEvent<ImportRequest | MeshRequest | WarmReques
     const ext = name.split(".").pop()?.toLowerCase() ?? "";
     const params = { linearUnit: "millimeter", linearDeflectionType: "bounding_box_ratio", ...QUALITY[quality] };
     const bytes = new Uint8Array(buffer);
-    const res = ext === "igs" || ext === "iges" ? occt.ReadIgesFile(bytes, params)
+    let res = ext === "igs" || ext === "iges" ? occt.ReadIgesFile(bytes, params)
       : ext === "brep" ? occt.ReadBrepFile(bytes, params)
       : occt.ReadStepFile(bytes, params);
+    // A STEP file whose shape is only facets (AP242 tessellated solids): OpenCASCADE 7.6 gives nothing, so read them
+    // here (src/stepTess.ts); a file with no shape at all says so instead of opening empty (import tests 2026-12-23).
+    if ((!res?.success || !res.meshes.length) && ext !== "igs" && ext !== "iges" && ext !== "brep") {
+      const tess = readTessellated(bytes);
+      if (tess) { res = tess; timing.tessellated = 1; }
+    }
     if (!res?.success) throw new Error("OpenCASCADE could not read this file.");
+    if (!res.meshes.length) throw new Error("This file holds no solid, surface or faceted shape to show.");
     // Windows-1251 / UTF-8 / UTF-16 names that OCCT read as Latin-1 (Russian CAD exports).
     fixResultNames(res);
     lap("read");
