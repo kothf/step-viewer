@@ -156,6 +156,8 @@ export class DocStore {
   /** What the undo history holds, long strings counted once (tests, debug handle). */
   historySize() { return snapSize([...this.undoStack.map(s => s.doc), ...this.redoStack.map(s => s.doc), this.savedAt]); }
   markSaved() { this.savedAt = snap(this.doc); this.emit("saved"); }
+  /** Recovered work: unsaved until saved, whatever it holds. */
+  markUnsaved() { this.savedAt = ""; this.emit("Recover"); }
   /** Marks a parked document saved without telling the listeners (its tab is not shown). */
   markSavedQuiet() { this.savedAt = snap(this.doc); }
 

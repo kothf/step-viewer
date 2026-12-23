@@ -6333,6 +6333,8 @@ try {
     const dxfT = dxf.data.toString();
     check(svg.name === "Block-Sheet1.svg" && /width="420mm" height="297mm"/.test(svg.data.toString()) && dxf.name === "Block-Sheet1.dxf" && /AC1009/.test(dxfT) && /\nHIDDEN\n/.test(dxfT) && /\nLTYPE\n/.test(dxfT) && pdf.name === "Block.pdf" && pdf.data.subarray(0, 4).toString() === "%PDF" && pdf.data.length > 20000,
       `drawing: export SVG (sheet size in mm), DXF R12 with line-type layers, PDF with the font embedded (${svg.name}, ${dxf.name} ${dxf.data.length} B, ${pdf.name} ${pdf.data.length} B)`);
+    // no save dialog here: Ctrl+S downloads the drawing (with a dialog it saves in place, see the file safety block)
+    await dp.evaluate(() => { window.showSaveFilePicker = undefined; });
     const [sv] = await Promise.all([dp.waitForEvent("download"), dp.keyboard.press("Control+s")]);
     const drwBytes = await readFile(await sv.path());
     // Associative: a change in the part updates the drawing's views.
@@ -17559,6 +17561,113 @@ try {
     await ctx.close();
   }
 
+  // --- Drawing references follow the model (1.1018.0): a dimension on the front view's top edge and a diameter on the
+  // hole stay put after Sketch1 is drawn again (new entity ids = new face names) and the hole is deleted and made again;
+  // a toast says so, nothing dangles, and the drawing stays saved. ---
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    dp.on("pageerror", e => errors.push(e.message));
+    dp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await dp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    const P = (id, x, y) => ({ id, t: "point", x, y });
+    const rect = k => [P(`${k}1`, -50, -30), P(`${k}2`, 50, -30), P(`${k}3`, 50, 30), P(`${k}4`, -50, 30),
+      { id: `${k}l1`, t: "line", a: `${k}1`, b: `${k}2` }, { id: `${k}l2`, t: "line", a: `${k}2`, b: `${k}3` }, { id: `${k}l3`, t: "line", a: `${k}3`, b: `${k}4` }, { id: `${k}l4`, t: "line", a: `${k}4`, b: `${k}1` }];
+    const part = { schema: 1, kind: "part", id: "d_drwfollow", name: "Plate", units: { length: "mm", decimals: 2 }, props: {}, rollback: null, features: [
+      { id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: rect("a") },
+      { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } },
+      { id: "s2", type: "sketch", name: "Sketch2", plane: { face: { name: "f1:end" } }, rels: [], dims: [], ents: [P("c0", 10, 0), { id: "c1", t: "circle", c: "c0", r: 8 }] },
+      { id: "f2", type: "extrude", name: "Cut1", sketch: "s2", op: "cut", end: "through", depth: { v: 0 } },
+    ] };
+    const manifest = { format: "mobiuscad", schema: 1, kind: "part", app: "smoke", modified: "2026-12-23T00:00:00Z", units: "mm" };
+    await dp.setInputFiles("#file-input", { name: "Plate.mcadprt", mimeType: "application/zip", buffer: zip(Object.entries({ "manifest.json": JSON.stringify(manifest), "document.json": JSON.stringify(part) })) });
+    await dp.waitForFunction(() => window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    await newDrawing3(dp);
+    const ready = () => dp.waitForFunction(() => window.__sv.drw.ready() && !document.querySelector(".drw.stale"), null, { timeout: 90000 });
+    await dp.waitForFunction(() => window.__sv.drw.doc()?.sheets[0].views.length === 3, null, { timeout: 90000 });
+    await ready();
+    const [front, top] = await dp.evaluate(() => window.__sv.drw.doc().sheets[0].views.map(v => ({ id: v.id })));
+    const at = (id, u, w) => dp.evaluate(([i, a, b]) => { const p = window.__sv.drw.placement(i); return window.__sv.drw.sheetPt(p.x + (a - p.uc) * p.s, p.y + (b - p.vc) * p.s); }, [id, u, w]);
+    const texts = async () => (await dp.evaluate(() => window.__sv.drw.prims().filter(p => p.t === "t" && p.layer === "ANNOT").map(p => p.s)));
+    const dims = () => dp.evaluate(() => (window.__sv.drw.doc().sheets[0].annots ?? []).filter(a => a.t === "dim").map(a => ({ k: a.k, e: a.refs.map(r => r.e ?? "").join(";"), g: a.refs.every(r => !!r.g) })));
+    await drwCmd(dp, "dim");
+    let [x, y] = await at(front.id, -20, 20);
+    await dp.mouse.move(x, y + 3); await dp.mouse.move(x, y); await dp.mouse.click(x, y);
+    [x, y] = await at(front.id, 0, 38);
+    await dp.mouse.move(x + 3, y); await dp.mouse.move(x, y); await dp.mouse.click(x, y);
+    [x, y] = await at(top.id, 18, 0);
+    await dp.mouse.move(x, y); await dp.mouse.click(x, y);
+    [x, y] = await at(top.id, 30, 25);
+    await dp.mouse.move(x, y); await dp.mouse.click(x, y);
+    await dp.keyboard.press("Escape");
+    const before = await dims(), tx0 = await texts();
+    await dp.click('#drw [data-a="back"]');
+    await dp.evaluate(() => window.__sv.modeller.store.change("Redraw", d => {
+      const P = (id, x, y) => ({ id, t: "point", x, y }), k = "b";
+      d.features[0].ents = [P(`${k}1`, -50, -30), P(`${k}2`, 50, -30), P(`${k}3`, 50, 30), P(`${k}4`, -50, 30),
+        { id: `${k}l1`, t: "line", a: `${k}1`, b: `${k}2` }, { id: `${k}l2`, t: "line", a: `${k}2`, b: `${k}3` }, { id: `${k}l3`, t: "line", a: `${k}3`, b: `${k}4` }, { id: `${k}l4`, t: "line", a: `${k}4`, b: `${k}1` }];
+      d.features.splice(2, 2,
+        { id: "s3", type: "sketch", name: "Sketch3", plane: { face: { name: "f1:end" } }, rels: [], dims: [], ents: [P("c5", 10, 0), { id: "c6", t: "circle", c: "c5", r: 8 }] },
+        { id: "f3", type: "extrude", name: "Cut2", sketch: "s3", op: "cut", end: "through", depth: { v: 0 } });
+    }));
+    await dp.waitForFunction(() => document.querySelector("#mc-busy").hidden, null, { timeout: 60000 });
+    await dp.click("#new-more"); await dp.click("#new-drawing");
+    await dp.waitForTimeout(400);
+    await ready();
+    await dp.waitForTimeout(300);
+    const after = await dims(), tx1 = await texts();
+    const dangle = await dp.evaluate(() => document.querySelectorAll("#drw .drw-dangle").length);
+    const toastMsg = await dp.evaluate(() => [...document.querySelectorAll("#toasts .toast")].map(t => t.dataset.msg ?? "").find(m => m.startsWith("Annotations found their model edges again")) ?? "");
+    const moved = before.length === 2 && after.length === 2 && before.every((b, i) => b.e !== after[i].e && after[i].g && b.k === after[i].k);
+    check(moved && dangle === 0 && tx1.filter(s => s === "100").length >= 1 && tx1.includes("Ø16") && toastMsg.includes("2 (Dimension)"),
+      `drawing 1.1018: dimensions follow a redrawn sketch and a hole made again, no warnings, a toast says so (${JSON.stringify({ before, after, dangle, toastMsg, tx0, tx1 })})`);
+    await ctx.close();
+  }
+
+  // --- 1.1016.0: a shared vault worked on by two people (two windows of one profile, own user and computer names) ---
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const two = async (user, pc) => {
+      const pg = await ctx.newPage();
+      pg.on("pageerror", e => errors.push(e.message));
+      await pg.addInitScript(([u, c]) => {
+        const get = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (k) { return k === "mc:vaultUser" ? u : k === "mc:computer" ? c : get.call(this, k); };
+        localStorage.setItem("sv:tips", "off");
+      }, [user, pc]);
+      await pg.goto(`${origin}/index.html?debug`);
+      await pg.waitForFunction(() => window.__sv);
+      return pg;
+    };
+    const menuOf = async (pg, id) => { await pg.click("#vault-btn"); await pg.waitForSelector(`#vault-menu [data-v="${id}"]`); await pg.click(`#vault-menu [data-v="${id}"]`); };
+    const vname = `Two${Date.now() % 100000}`;
+    const A = await two("Andrey", "PC-A");
+    await menuOf(A, "new-ws");
+    await A.waitForTimeout(400);
+    await A.keyboard.type(vname);
+    await A.keyboard.press("Enter");
+    await A.waitForFunction(() => document.querySelector("#vault-btn").classList.contains("on"));
+    const id = await A.evaluate(async () => {
+      const v = window.__sv.vault.vault;
+      await v.saveSettings({ shared: true, roles: { Andrey: ["Designer", "Admin"], Olga: ["Designer"] } });
+      return (await v.add("Plate.step", new TextEncoder().encode("v1"))).id;
+    });
+    const B = await two("Olga", "PC-O");
+    await menuOf(B, `ws:${vname}`);
+    await B.waitForFunction(() => document.querySelector("#vault-btn").classList.contains("on"));
+    const race = await Promise.allSettled([A.evaluate(i => window.__sv.vault.vault.checkOut(i), id), B.evaluate(i => window.__sv.vault.vault.checkOut(i), id)]);
+    const won = race.filter(r => r.status === "fulfilled").length;
+    const holder = await A.evaluate(async i => (await window.__sv.vault.vault.file(i)).checkout?.user, id);
+    const other = holder === "Andrey" ? B : A;
+    const latest = await other.evaluate(i => window.__sv.vault.vault.getLatest(i).then(() => "ok", e => e.message), id);
+    const twin = await other.evaluate(() => window.__sv.vault.vault.add("plate.step", new TextEncoder().encode("x")).then(() => "ok", e => e.message));
+    check(won === 1 && /Checked out by/.test(latest) && /already in the vault/.test(twin),
+      `vault two users: one check-out wins a race, the other user's Get latest and a second file of the same path are refused (${won} | ${latest} | ${twin})`);
+    await ctx.close();
+  }
+
   // --- Buckling study (1.936.0): a 20 × 20 × 200 steel bar held at one end and pushed on the other with 10 kN.
   // Euler, fixed-free: P = π² E I / (4 L²) = π² · 210 000 · 13 333 / 160 000 = 172.7 kN, so the lowest load factor is 17.3. ---
   if (inShard(7)) {
@@ -24155,6 +24264,63 @@ return res.maxDisplacement;`);
     const fl = await sp.evaluate(() => { const f = window.__sv.sim.state().flow; return { level: f.level, speed: f.tunnel?.speed }; });
     check(stored.collide === "1" && stored.bom === "parts" && stored.amb === "-5" && th.kind === "thermal" && th.passes === 2 && th.ambient === -5 && fl.level === 3 && fl.speed === 20,
       `settings 1.917: Assemblies and Analysis pages set what new studies start with (${JSON.stringify({ stored, th, fl })})`);
+    await ctx.close();
+  }
+  // --- File safety (1.1017.0, /mnt/project-files/tests/file-safety-tests.md): damaged files, failed saves, unsaved work kept ---
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const fp = await ctx.newPage();
+    const errs = [];
+    fp.on("pageerror", e => errs.push(e.message));
+    await fp.goto(`${origin}/index.html?debug&nocache`);
+    await fp.evaluate(() => { localStorage.setItem("sv:tips", "off"); for (const k of Object.keys(localStorage)) if (k.startsWith("mcad:journal:")) localStorage.removeItem(k); });
+    await fp.goto(`${origin}/index.html?debug&nocache`);
+    await fp.waitForFunction(() => window.__sv);
+    const part = { schema: 1, kind: "part", id: "fsafe", name: "Plate", units: { length: "mm", decimals: 2 }, props: {}, rollback: null, features: [
+      { id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [{ id: "p1", t: "point", x: 0, y: 0 }, { id: "p2", t: "point", x: 40, y: 0 }, { id: "p3", t: "point", x: 40, y: 30 }, { id: "p4", t: "point", x: 0, y: 30 },
+        { id: "l1", t: "line", a: "p1", b: "p2" }, { id: "l2", t: "line", a: "p2", b: "p3" }, { id: "l3", t: "line", a: "p3", b: "p4" }, { id: "l4", t: "line", a: "p4", b: "p1" }] },
+      { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 5 } }] };
+    const good = zip(Object.entries({ "manifest.json": JSON.stringify({ format: "mobiuscad", schema: 1, kind: "part", app: "smoke", modified: "2026-12-23T00:00:00Z", units: "mm" }), "document.json": JSON.stringify(part) }));
+    // a file cut short says so, in plain words
+    await fp.setInputFiles("#file-input", { name: "Cut.mcadprt", mimeType: "application/zip", buffer: good.subarray(0, Math.floor(good.length / 2)) });
+    await fp.waitForSelector("#toasts .toast.error", { timeout: 15000 }).catch(() => {});
+    const cut = await fp.$$eval("#toasts .toast.error .msg", t => t.map(x => x.textContent));
+    await fp.evaluate(() => document.querySelectorAll("#toasts .toast").forEach(t => t.remove()));
+    await fp.setInputFiles("#file-input", { name: "Plate.mcadprt", mimeType: "application/zip", buffer: good });
+    await fp.waitForFunction(() => window.__sv.model.last()?.data, null, { timeout: 60000 });
+    await fp.evaluate(() => window.__sv.modeller.store.change("Depth", d => { d.features[1].depth = { v: 8 }; }));
+    // a save that fails (disk full): plain words, the part stays unsaved, the half-written copy is dropped
+    const failed = await fp.evaluate(async () => {
+      let aborted = 0;
+      window.showSaveFilePicker = async o => ({ kind: "file", name: o.suggestedName, createWritable: async () => ({ write: async () => { throw new DOMException("quota", "QuotaExceededError"); }, close: async () => {}, abort: async () => { aborted++; } }) });
+      await window.__sv.modeller.save();
+      return { msg: [...document.querySelectorAll("#toasts .toast.error .msg")].map(x => x.textContent).join(" | "), dirty: window.__sv.modeller.store.dirty, aborted };
+    });
+    // an unsaved assembly in front of the unsaved part: closing the window asks and keeps both
+    await fp.click("#file-btn"); await fp.click('#file-menu [data-f="asm-part"]');
+    await fp.waitForFunction(() => window.__sv.asm.doc && window.__sv.asm.dirty, null, { timeout: 60000 });
+    const close = await fp.evaluate(() => {
+      const e = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(e);
+      const kinds = Object.keys(localStorage).filter(k => k.startsWith("mcad:journal:")).map(k => JSON.parse(localStorage.getItem(k)).kind ?? "part").sort();
+      return { asked: e.defaultPrevented, kinds };
+    });
+    // a drawing saves into the chosen file, then in place
+    await fp.evaluate(() => { window.__w = []; window.showSaveFilePicker = async o => ({ kind: "file", name: o.suggestedName, createWritable: async () => ({ write: async b => { window.__w.push(b.size); }, close: async () => {}, abort: async () => {} }) }); });
+    await fp.click("#file-btn"); await fp.click('#file-menu [data-f="new-drawing"]');
+    await fp.waitForFunction(() => document.getElementById("app").classList.contains("drawing"), null, { timeout: 60000 });
+    let downloads = 0;
+    fp.on("download", () => downloads++);
+    const drw = await fp.evaluate(async () => {
+      window.showSaveFilePickerCalls = 0;
+      const pick = window.showSaveFilePicker;
+      window.showSaveFilePicker = async o => { window.showSaveFilePickerCalls++; return pick(o); };
+      await window.__sv.drawing.save(); await window.__sv.drawing.save();
+      return { writes: window.__w.length, asked: window.showSaveFilePickerCalls, dirty: window.__sv.drawing.dirty };
+    });
+    check(cut.some(m => /damaged or incomplete/.test(m)) && /Not enough space/.test(failed.msg) && !/QuotaExceeded|DOMException/.test(failed.msg) && failed.dirty && failed.aborted === 1
+      && close.asked && close.kinds.join() === "assembly,part" && drw.writes === 2 && drw.asked === 1 && !drw.dirty && !downloads && !errs.length,
+      `file safety 1.1017: a cut file and a failed save say so plainly, closing with unsaved work asks and keeps it, a drawing saves in place (${JSON.stringify({ cut, failed, close, drw, downloads, errs: errs.slice(0, 3) })})`);
     await ctx.close();
   }
 } catch (err) {

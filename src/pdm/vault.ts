@@ -11,7 +11,7 @@ import { defaultCards, defaultWorkflow, formatNumber, PART_NUMBER, preLabel, rev
 import { flattenSubs } from "../asm/patterns";
 import type { AsmDoc } from "../asm/types";
 import { checkPassword, hashPassword, PASSWORD_MIN, sameName, type Account } from "./accounts";
-import { docJson, docRefs, docText, embedDocs, embedModel, featureDiff, readProps, relPath, resolveRel, rewriteRefs, writeProps } from "./codec";
+import { docJson, docRefs, sameDoc, docText, embedDocs, embedModel, featureDiff, readProps, relPath, resolveRel, rewriteRefs, writeProps } from "./codec";
 import { hasWord } from "./words";
 
 /** The little a vault needs from a directory. Names are single path segments. */
@@ -71,6 +71,7 @@ export interface FileRec {
   /** In the recycle bin (FR-PDM-025). */ deleted?: { at: string; user: string };
   copiedFrom?: { id: string; version: number };
   /** Record sequence number: the highest wins when a shared vault holds several (FR-PDM-071). */ seq?: number;
+  /** When the record was first written, in ms with a fraction: `created` has whole ms, so two adds of one path in the same ms tied. */ stamp?: number;
   /** A release file (PDF, STEP) made from this file's version (FR-PDM-036): it follows that file's state and revision. */
   outputOf?: { id: string; version: number; rev?: string };
 }
@@ -427,6 +428,12 @@ export class Vault {
     if (this.info.shared) await dir.write(`${f.id}@${String(f.seq).padStart(8, "0")}-${newId()}.json`, json(f));
   }
 
+  /** Every record file of `id` (a file added twice at once on two computers: the later one goes). */
+  private async dropRecords(id: string) {
+    const dir = await this.sub("files");
+    for (const e of await dir.list()) if (e.name === `${id}.json` || e.name.startsWith(`${id}@`)) await dir.remove(e.name);
+  }
+
   private async log(action: string, e: Omit<LogEntry, "at" | "user" | "action"> = {}) {
     const at = new Date().toISOString();
     const entry: LogEntry = { at, seq: this.seq++, user: this.user, action, ...e };
@@ -518,13 +525,26 @@ export class Vault {
   }
 
   /** Badge facts for a file (FR-PDM-016). */
+  private sameMemo = new Map<string, boolean>();
+  /** A working copy packed again without changes counts as its latest version (see `sameDoc`), remembered by both hashes. */
+  private async sameAs(f: FileRec, data: Uint8Array, sha: string) {
+    const key = `${sha}|${this.latest(f).sha}`;
+    let v = this.sameMemo.get(key);
+    if (v === undefined) {
+      v = await sameDoc(f.path, data, await this.object(this.latest(f).sha)).catch(() => false);
+      if (this.sameMemo.size > 500) this.sameMemo.clear();
+      this.sameMemo.set(key, v);
+    }
+    return v;
+  }
+
   async status(f: FileRec) {
     const w = await this.working(f.path);
     const sha = w ? await sha256(w) : null;
     return {
       mine: f.checkout?.user === this.user && f.checkout.computer === this.computer,
       by: f.checkout?.user ?? null,
-      modified: !!sha && sha !== this.latest(f).sha,
+      modified: !!sha && sha !== this.latest(f).sha && !await this.sameAs(f, w!, sha),
       missing: !w,
     };
   }
@@ -535,7 +555,7 @@ export class Vault {
   async add(path: string, data: Uint8Array, comment = "Added", card0: Record<string, string> = {}, extra?: Partial<FileRec>): Promise<FileRec> {
     splitPath(path);
     if (await this.byPath(path)) throw new VaultError("{path} is already in the vault.", { path });
-    const at = new Date().toISOString(), state = this.workflow.initial;
+    const state = this.workflow.initial;
     // The data card starts from the document's properties and the field defaults; a new number when the scheme says so.
     const card = this.cardFromProps(kindOf(path), await readProps(path, data), card0);
     if (this.numbering.onAdd && !card[PART_NUMBER] && this.cardFields(kindOf(path)).some(x => x.name === PART_NUMBER)) {
@@ -544,10 +564,19 @@ export class Vault {
     }
     const sha = await this.putObject(data);
     const refs = await this.indexRefs(path, data);
-    const f: FileRec = { id: newId(), path, kind: kindOf(path), created: at, state, card, versions: [{ n: 1, sha, size: data.length, at, user: this.user, comment, state, refs, card: { ...card } }] };
+    // Taken just before the record is written: when two computers add the same path, the earlier record keeps it.
+    const stamp = performance.timeOrigin + performance.now();
+    const at = new Date(Math.floor(stamp)).toISOString();
+    const f: FileRec = { id: newId(), path, kind: kindOf(path), created: at, stamp, state, card, versions: [{ n: 1, sha, size: data.length, at, user: this.user, comment, state, refs, card: { ...card } }] };
     if (extra) Object.assign(f, extra);
-    await this.writeWorking(path, data);
     await this.saveRec(f);
+    const p = path.toLowerCase();
+    const first = (await this.files()).filter(x => x.path.toLowerCase() === p).sort((x, y) => (x.stamp ?? Date.parse(x.created)) - (y.stamp ?? Date.parse(y.created)) || x.id.localeCompare(y.id))[0];
+    if (first && first.id !== f.id) {
+      await this.dropRecords(f.id);
+      throw new VaultError("{path} is already in the vault.", { path });
+    }
+    await this.writeWorking(path, data);
     await this.log("add", { file: f.id, path, version: 1, details: comment });
     await this.linkDangling(f);
     return f;
@@ -643,7 +672,7 @@ export class Vault {
     if (!data) throw new VaultError("The local copy is missing.");
     const sha = await this.putObject(data);
     let n: number | null = null;
-    if (sha !== this.latest(f).sha) {
+    if (sha !== this.latest(f).sha && !await this.sameAs(f, data, sha)) {
       n = this.latest(f).n + 1;
       // Properties edited in the document come back into the data card (both ways, FR-PDM-040).
       f.card = this.cardFromProps(f.kind, await readProps(f.path, data), f.card ?? {});
@@ -840,6 +869,8 @@ export class Vault {
   /** Get latest (FR-PDM-015): the working copy becomes the latest version (refused over local changes unless forced). */
   async getLatest(id: string, force = false) {
     const f = await this.file(id);
+    // The working copy sits in the vault folder, so on a shared folder it is the holder's: their unsaved work stays.
+    if (f.checkout && (f.checkout.user !== this.user || f.checkout.computer !== this.computer)) throw new VaultError("Checked out by {user}.", { user: f.checkout.user });
     const st = await this.status(f);
     if (st.modified && !force) throw new VaultError("The local copy has changes that are not checked in.");
     await this.writeWorking(f.path, await this.object(this.latest(f).sha));

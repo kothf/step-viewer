@@ -3,7 +3,7 @@
 // model/. A part's document is kept inside drawing.json, so the file opens alone.
 import { FORMAT, toJson, type Manifest } from "../model/file";
 import { validFormat } from "./formats";
-import { unzipLimited, zip } from "../model/zip";
+import { parseEntry, unzipLimited, zip } from "../model/zip";
 import type { DrawingDoc } from "./types";
 import type { Projection } from "../kernel/drawing";
 
@@ -44,14 +44,11 @@ export async function unpackDrawing(buf: ArrayBuffer): Promise<{ doc: DrawingDoc
   const dec = new TextDecoder();
   const mf = files.get("manifest.json"), dj = files.get("drawing.json");
   if (!mf || !dj) throw new Error("Not a MöbiusCAD drawing: manifest or drawing missing.");
-  const manifest = JSON.parse(dec.decode(mf)) as Manifest;
+  const manifest = parseEntry<Manifest>(mf, "Not a MöbiusCAD drawing.");
   if (manifest.format !== FORMAT || manifest.kind !== "drawing") throw new Error("Not a MöbiusCAD drawing.");
   if (manifest.schema > 1) throw new Error(`This file was made by a newer MöbiusCAD (schema ${manifest.schema}). Update the app to open it.`);
-  const doc = JSON.parse(dec.decode(dj)) as DrawingDoc;
-  if (doc.kind !== "drawing" || !Array.isArray(doc.sheets) || !doc.sheets.length || !doc.source) throw new Error("The document is damaged.");
-  doc.props ??= {};
-  // A user title block (FR-DRW-004) is checked like an imported format; one that is not valid is dropped.
-  for (const sh of doc.sheets) if (sh.tb) { const f = validFormat(sh.tb); if (f) sh.tb = f; else delete sh.tb; }
+  const doc = parseEntry<DrawingDoc>(dj, "The document is damaged.");
+  validateDrawing(doc);
   const model = doc.source.kind === "file" ? files.get(`model/${doc.source.name.replace(/[\\/]/g, "_")}`) : undefined;
   if (doc.source.kind === "file" && !model) throw new Error("The drawing's model is missing from the file.");
   let views: SavedViews | undefined;
@@ -61,6 +58,15 @@ export async function unpackDrawing(buf: ArrayBuffer): Promise<{ doc: DrawingDoc
 }
 
 /** The views' last lines as kept in the file: exact projections of views still on a sheet, to 0.1 µm. */
+/** Checks the shape of a drawing document read from a file or the autosave journal. */
+export function validateDrawing(doc: DrawingDoc): DrawingDoc {
+  if (!doc || doc.kind !== "drawing" || !Array.isArray(doc.sheets) || !doc.sheets.length || !doc.source) throw new Error("The document is damaged.");
+  doc.props ??= {};
+  // A user title block (FR-DRW-004) is checked like an imported format; one that is not valid is dropped.
+  for (const sh of doc.sheets) if (sh.tb) { const f = validFormat(sh.tb); if (f) sh.tb = f; else delete sh.tb; }
+  return doc;
+}
+
 export function savedViewsText(doc: DrawingDoc, shown: Map<string, { dir: string; proj: Projection }>): string | null {
   const ids = new Set(doc.sheets.flatMap(s => s.views.map(v => v.id)));
   const out: SavedViews = {};

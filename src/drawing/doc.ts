@@ -39,10 +39,29 @@ export class DrawingStore {
     this.emit("change");
     return true;
   }
+  /**
+   * Changes the document without an undo step (references the model moved, `refFollow.ts`): a saved document stays
+   * saved, and the steps before keep the change, so Undo does not bring the dangling references back.
+   */
+  amend(fn: (d: DrawingDoc) => void) {
+    const before = snap(this.doc), clean = isSnapOf(this.doc, this.savedAt);
+    const next = restore<DrawingDoc>(before);
+    fn(next);
+    const after = snap(next);
+    if (sameSnap(after, before)) return false;
+    this.doc = next;
+    if (clean) this.savedAt = after;
+    const redo = (list: { doc: Snap; label: string }[]) => list.forEach(s => { const d = restore<DrawingDoc>(s.doc); fn(d); s.doc = snap(d); });
+    redo(this.undoStack); redo(this.redoStack);
+    this.emit("amend");
+    return true;
+  }
   undo() { const s = this.undoStack.pop(); if (!s) return; this.redoStack.push({ doc: snap(this.doc), label: s.label }); this.doc = restore<DrawingDoc>(s.doc); this.emit("undo"); }
   redo() { const s = this.redoStack.pop(); if (!s) return; this.undoStack.push({ doc: snap(this.doc), label: s.label }); this.doc = restore<DrawingDoc>(s.doc); this.emit("redo"); }
   get undoLabel() { return this.undoStack.at(-1)?.label ?? null; }
   get redoLabel() { return this.redoStack.at(-1)?.label ?? null; }
   get dirty() { return !isSnapOf(this.doc, this.savedAt); }
   markSaved() { this.savedAt = snap(this.doc); }
+  /** Recovered work: unsaved until saved, whatever it holds. */
+  markUnsaved() { this.savedAt = ""; }
 }
