@@ -16,7 +16,7 @@ fs.mkdirSync(W, { recursive: true });
 
 // a window other than the app's own (a GTK file dialog) and its name
 function dialogs() {
-  try { return x("xdotool search --onlyvisible --name '.' getwindowname %@ 2>/dev/null").split("\n").filter((n) => n && !/MöbiusCAD|openbox|^$/i.test(n)); } catch { return []; }
+  try { return x("xdotool search --onlyvisible --name '.' getwindowname %@ 2>/dev/null").split("\n").filter((n) => n && !/MöbiusCAD|openbox|Chrome|Firefox|^$/i.test(n)); } catch { return []; }
 }
 async function dialog(ms = 10000) {
   const t0 = Date.now();

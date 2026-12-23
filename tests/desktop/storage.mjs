@@ -48,10 +48,11 @@ if (want("F")) {
   await sleep(1500);
   const after = await a.js(`return location.href`);
   row("F3", before === after, `window ${after}`);
+  try { x("pkill -f 'chrome.*example.com'"); } catch {} // the system browser F3 opened
   // F4: a download link → native Save dialog (cancelled)
   await a.js(`const l = document.createElement("a"); l.href = URL.createObjectURL(new Blob(["a,b\\n1,2\\n"])); l.download = "t.csv"; document.body.append(l); l.click(); l.remove();`);
   await sleep(2500);
-  const names = (() => { try { return x("xdotool search --onlyvisible --name '.' getwindowname %@ 2>/dev/null").split("\n").filter((n) => n && !/MöbiusCAD|openbox/i.test(n)); } catch { return []; } })();
+  const names = (() => { try { return x("xdotool search --onlyvisible --name '.' getwindowname %@ 2>/dev/null").split("\n").filter((n) => n && !/MöbiusCAD|openbox|Chrome|Firefox/i.test(n)); } catch { return []; } })();
   shot("F4-save");
   row("F4", names.length > 0, `dialog "${names[0] || ""}"`);
   for (let i = 0; i < 3 && names.length; i++) { x("xdotool key --clearmodifiers Escape"); await sleep(500); }
