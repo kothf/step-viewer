@@ -46,3 +46,21 @@ test("part preview: kept in the file, absent in old files, refused when not a pr
   assert.equal(decodePreview(new Uint8Array(16), "x"), null);
   assert.equal(encodePreview(null), null);
 });
+
+test("assembly preview: a component's own colour is drawn on it and stays out of the part's kept mesh", async () => {
+  const { encodeAsmPreview, placedPreview, readAsmPreview } = await import("../../src/asm/preview");
+  const at = (x: number) => [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0] as never;
+  const d = box(4), faceColours = new Float32Array(d.positions.length).fill(0.5);
+  const red = [0.8, 0.2, 0.2], partColour = [0.2, 0.4, 0.6];
+  const comps = [{ id: "a", part: "k", tf: at(0), color: red }, { id: "b", part: "k", tf: at(50) }];
+  // the built meshes: the coloured component first, without the part's face colours
+  const kept = readAsmPreview(encodeAsmPreview(comps, [{ id: "a", data: { ...d, color: red as never } }, { id: "b", data: { ...d, colors: faceColours } }])!);
+  const [a, b] = placedPreview(comps, kept);
+  assert.deepEqual([...a.data.color], red);
+  assert.equal(a.data.colors, null);
+  assert.deepEqual([...b.data.color], partColour);
+  assert.ok(b.data.colors, "the other component keeps the part's face colours");
+  // every component coloured: the part's colour comes back once a component's is taken off
+  const all = readAsmPreview(encodeAsmPreview([comps[0]], [{ id: "a", data: { ...d, color: red as never } }], () => partColour)!);
+  assert.deepEqual([...placedPreview([{ id: "a", part: "k", tf: at(0) }], all)[0].data.color], partColour);
+});
