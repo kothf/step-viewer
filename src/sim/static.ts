@@ -2901,7 +2901,14 @@ function nonlinearModel(grid: Grid, kOf: (ci: number) => { a: ArrayLike<number>;
       if (cb < 0) continue;
       const eb = grid.cells[cb].el;
       if (eb === ea) continue;
-      const P = facePts(c, ea, eb, axis);
+      let P = facePts(c, ea, eb, axis);
+      // a cut face's fitted points may lie off the body and weigh less than nothing: with plasticity the yield test
+      // there made the Newton steps stall (a post bonded on a plate, degree 4: 23 % of the load in 97 min). Such faces
+      // take points inside the body, like the cut cells above.
+      if (plasticIn && grid.faces.get(c * 3 + axis)) {
+        const C = grid.cells[c];
+        P = facePoints(axis, C.hi[axis], C.lo, C.hi, p + 1, plasticIn(d ?? 0), 1);
+      }
       for (let q = 0; q < P.n; q++) {
         const w = P.a[4 * q + 3];
         if (w) faces.push(ea, eb, axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0, P.a[4 * q], P.a[4 * q + 1], P.a[4 * q + 2], w);

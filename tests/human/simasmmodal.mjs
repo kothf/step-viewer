@@ -72,14 +72,14 @@ const none = await pg.evaluate(() => !document.querySelector('#sim-tree .sim-cmp
 check("SAM-2", !s1.error && s1.asm && s1.kind === "modal" && f1 < beam && f1 > 0.85 * beam && Math.abs(s1.mass * 1000 / 0.0628 - 1) < 0.02 && none && (await wide()) <= 0,
   "Modal study of the assembly: the second plate, joined to the held one only where their ends touch, vibrates as a cantilever (first bending a little under the beam value), and the mass is that of both; nothing to compare with yet, so no Compare section", { error: s1.error, f1, beam, mass: s1.mass, none, wide: await wide() }, await snap(pg, "modal"));
 
-// a copy of the study with 0.1 kg on the free plate's top face
+// a copy of the study with 0.1 kg on the free plate's top face, clicked near its root: the legend covers its far end
 await pg.click('#sim-tree [data-a="dupstudy"]');
 await pg.waitForTimeout(500);
 const s2 = await sim();
 const head = await pg.evaluate(() => document.querySelector("#sim-tree .sim-head select")?.selectedOptions[0]?.textContent ?? "");
 await pg.click('#sim-tools [data-s="mass"]');
 await pg.waitForSelector('#sim-pm [data-q="mass"]');
-await clickAt(pg, await screenOf(pg, [50, 3, 5]));
+await clickAt(pg, await screenOf(pg, [35, 3, 5]));
 await pg.waitForTimeout(300);
 await pg.fill('#sim-pm [data-q="mass"]', "0.1");
 await pg.keyboard.press("Tab");

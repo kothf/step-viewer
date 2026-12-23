@@ -1422,7 +1422,7 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
   const passes = Math.max(1, Math.min(MAX_PASSES, Math.round(inp.passes)));
   const pfield = printOf(inp, domains);
   let inner: Float32Array | undefined;
-  let grid: Grid | undefined, last = 0, prev: Float64Array | undefined;
+  let grid: Grid | undefined, last = 0, lastU = 0, prev: Float64Array | undefined;
   const known: number[] = [];
   // local passes: each element's degree, and its share of the error when its degree was last raised
   let degrees: Int8Array | undefined, ind: Float64Array | undefined;
@@ -1475,8 +1475,11 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
     const fr = r.nonlinear?.frames, nlSteps = fr ? stepResults(fr) : undefined;
     const peq = fr?.peq?.length ? fr.peq[fr.peq.length - 1] : undefined;
     const change = k ? (Math.abs(r.energy - last) / Math.abs(r.energy || 1)) * 100 : null;
-    last = r.energy;
-    const converged = change != null && change <= inp.energyTol;
+    // the largest displacement must have settled too: with a temperature load or two materials the energy settles a pass
+    // before the displacements (a heated lap joint changed 0.1 % in energy and 2.5 % in its largest displacement)
+    const uChange = k ? (Math.abs(maxU - lastU) / (maxU || 1)) * 100 : null;
+    last = r.energy; lastU = maxU;
+    const converged = change != null && change <= inp.energyTol && uChange != null && uChange <= inp.energyTol;
     // what the next pass would take: over the budget, the passes end with this one
     let capped = 0;
     if (!converged && k + 1 < passes) {
