@@ -1,6 +1,7 @@
 // Headless drawing rendering and version compare (FR-PDM-051): a .mcaddrw is opened in its own
 // drawing kernel, every sheet composed to primitives as the workspace draws it, and two versions
 // overlaid with what is only in the older one red and what is only in the newer one green.
+import { seamed } from "../model/joined";
 import { factsCtx, useStyle, withCut, type AnnotCtx } from "./annot";
 import { t } from "../i18n";
 import { bomMats, sheetBom, type Bom } from "./bom";
@@ -39,7 +40,7 @@ export async function renderDrawing(bytes: Uint8Array, base = new URL("occt/", d
   const k = new DrawingKernel(base);
   try {
     const src = doc.source;
-    const facts = await k.load(src.kind === "part" ? { part: src.doc } : src.kind === "asm" ? { asm: src.flat } : { file: { name: src.name, bytes: model! } });
+    const facts = await k.load(src.kind === "part" ? { part: seamed(src.doc, src.seams) } : src.kind === "asm" ? { asm: seamed(src.flat, src.seams) } : { file: { name: src.name, bytes: model! } });
     await Promise.all(doc.sheets.flatMap(sh => sh.views.map(v => k.request(viewReq(sh, v)))));
     await Promise.all(doc.sheets.flatMap(sh => sh.views.map(v => altReq(sh, v)).filter(r => !!r).map(r => k.alt(r!).catch(() => null))));
     const pd = src.kind === "part" ? src.doc : null;
