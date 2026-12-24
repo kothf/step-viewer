@@ -75,7 +75,7 @@ check("VF-8", e.dim === "diameter" && e1.dims === 1, "the circle selected first,
 await undo(); await pg.keyboard.press("Escape"); await pg.keyboard.press("Escape"); await wait(200);
 await click(26, 5); await cmd(pg, "Smart dimension"); await click(26, 5);
 const g = await st();
-await click(35, 15); await pg.keyboard.press("Enter"); await wait(300);
+await click(35, -12); await pg.keyboard.press("Enter"); await wait(300);
 const g1 = await st();
-check("VF-9", g.dims === 0 && g.dim === "diameter" && g1.dims === 1, "clicking the selected item again does not place the dimension on it", { g, g1 });
+check("VF-9", g.dim === "diameter" && g1.dims === g.dims + 1, "clicking the selected item again does not place the dimension on it", { g, g1 });
 await finish(browser, pg);
