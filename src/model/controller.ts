@@ -2953,6 +2953,34 @@ export class ModelController {
   cutItems() { return splitSubs(this.last?.cutList ?? [], this.doc.subWelds); }
   /** Body and cut list rows picked with Ctrl+click beside `selected` (exam #12). */
   private treePicks = new Set<string>();
+  /** Rows that can be picked together: bodies and cut list items, or features. */
+  private multiKind(id: string | null) { return !id ? null : multiRow(id) ? "body" : this.store?.feature(id) ? "feature" : null; }
+  /** The sketch Esc has told about its changes: once is enough, Esc is pressed by habit. */
+  private escTold: Mode | null = null;
+
+  /** Suppresses or unsuppresses several features in one undo step. */
+  private suppressMany(ids: string[], on: boolean) {
+    if (ids.some(id => this.isFrozen(id))) { this.frozenToast(); return; }
+    let along: string[] = [];
+    this.store!.change(on ? "Suppress features" : "Unsuppress features", d => { along = ids.flatMap(id => setSuppressed(d, id, on)); });
+    const names = new Set(ids.map(id => this.store!.feature(id)?.name));
+    along = [...new Set(along)].filter(n => !names.has(n));
+    if (along.length) toast(t(on ? "Also suppressed: {list}." : "Also unsuppressed: {list}.", { list: along.map(featureLabel).join(", ") }));
+  }
+  private folderMany(ids: string[]) {
+    this.store!.change("Add to new folder", d => {
+      const fs = d.folders ?? (d.folders = []);
+      for (const g of fs) g.ids = g.ids.filter(x => !ids.includes(x));
+      let n = 1;
+      while (fs.some(g => g.name === `Folder${n}`)) n++;
+      fs.push({ id: uid("fd"), name: `Folder${n}`, ids: d.features.map(f => f.id).filter(x => ids.includes(x)) });
+    });
+  }
+  /** The picked feature rows in tree order (the selected one alone when none are picked beside it). */
+  private pickedFeatures(): string[] {
+    const ids = new Set([this.selected, ...this.treePicks]);
+    return this.doc.features.map(f => f.id).filter(x => ids.has(x));
+  }
   /** The bodies a cut list row, body row or sub-weldment row stands for (only bodies the cut list knows). */
   private cutBodies(id: string): string[] {
     const known = new Set((this.last?.cutList ?? []).flatMap(c => c.bodies));
@@ -3552,6 +3580,20 @@ export class ModelController {
     if (along.length) toast(t(!was ? "Also suppressed: {list}." : "Also unsuppressed: {list}.", { list: along.map(featureLabel).join(", ") }));
   }
 
+  /** Deletes several features (and what uses them, after asking) in one undo step. */
+  private async deleteMany(ids: string[]) {
+    if (ids.length < 2) { if (ids[0]) await this.deleteFeature(ids[0]); return; }
+    if (ids.some(id => this.isFrozen(id))) { this.frozenToast(); return; }
+    const gone = new Set(ids), deps = [...new Map(ids.flatMap(id => dependants(this.doc, id)).filter(x => !gone.has(x.id)).map(x => [x.id, x])).values()];
+    if (deps.length && !(await confirmModal(
+      t("The {n} features are used by {list}. Delete them too?", { n: ids.length, list: deps.map(x => featureLabel(x.name)).join(", ") }),
+      t("Delete"), t("Delete features")))) return;
+    for (const x of deps) gone.add(x.id);
+    this.selected = null;
+    this.treePicks.clear();
+    this.store!.change("Delete features", d => { d.features = d.features.filter(x => !gone.has(x.id)); d.rollback = null; });
+  }
+
   async deleteFeature(id: string) {
     const f = this.store?.feature(id);
     if (!f) return;
@@ -3859,9 +3901,11 @@ export class ModelController {
       if (!plane) { toast(t("Select a plane or a flat face to paste on."), true); return; }
       if (this.copyFeature(id, true)) this.pasteFeature(plane);
     }, true);
-    vp.addEventListener("pointerdown", () => {
+    vp.addEventListener("pointerdown", e => {
+      // Middle button as in other CAD apps: with Ctrl it pans (the controls pan a rotate button held with Ctrl), with Shift it zooms.
       const mb = this.host.viewer.controls.mouseButtons;
-      mb.MIDDLE = this.mode.kind === "sketch" || getPref("middle") === "rotate" ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+      if (e.button === 1 && e.shiftKey && e.target === this.host.viewer.renderer.domElement) { e.stopPropagation(); e.preventDefault(); this.host.viewer.dragZoom(e.clientY, 1); return; }
+      mb.MIDDLE = e.ctrlKey || e.metaKey || this.mode.kind === "sketch" || getPref("middle") === "rotate" ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
     }, true);
     vp.addEventListener("pointerdown", e => {
       if (!onCanvas(e)) return;
@@ -4058,7 +4102,8 @@ export class ModelController {
     if (mod && k === "s") { stop(); void this.save(e.shiftKey); return; }
     if (mod && !e.shiftKey && k === "z") { stop(); this.undo(); return; }
     if (mod && (k === "y" || (e.shiftKey && k === "z"))) { stop(); this.redo(); return; }
-    if (mod && k === "b") { stop(); this.forceRebuild(false); return; }
+    // In a sketch Ctrl+B keeps it and leaves, as in other CAD apps.
+    if (mod && k === "b") { stop(); if (this.mode.kind === "sketch") this.ok(); else this.forceRebuild(false); return; }
     if (mod && k === "k" && !e.shiftKey && !e.altKey) { stop(); this.commandSearch(); return; }
     if (mod && k === "q") { stop(); this.forceRebuild(true); return; }
     // Copy and paste features (FR-HIS-014): Ctrl+C on a tree row, Ctrl+V with a plane or flat face selected.
@@ -4090,6 +4135,7 @@ export class ModelController {
     if (k === "s" && !e.shiftKey && (m.kind === "sketch" || m.kind === "none")) { stop(); this.showShortcutBar(); return; }
     if (m.kind === "sketch") {
       if (k === "enter" && m.editor.tool === "convert" && m.editor.converting?.items.length) { stop(); m.editor.convertOk(); this.renderBar(); this.renderPanel(); return; }
+      if (k === "enter" && m.editor.pattern) { stop(); m.editor.patternOk(); this.renderPanel(); return; }
       if (k === "enter") { stop(); this.ok(); return; }
       // K: Add relation (FR-UI-054): the relations valid for the selection in a menu at the cursor.
       if (k === "k" && !e.shiftKey) { stop(); this.relationMenu(); return; }
@@ -4097,7 +4143,7 @@ export class ModelController {
       if (m.editor.key(e)) { stop(); this.renderBar(); this.renderPanel(); return; }
       // Esc with nothing left to clear leaves an unchanged sketch; a changed one stays open (✕ discards), so a stray Esc
       // followed by Enter can't throw the sketch away (exam bug 44).
-      if (k === "escape") { stop(); if (JSON.stringify(this.doc) === m.entry) void this.cancel(); else toast(t("The sketch has changes: ✓ keeps them, ✕ discards them.")); }
+      if (k === "escape") { stop(); if (JSON.stringify(this.doc) === m.entry) void this.cancel(); else if (this.escTold !== m) { this.escTold = m; toast(t("The sketch has changes: ✓ keeps them, ✕ discards them.")); } }
       return;
     }
     if (m.kind === "feature" && m.draft.type === "sketch3d") {
@@ -4121,7 +4167,7 @@ export class ModelController {
     // Shift+C folds the whole tree (FR-HIS-013).
     if (k === "c" && e.shiftKey && m.kind === "none") { stop(); this.collapseAll(); return; }
     const feat = this.selected ? this.store.feature(this.selected) : undefined;
-    if ((k === "delete" || k === "backspace") && feat && inTree) { stop(); void this.deleteFeature(feat.id); }
+    if ((k === "delete" || k === "backspace") && feat && inTree) { stop(); void this.deleteMany(this.pickedFeatures()); }
     // Delete on a body or folder row does what its menu's Delete does (it did nothing).
     else if ((k === "delete" || k === "backspace") && inTree && m.kind === "none" && this.selected?.startsWith("body:")) { stop(); this.deleteBody(this.selected.slice(5)); }
     else if ((k === "delete" || k === "backspace") && inTree && m.kind === "none" && this.selected?.startsWith("folder:") && this.selected !== "folder:bodies" && this.selected !== "folder:cutlist") { stop(); this.deleteFolder(this.selected.slice(7)); }
@@ -5078,6 +5124,18 @@ export class ModelController {
     return true;
   }
 
+  /** Selects a set of edges (added to what is selected already), as Ctrl+clicking each would. */
+  private pickEdgeSet(edges: EdgeInfo[]) {
+    const m = this.multi ??= { faces: [], edges: [] };
+    for (const ed of edges) if (!m.edges.includes(ed)) m.edges.push(ed);
+    this.pushFace = null;
+    this.hideShortcutBar();
+    this.host.clearPick();
+    this.drawDecor();
+    const st = document.getElementById("st-hint");
+    if (st) st.textContent = t("{n} selected: Ctrl+click adds or removes, Esc clears", { n: m.edges.length + m.faces.length });
+  }
+
   /** A box being dragged for box selection (FR-SEL-008). */
   private boxDrag: SelDrag | null = null;
 
@@ -5339,6 +5397,16 @@ export class ModelController {
     if (study.length) items.push(...study, null);
     const other = this.otherRow(e);
     if (other.length) items.push(...other, null);
+    if (hit.edge && this.host.viewer.parts[0]) {
+      // More edges from this one, for the next command (Fillet, Chamfer).
+      const data = this.host.viewer.parts[0].data, ed = hit.edge, over = this.host.faceAt(e.clientX, e.clientY)?.faceId;
+      // The loop of the face the pointer is on.
+      const face = over != null && ed.faces.includes(over) ? over : edgeLoop(data.edges, ed, ed.faces[0]).length > 1 ? ed.faces[0] : ed.faces[1];
+      const chain = tangentChain(data.edges, ed), loop = edgeLoop(data.edges, ed, face);
+      if (chain.length > 1) items.push([t("Select tangency"), () => this.pickEdgeSet(chain)]);
+      if (loop.length > 1) items.push([t("Select loop"), () => this.pickEdgeSet(loop)]);
+      if (chain.length > 1 || loop.length > 1) items.push(null);
+    }
     if (f) {
       const sk = "sketch" in f && typeof f.sketch === "string" ? this.store.feature(f.sketch) : undefined;
       items.push([t("Edit feature"), () => this.editFeature(f.id)]);
@@ -8348,7 +8416,7 @@ export class ModelController {
         if (g.length === 1) return btn(`sk:${id}`, l, ti, tool === id);
         return `<span class="mc-fly">${btn(`sk:${id}`, l, ti, tool === id)}<button class="mc-caret" data-fly="${g[0]}" aria-haspopup="menu" title="${esc(t("More tools like this"))}" aria-label="${esc(t("More tools like this"))}: ${esc(l)}">▾</button></span>`;
       }).join("")}</div>`
-        + `<div class="mc-sep"></div><div class="mc-g">${btn("cons", t("Construction"), t("Construction geometry (Q): turns the selected curves into dashed construction lines or back; with nothing selected, the curves you draw next are construction lines"), m.editor.forCons)}${btn("skmirror", t("Mirror"), t("Mirror entities: select them and a line to mirror about, then click"))}${btn("skdynmirror", t("Dynamic mirror"), t("Dynamic mirror: select a line, click, then draw; each new entity is mirrored about it"), !!m.editor.dynMirror)}${btn("skdxf", t("DXF"), t("Import a DXF drawing into the sketch"))}${btn("skpic", t("Sketch Picture"), t("Sketch picture: an image on the sketch plane to trace over"))}${btn("skblock", t("Make Block"), t("Make block: the selected entities become one block you can insert again, move, turn and scale"))}${btn("skinsblk", t("Insert Block"), t("Insert block: another copy of a block of this part, or one saved to a file"))}${btn("sksec", t("Section"), t("Section view at the sketch plane: hides the material in front of it"), this.skSection)}</div>`
+        + `<div class="mc-sep"></div><div class="mc-g">${btn("cons", t("Construction"), t("Construction geometry (Q): turns the selected curves into dashed construction lines or back; with nothing selected, the curves you draw next are construction lines"), m.editor.forCons)}${btn("skmirror", t("Mirror"), t("Mirror entities about a line; select them first or after"))}${btn("skdynmirror", t("Dynamic mirror"), t("Dynamic mirror: select a line, click, then draw; each new entity is mirrored about it"), !!m.editor.dynMirror)}${btn("skdxf", t("DXF"), t("Import a DXF drawing into the sketch"))}${btn("skpic", t("Sketch Picture"), t("Sketch picture: an image on the sketch plane to trace over"))}${btn("skblock", t("Make Block"), t("Make block: the selected entities become one block you can insert again, move, turn and scale"))}${btn("skinsblk", t("Insert Block"), t("Insert block: another copy of a block of this part, or one saved to a file"))}${btn("sksec", t("Section"), t("Section view at the sketch plane: hides the material in front of it"), this.skSection)}</div>`
         + `<div class="mc-sep"></div><div class="mc-g">${btn("sklpat", t("Linear pattern"), t("Linear sketch pattern: select entities, then set count and spacing"))}${btn("skcpat", t("Circular pattern"), t("Circular sketch pattern: select entities (and a centre point), then set count and angle"))}${btn("skmove", t("Move"), t("Move or copy entities by a distance"))}${btn("skrot", t("Rotate"), t("Rotate entities about a point"))}${btn("skscale", t("Scale"), t("Scale entities about a point"))}${btn("skstretch", t("Stretch"), t("Stretch entities: select points or one end of a shape, then move them; lines ending there stretch"))}</div>`
         + `<div class="mc-sep"></div><div class="mc-g mc-keepg" role="group" aria-label="${esc(t("Features from this sketch"))}">${(["extrude", "cut", "revolve"] as const).map(id => { const [l, ti] = this.cmdInfo(id); return btn(id, l, ti); }).join("")}</div>`
         + `<div class="mc-sep"></div><div class="mc-g mc-keepg">${btn("exit", t("Exit sketch"), t("Exit sketch (Enter)"))}</div>`;
@@ -8961,7 +9029,8 @@ export class ModelController {
     const box = $("#mc-tree");
     this.renderRollNotice();
     if (!this.store) { box.innerHTML = ""; return; }
-    if (!multiRow(this.selected)) this.treePicks.clear();
+    const kind = this.multiKind(this.selected);
+    for (const x of [...this.treePicks]) if (!kind || this.multiKind(x) !== kind) this.treePicks.delete(x);
     const d = this.doc;
     const st = new Map((this.last?.statuses ?? []).map(s => [s.id, s]));
     const m = this.mode;
@@ -9105,8 +9174,17 @@ export class ModelController {
       r.addEventListener("click", e => {
         const a = (e.target as HTMLElement).closest<HTMLElement>("[data-a]")?.dataset.a;
         // Ctrl+click picks several bodies or cut list items, so the menu's Hide, Material… and sub-weldment act on all (exam #12).
-        if (!a && multiRow(id) && this.mode.kind === "none") {
-          if ((e.ctrlKey || e.metaKey) && multiRow(this.selected)) {
+        const kind = !a && this.mode.kind === "none" ? this.multiKind(id) : null;
+        if (kind) {
+          // Shift+click takes every row from the selected one to this one.
+          if (e.shiftKey && this.selected && this.multiKind(this.selected) === kind) {
+            const ids = [...box.querySelectorAll<HTMLElement>(".ft-row")].map(x => x.dataset.id!), i = ids.indexOf(this.selected), j = ids.indexOf(id);
+            if (i >= 0 && j >= 0) {
+              this.treePicks = new Set(ids.slice(Math.min(i, j), Math.max(i, j) + 1).filter(x => x !== this.selected && this.multiKind(x) === kind));
+              this.renderTree(); this.drawDecor(); return;
+            }
+          }
+          if ((e.ctrlKey || e.metaKey) && this.multiKind(this.selected) === kind) {
             if (id === this.selected) { const nx = [...this.treePicks][0]; if (nx) { this.treePicks.delete(nx); this.selected = nx; } }
             else if (this.treePicks.has(id)) this.treePicks.delete(id); else this.treePicks.add(id);
             this.renderTree(); this.drawDecor(); return;
@@ -9310,6 +9388,16 @@ export class ModelController {
     if (id === "part" || id === "material") items.push([t("Properties…"), () => this.editProps()]);
     // Rows picked together (Ctrl+click): the menu acts on all of them.
     const rows = this.treePicks.size && (id === this.selected || this.treePicks.has(id)) ? [this.selected!, ...this.treePicks] : [id];
+    if (rows.length > 1 && f) {
+      const ids = this.pickedFeatures(), on = ids.some(x => !this.store!.feature(x)?.suppressed);
+      this.showMenu([
+        [on ? t("Suppress {n} features", { n: ids.length }) : t("Unsuppress {n} features", { n: ids.length }), () => this.suppressMany(ids, on)],
+        [t("Add to new folder"), () => this.folderMany(ids)],
+        null,
+        [t("Delete {n} features", { n: ids.length }), () => void this.deleteMany(ids)],
+      ], x, y, () => $("#mc-tree").querySelector<HTMLElement>(".ft-row.sel")?.focus());
+      return;
+    }
     if (rows.length > 1) {
       const keys = [...new Set(rows.flatMap(r => r.startsWith("body:") ? [r.slice(5)] : this.cutBodies(r)))];
       if (keys.length) {
@@ -11718,7 +11806,12 @@ export class ModelController {
     const chkP = (k: string, on: boolean, label: string) => `<label class="chk pm-chk"><input type="checkbox" data-p="${k}"${on ? " checked" : ""} />${esc(label)}</label>`;
     const centre = (c: [number, number]) => len("cx", t("Centre X"), c[0]) + len("cy", t("Centre Y"), c[1]);
     const opts = (copy: boolean, keep: boolean) => group(t("Options"), chkP("copy", copy, t("Copy")) + (copy ? "" : chkP("keep", keep, t("Keep relations"))));
-    const body = p.kind === "linear"
+    const n = ed.patternCount(), got = n ? t("{n} picked", { n }) : t("None");
+    const box = (focus: "items" | "axis", label: string, value: string, on: boolean) => `<div class="pm-field"><span>${esc(label)}</span><button class="pm-box${on ? " focus" : ""}" data-pf="${focus}" aria-label="${esc(label)}: ${esc(value)}" aria-pressed="${on}">${esc(value)}</button></div>`;
+    const picks = p.kind === "mirror"
+      ? group(t("Selection"), (p.dyn ? "" : box("items", t("Entities to mirror"), got, p.focus === "items")) + box("axis", t("Mirror about"), p.axis ? t("Line picked") : t("None"), p.focus === "axis"))
+      : `<p class="pm-field"><span>${esc(t(p.kind === "stretch" ? "Points to move" : "Entities"))}</span><span data-v="pcount">${esc(got)}</span></p>`;
+    const body = p.kind === "mirror" ? "" : p.kind === "linear"
       ? group(t("Direction 1"), len("d", t("Spacing"), p.d) + cnt("n", t("Instances"), p.n) + ang("angle", t("Angle"), p.angle))
         + group(t("Direction 2"), len("d2", t("Spacing"), p.d2) + cnt("n2", t("Instances"), p.n2) + ang("angle2", t("Angle"), p.angle2))
       : p.kind === "circular" ? group(t("Parameters"), centre(p.c) + cnt("n", t("Instances"), p.n) + ang("total", t("Total angle"), p.total) + chkP("equal", p.equal, t("Equal spacing")))
@@ -11726,13 +11819,14 @@ export class ModelController {
       : p.kind === "stretch" ? group(t("Parameters"), len("dx", t("Delta X"), p.dx) + len("dy", t("Delta Y"), p.dy))
       : p.kind === "rotate" ? group(t("Parameters"), centre(p.c) + ang("angle", t("Angle"), p.angle)) + opts(p.copy, p.keep)
       : group(t("Parameters"), centre(p.c) + `<label class="pm-field"><span>${esc(t("Scale factor"))}</span><input type="text" inputmode="decimal" class="pm-n" data-p="k" data-q="factor" value="${trimNum(p.k, 6)}" /></label>`) + opts(p.copy, p.keep);
-    const titles = { linear: "Linear sketch pattern", circular: "Circular sketch pattern", move: "Move entities", rotate: "Rotate entities", scale: "Scale entities", stretch: "Stretch entities" } as const;
+    const titles = { linear: "Linear sketch pattern", circular: "Circular sketch pattern", move: "Move entities", rotate: "Rotate entities", scale: "Scale entities", stretch: "Stretch entities", mirror: p.kind === "mirror" && p.dyn ? "Dynamic mirror" : "Mirror entities" } as const;
     const help = p.kind === "linear" || p.kind === "circular" ? "The green preview shows the instances. Copies keep equal relations to the selected entities."
+      : p.kind === "mirror" ? (p.dyn ? "Click the line; what you draw next gets its mirror image at once." : "Copies stay symmetric to the originals about the line.")
       : p.kind === "stretch" ? "The selected points move; lines and arcs ending on them stretch. Dimensions across the stretch take the new sizes."
       : "The green preview shows where the entities go.";
     pm.innerHTML = okHead(t(titles[p.kind]), { okKey: "pok", cancelKey: "pcancel" })
       + `<p class="pm-help muted">${esc(t(help))}</p>`
-      + body;
+      + picks + body;
     pm.querySelectorAll<HTMLInputElement>("[data-p]").forEach(inp => inp.addEventListener("change", () => {
       const k = inp.dataset.p!, q = inp.dataset.q;
       const pp = ed.pattern as unknown as Record<string, unknown> & { c?: [number, number] };
@@ -11753,7 +11847,8 @@ export class ModelController {
       } catch (err) { toast(t((err as Error).message), true); this.renderPanel(); return; }
       ed.render();
     }));
-    pm.querySelector("[data-a=pok]")!.addEventListener("click", () => { ed.applyPattern(); this.renderPanel(); });
+    pm.querySelectorAll<HTMLElement>("[data-pf]").forEach(b => b.addEventListener("click", () => { if (ed.pattern?.kind === "mirror") { ed.pattern.focus = b.dataset.pf as "items" | "axis"; ed.statusHint(); this.renderPanel(); } }));
+    pm.querySelector("[data-a=pok]")!.addEventListener("click", () => { ed.patternOk(); this.renderPanel(); });
     pm.querySelector("[data-a=pcancel]")!.addEventListener("click", () => { ed.cancelPattern(); this.renderPanel(); });
   }
 

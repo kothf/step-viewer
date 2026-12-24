@@ -2418,7 +2418,8 @@ function updateHint() {
     const pen = aiPanel?.drawing ? aiPanel.penHint() : "";
     if (pen) { st.innerHTML = `<b>${t("Draw on the model")}</b>: ${esc(pen)} · ${t("Esc to end")}`; return; }
     const probe = sim.probeHint();
-    st.innerHTML = !viewer.parts.length ? "" : probe ? `<b>${t("Probe")}</b>: ${probe} · ${t("Esc to end")}` : thermal.active() && !state.selection
+    // A sketch has its own prompt at the top of the view, and its clicks do not measure.
+    st.innerHTML = !viewer.parts.length || $("#app").classList.contains("sketching") ? "" : probe ? `<b>${t("Probe")}</b>: ${probe} · ${t("Esc to end")}` : thermal.active() && !state.selection
       ? `<b>${t("Thermal map")}</b>: ${t("hover a part for its temperature; double-click it to show it alone")} · ${t("a click measures as usual")}`
       : state.selection && !state.livePair
       ? `<b>${t("Smart measure")}</b>: ${t("click a second point, edge or face to measure between them")} · ${t("Esc to clear")}`
@@ -3362,6 +3363,7 @@ const showLeftTab = bindTabs($("#left-tabs"), tab => { $$(".tab").forEach(t => t
  * The viewer's Explode page goes too in an assembly: the assembly has its own Explode command and saved exploded views,
  * and the page's drag gizmo moved parts without telling the assembly.
  */
+let hintSketching = false;
 function syncDocTabs() {
   const app = $("#app"), isAsm = app.classList.contains("asm"), own = isAsm || app.classList.contains("model");
   hintFitsView(app.classList.contains("gerber"));
@@ -3370,6 +3372,7 @@ function syncDocTabs() {
     tree.hidden = own;
     if (own && tree.classList.contains("on")) showLeftTab(isAsm ? "asm" : "features");
   }
+  if (app.classList.contains("sketching") !== hintSketching) { hintSketching = !hintSketching; updateHint(); }
   const xp = $("#rt-explode");
   if (xp.hidden !== isAsm) {
     xp.hidden = isAsm;

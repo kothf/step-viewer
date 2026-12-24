@@ -24468,6 +24468,57 @@ return res.maxDisplacement;`);
       `sketch in context: another part's hole centre is caught on a turned view and its edge is picked where it is (${JSON.stringify({ hover, placed, edge, errs: errs.slice(0, 3) })})`);
     await ctx.close();
   }
+  // --- cad habits (1.1039.0): press-drag-release draws, Mirror starts with nothing selected and Enter applies it, middle button with Ctrl and Shift, Ctrl+drag copies a component ---
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const hp = await ctx.newPage();
+    const errs = [];
+    hp.on("pageerror", e => errs.push(e.message));
+    await hp.goto(`${origin}/index.html?debug`);
+    await hp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await hp.goto(`${origin}/index.html?debug`);
+    await hp.waitForFunction(() => window.__sv);
+    const drag = async (a, b, button = "left", mod = null) => {
+      if (mod) await hp.keyboard.down(mod);
+      await hp.mouse.move(...a); await hp.mouse.down({ button });
+      for (let i = 1; i <= 5; i++) { await hp.mouse.move(a[0] + (b[0] - a[0]) * i / 5, a[1] + (b[1] - a[1]) * i / 5); await hp.waitForTimeout(30); }
+      await hp.mouse.up({ button }); if (mod) await hp.keyboard.up(mod);
+      await hp.waitForTimeout(400);
+    };
+    const scr = p => hp.evaluate(p => { const v = window.__sv.viewer, q = new v.camera.position.constructor(...p).project(v.camera), r = v.renderer.domElement.getBoundingClientRect(); return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height]; }, p);
+    await hp.click("#empty-new"); await hp.waitForTimeout(800);
+    await hp.evaluate(() => window.__sv.modeller.createSketch({ std: "XY" }));
+    await hp.waitForFunction(() => window.__sv.modeller.mode.kind === "sketch" && !window.__sv.viewer.animating, null, { timeout: 60000 });
+    await hp.waitForTimeout(500);
+    const ents = () => hp.evaluate(() => window.__sv.modeller.mode.editor?.sk.ents.filter(x => x.t !== "point").map(x => x.t).join());
+    await hp.keyboard.press("l"); await drag(await scr([0, -20, 0]), await scr([0, 20, 0]));
+    await hp.keyboard.press("c"); await drag(await scr([20, 5, 0]), await scr([27, 5, 0]));
+    await hp.keyboard.press("Escape"); await hp.keyboard.press("Escape"); await hp.waitForTimeout(200);
+    const drawn = await ents();
+    await hp.mouse.click(...(await scr([-30, -25, 0]))); await hp.waitForTimeout(150);
+    await runCmd(hp, "Mirror"); await hp.waitForTimeout(150);
+    await hp.mouse.click(...(await scr([27, 5, 0]))); await hp.waitForTimeout(150);
+    await hp.keyboard.press("Enter"); await hp.waitForTimeout(100);
+    await hp.mouse.click(...(await scr([0, 14, 0]))); await hp.waitForTimeout(150);
+    await hp.keyboard.press("Enter"); await hp.waitForTimeout(300);
+    const mirrored = { ents: await ents(), mode: await hp.evaluate(() => window.__sv.modeller.mode.kind) };
+    check(drawn === "line,circle" && mirrored.ents === "line,circle,circle" && mirrored.mode === "sketch" && !errs.length,
+      `cad habits: a press-drag-release draws a line and a circle; Mirror started first takes the circle, then the line, and Enter keeps the sketch open (${JSON.stringify({ drawn, mirrored, errs: errs.slice(0, 3) })})`);
+    await hp.goto(`${origin}/index.html?debug&asm`);
+    await hp.waitForFunction(() => window.__sv);
+    await hp.setInputFiles("#file-input", resolve("tests/fixtures/ai/two-blocks.mcadasm"));
+    await hp.waitForFunction(() => window.__sv.asm.doc && !window.__sv.asm.building && window.__sv.viewer.parts.length === 3 && !window.__sv.viewer.animating, null, { timeout: 90000 });
+    await hp.waitForTimeout(500);
+    const cam = () => hp.evaluate(() => { const v = window.__sv.viewer, d = v.camera.position.clone().sub(v.controls.target).normalize(); return { d: d.toArray(), h: v.getView().h, n: window.__sv.asm.doc.components.length }; });
+    const same = (a, b) => Math.hypot(...a.d.map((x, i) => x - b.d[i])) < 1e-6;
+    const k0 = await cam(); await drag([560, 700], [560, 760], "middle", "Control"); const k1 = await cam(); await drag([560, 700], [560, 760], "middle", "Shift"); const k2 = await cam(); await drag([560, 700], [560, 760], "middle"); const k3 = await cam();
+    const at = await scr([5, 0, 10]); await drag(at, [at[0] - 120, at[1] + 60], "left", "Control");
+    await hp.waitForFunction(() => window.__sv.asm.doc.components.length === 4, null, { timeout: 5000 }).catch(() => {});
+    const k4 = await cam();
+    check(same(k0, k1) && same(k1, k2) && k2.h > k1.h * 1.2 && !same(k2, k3) && k4.n === 4 && !errs.length,
+      `cad habits: the middle button pans with Ctrl, zooms with Shift and turns the view alone; Ctrl+drag copies a component (${JSON.stringify({ zoom: k2.h / k1.h, comps: k4.n, errs: errs.slice(0, 3) })})`);
+    await ctx.close();
+  }
   // --- Component colour (1.1030.0): the colour field is on the page and laid out when it opens, the component's colour covers the part's ---
   if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
