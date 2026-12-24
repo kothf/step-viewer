@@ -205,7 +205,7 @@ if (want(3)) {
   await (await find(pg, "WT3", "Insert component", '#asm-tools [data-ac="insert"]')).click();
   await pg.waitForTimeout(500);
   await step(pg, "WT3", 4, "Insert component: are the open parts offered?");
-  await pg.getByText(/^Open document: Part2/).first().click({ timeout: 4000 }).catch(async () => { misses.push("WT3: Part2 not offered by name"); await pg.getByText(/^Open document:/).first().click(); });
+  await pg.locator('#asm-menu [data-doc*="Part2"]').first().click({ timeout: 4000 }).catch(async () => { misses.push("WT3: Part2 not offered by name"); await pg.locator("#asm-menu [data-doc]:not([aria-disabled])").first().click(); });
   await pg.waitForTimeout(800);
   const vp = await pg.$eval("#viewport", e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
   await step(pg, "WT3", 5, "a part picked: does it say to click where it goes?");
@@ -214,7 +214,7 @@ if (want(3)) {
   await step(pg, "WT3", 6, "first component placed: is it fixed, and does that show?");
   await (await find(pg, "WT3", "Insert component", '#asm-tools [data-ac="insert"]')).click();
   await pg.waitForTimeout(500);
-  await pg.getByText(/^Open document: Part1/).first().click({ timeout: 4000 }).catch(async () => { misses.push("WT3: Part1 not offered by name"); await pg.getByText(/^Open document:/).nth(1).click(); });
+  await pg.locator('#asm-menu [data-doc*="Part1"]').first().click({ timeout: 4000 }).catch(async () => { misses.push("WT3: Part1 not offered by name"); await pg.locator("#asm-menu [data-doc]:not([aria-disabled])").nth(1).click(); });
   await pg.waitForTimeout(800);
   await clickAt(pg, [vp[0] - 260, vp[1] - 120]);
   await pg.waitForFunction(() => window.__sv.asm.doc.components.length >= 2, null, { timeout: 20000 }); await pg.waitForTimeout(1500); await idle(pg);

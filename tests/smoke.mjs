@@ -15747,7 +15747,7 @@ try {
     const offered = await dp.evaluate(() => [...document.querySelectorAll("#asm-menu button")].map(b => b.textContent));
     await dp.click("#asm-menu button >> nth=0");
     await dp.waitForFunction(() => window.__sv.asm.doc.components.length === 2);
-    check(offered.join("|") === "Open document: Part1.mcadprt|Browse…", `tabs: Insert component lists the parts open in other tabs (${offered.join(" | ")})`);
+    check(offered.join("|") === "Part1.mcadprt|Browse…", `tabs: Insert component lists the parts open in other tabs (${offered.join(" | ")})`);
     // A drawing opens in its own tab over the assembly; the assembly tab brings the 3D view back.
     await dp.click("#new-more"); await dp.click("#new-drawing");
     await dp.waitForFunction(() => document.querySelector("#app").classList.contains("drawing") && document.querySelectorAll("#doc-tabs .dt").length === 3, null, { timeout: 90000 });
@@ -23762,6 +23762,24 @@ return res.maxDisplacement;`);
   // 1.940: the Assistant (docs/FRS-ai.md AI1) with a stand-in OpenAI-compatible model: the reply's macro makes the
   // bracket in a new part, a Parameters edit rebuilds it with no request, Keep leaves one "AI: …" undo step.
   if (inShard(3)) {
+    // 1.1033: with no provider set up the request box still takes text; Enter keeps it and says what is missing.
+    {
+      const c0 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const p0 = await c0.newPage();
+      p0.on("pageerror", e => errors.push(e.message));
+      await p0.goto(`${origin}/index.html?debug`);
+      await p0.waitForFunction(() => window.__sv);
+      await p0.keyboard.press("Control+i");
+      await p0.waitForSelector("#rp-ai.on .ai-setup");
+      await p0.click("#ai-q");
+      await p0.keyboard.type("a plate");
+      await p0.keyboard.press("Enter");
+      await p0.waitForSelector("#ai-unsent");
+      await p0.keyboard.type(" 5 mm");
+      const r = await p0.evaluate(() => ({ q: document.querySelector("#ai-q").value, why: document.querySelector("#ai-unsent").textContent, setup: !!document.querySelector(".ai-unsent [data-ai=settings]") }));
+      check(r.q === "a plate 5 mm" && /Not sent yet.*Choose a provider/.test(r.why) && r.setup, `1.1033: the Assistant's box takes text before the set-up and keeps it (${JSON.stringify(r)})`);
+      await c0.close();
+    }
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const ap = await ctx.newPage();
     ap.on("pageerror", e => errors.push(e.message));
@@ -23787,7 +23805,7 @@ return res.maxDisplacement;`);
     await ap.waitForFunction(() => window.__sv);
     const dot = await ap.getAttribute("#ai-btn", "data-state");
     await ap.keyboard.press("Control+i");
-    await ap.waitForSelector("#rp-ai.on #ai-q:not([disabled])");
+    await ap.waitForSelector("#rp-ai.on #ai-q");
     await ap.fill("#ai-q", "an L bracket 60 x 40 mm, 4 mm thick, upright 30 mm high, two 5.5 mm holes");
     await ap.press("#ai-q", "Enter");
     await ap.waitForSelector(".ai-review", { timeout: 120000 });
@@ -24376,6 +24394,53 @@ return res.maxDisplacement;`);
       `file safety 1.1017: a cut file and a failed save say so plainly, closing with unsaved work asks and keeps it, a drawing saves in place (${JSON.stringify({ cut, failed, close, drw, downloads, errs: errs.slice(0, 3) })})`);
     await ctx.close();
   }
+  // Catching another component's hole while sketching in context, on a turned view (fan-cover.mcadasm).
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const cp = await ctx.newPage();
+    const errs = [];
+    cp.on("pageerror", e => errs.push(e.message));
+    await cp.goto(`${origin}/index.html?debug`);
+    await cp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.setItem("mc:ctxLook", "solid"); });
+    await cp.goto(`${origin}/index.html?debug`);
+    await cp.waitForFunction(() => window.__sv);
+    await cp.setInputFiles("#file-input", resolve("tests/fixtures/ai/fan-cover.mcadasm"));
+    await cp.waitForFunction(() => window.__sv.asm.doc && !window.__sv.asm.building && window.__sv.viewer.parts.length === 3, null, { timeout: 90000 });
+    await cp.locator("#asm-tree .ft-row").filter({ hasText: /\) Cover/ }).first().click({ button: "right" });
+    await cp.locator(".mc-menu button").filter({ hasText: "Edit in context" }).first().click();
+    await cp.waitForFunction(() => document.querySelector("#mc-ret .mc-ctxlook") && window.__sv.model.last()?.data, null, { timeout: 90000 });
+    await cp.evaluate(() => { const m = window.__sv.modeller, d = window.__sv.model.last(), i = d.data.faces.findIndex(f => f.type === "plane" && f.normal[2] > 0.9); return m.createSketch({ face: { name: d.faceNames[i], hint: d.data.faces[i].centroid } }); });
+    await cp.waitForFunction(() => window.__sv.modeller.mode.kind === "sketch" && !window.__sv.viewer.animating, null, { timeout: 60000 });
+    await cp.waitForTimeout(600);
+    await cp.mouse.move(700, 620); await cp.mouse.down({ button: "middle" }); await cp.mouse.move(730, 595, { steps: 3 }); await cp.mouse.move(760, 570, { steps: 3 }); await cp.mouse.up({ button: "middle" });
+    await cp.waitForTimeout(500);
+    const scr = p => cp.evaluate(p => { const v = window.__sv.viewer, q = new v.camera.position.constructor(...p).project(v.camera), r = v.renderer.domElement.getBoundingClientRect(); return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height]; }, p);
+    const state = () => cp.evaluate(() => { const e = window.__sv.modeller.mode.editor, s = e.sk, used = new Set(s.ents.flatMap(x => [x.a, x.b, x.c]).filter(Boolean)); return { free: s.ents.filter(x => x.t === "point" && !x.ref && !used.has(x.id)).map(x => [x.x, x.y].map(v => Math.round(v * 1e6) / 1e6)), ctx: s.rels.filter(r => r.ext?.ctx).length, dof: e.info.dof, lit: e.litCount, says: document.querySelector("#mc-status").textContent, head: document.querySelector(".pm-entprops h4")?.textContent ?? "" }; });
+    // the turn glides on after the button is up: wait until the view stands still
+    for (let was = "", i = 0; i < 40; i++) { const now = (await scr([-35, -35, -11])).map(v => v.toFixed(2)).join(); if (now === was) break; was = now; await cp.waitForTimeout(250); }
+    const c = await scr([-35, -35, -11]), rim = await scr([-35, -37, -11]);
+    await cp.click('#mc-tools [data-c="sk:point"]');
+    await cp.mouse.move(c[0] - 3, c[1] - 2); await cp.mouse.move(c[0], c[1]); await cp.waitForTimeout(150);
+    const hover = await state();
+    await cp.mouse.click(c[0], c[1]); await cp.waitForTimeout(200);
+    const placed = await state();
+    await cp.keyboard.press("Escape"); await cp.keyboard.press("Control+z"); await cp.waitForTimeout(300);
+    await cp.mouse.move(rim[0], rim[1] + 3); await cp.mouse.click(rim[0], rim[1] + 3); await cp.waitForTimeout(200);
+    const edge = await state();
+    // the lug's hole is tilted 30° to the sketch: its centre is held by itself (no circle to copy)
+    await cp.keyboard.press("Control+z"); await cp.waitForTimeout(300);
+    const top = [20, -56 - 4 * Math.sin(Math.PI / 6), 8 + 4 * Math.cos(Math.PI / 6) - 20], tc = await scr(top);
+    await cp.click('#mc-tools [data-c="sk:point"]');
+    await cp.mouse.move(tc[0] - 3, tc[1] - 2); await cp.mouse.move(tc[0], tc[1]); await cp.waitForTimeout(150);
+    await cp.mouse.click(tc[0], tc[1]); await cp.waitForTimeout(200);
+    const tilted = await state();
+    check(tilted.free.length === 1 && Math.hypot(tilted.free[0][0] - 20, tilted.free[0][1] + 58) < 1e-4 && tilted.ctx === 1 && tilted.dof === 0 && /Centre point · Lug/.test(tilted.says),
+      `sketch in context: the centre of a hole tilted to the sketch plane is caught (${JSON.stringify(tilted)})`);
+    check(hover.lit === 1 && /Centre point · Fan · x -35, y -35/.test(hover.says) && placed.free.join() === "-35,-35" && placed.ctx === 1 && placed.dof === 0
+      && edge.free.length === 0 && edge.ctx === 1 && edge.head === "Edge of Fan" && !errs.length,
+      `sketch in context: another part's hole centre is caught on a turned view and its edge is picked where it is (${JSON.stringify({ hover, placed, edge, errs: errs.slice(0, 3) })})`);
+    await ctx.close();
+  }
   // --- Component colour (1.1030.0): the colour field is on the page and laid out when it opens, the component's colour covers the part's ---
   if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -24419,6 +24484,19 @@ return res.maxDisplacement;`);
     await cp.click('#asm-quick [data-ac="undo"]');
     await cp.waitForFunction(() => window.__sv.viewer.parts[1].material.color.getHexString() === "339933", null, { timeout: 30000 }).catch(() => {});
     const back = await look();
+    // the part's body, feature and face colours show on its components; the coloured component covers them (1.1034.0)
+    const looks = await cp.evaluate(async () => {
+      const a = window.__sv.asm, key = a.doc.components[0].part, feats = a.doc.parts[key].doc.features;
+      const ex = feats.find(f => f.type === "extrude").id;
+      a.change(d => { const p = d.parts[key].doc; p.bodies = { [ex]: { color: [1, 0, 0] } }; p.faceColors = { [`${ex}:end`]: [0, 0, 1] }; });
+      return ex;
+    });
+    await cp.waitForFunction(() => window.__sv.viewer.parts[1].data.colors, null, { timeout: 60000 }).catch(() => {});
+    const faces = await cp.evaluate(() => window.__sv.viewer.parts.slice(0, 2).map(p => p.data.colors && p.data.faces.map(f => [...p.data.colors.slice(3 * p.data.index[3 * f.triStart], 3 * p.data.index[3 * f.triStart] + 3)].join(","))));
+    check(!!looks && faces[0] === null && faces[1]?.length === 6 && faces[1].filter(c => c === "1,0,0").length === 5 && faces[1].filter(c => c === "0,0,1").length === 1,
+      `asm 1.1034: a part's body and face colours show on its components, a component's own colour covers them (${JSON.stringify(faces)})`);
+    await cp.click('#asm-quick [data-ac="undo"]');
+    await cp.waitForFunction(() => !window.__sv.viewer.parts[1].data.colors, null, { timeout: 60000 }).catch(() => {});
     // opened lightweight, the component is drawn in its own colour from the meshes kept in the file
     const saved = Buffer.from(await cp.evaluate(async () => [...await window.__sv.asm.bytes()]));
     await cp.goto(`${origin}/index.html?debug&nocache&light`);
@@ -24501,6 +24579,37 @@ return res.maxDisplacement;`);
     const part = await look();
     check(!start.header && start.top === 0 && !step.header && step.row && step.styles && !part.header && part.row && part.styles && !errs.length,
       `desktop row 1.1027: no header row in the desktop app; panels, Display and Assistant in the row of tabs, display styles over the model (${JSON.stringify({ start, step, part, errs })})`);
+    await ctx.close();
+  }
+
+  // ---------- insert open documents: a STEP file, a part and an assembly open in other tabs go into an assembly ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    const errs = [];
+    dp.on("pageerror", e => errs.push(e.message));
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    await dp.setInputFiles("#file-input", resolve("node_modules/occt-import-js/test/testfiles/simple-basic-cube/cube.stp"));
+    await dp.waitForFunction(() => window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    await dp.evaluate(() => void window.__sv.modeller.newPart("Blank"));
+    await dp.waitForFunction(() => document.querySelector("#app").classList.contains("model"), null, { timeout: 60000 });
+    await dp.click("#new-more"); await dp.click("#new-asm");
+    await dp.waitForFunction(() => document.querySelector("#app").classList.contains("asm"), null, { timeout: 60000 });
+    const rows = () => dp.$$eval("#asm-menu button", b => b.map(x => (x.getAttribute("aria-disabled") === "true" ? "-" : "+") + x.textContent));
+    await dp.click('#asm-tools [data-ac="insert"]');
+    const offered = await rows();
+    await dp.click("#asm-menu button >> nth=0");
+    await dp.waitForFunction(() => window.__sv.asm.doc.components.length === 1 && window.__sv.viewer.parts.length === 1, null, { timeout: 90000 });
+    const first = await dp.evaluate(() => window.__sv.asm.doc.components[0].name);
+    await dp.click("#new-more"); await dp.click("#new-asm");
+    await dp.waitForFunction(() => window.__sv.asm.doc?.components.length === 0, null, { timeout: 60000 });
+    await dp.click('#asm-tools [data-ac="insert"]');
+    await dp.click('#asm-menu button:has-text(".mcadasm")');
+    await dp.waitForFunction(() => window.__sv.asm.doc.components.length === 1 && window.__sv.viewer.parts.length === 1, null, { timeout: 90000 });
+    const sub = await dp.evaluate(() => Object.values(window.__sv.asm.doc.parts).some(p => p.asm));
+    check(offered.length === 3 && /^\+.*cube/i.test(offered[0]) && /^-.*Blank.*the part is empty/.test(offered[1]) && first.startsWith("cube") && sub && !errs.length,
+      `insert open documents: an open STEP file and an open assembly go in, an empty part is off with the reason (${JSON.stringify({ offered, first, sub, errs })})`);
     await ctx.close();
   }
 } catch (err) {

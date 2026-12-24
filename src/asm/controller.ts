@@ -55,6 +55,8 @@ import { folderPath, hashBytes, planLinks, type LinkFile } from "./links";
 import { fileIn, fsaDir, hasRefs, resolveRefs, findMoved, writeRefs, type RefBase, type ResolveResult } from "./refs";
 import { asmFolder, folderAccess, foldersOk, pickFolder, rememberAsmFolder } from "./folders";
 import { folderOf } from "../desktop";
+import { docRowHtml, docRows, type DocRow, type OpenDoc } from "../openDocs";
+import { askFile, askFiles } from "../pickFile";
 import { resultsName, resultsOf, stableJson, takeResults } from "../sim/resultsFile";
 import { MCMASTER, mcmasterPart, tagVendor, vendorOf } from "./vendor";
 import { pickMaterial } from "../materialPicker";
@@ -97,8 +99,8 @@ export interface AsmHost {
   leaveOthers(): void;
   /** An assembly was opened or made (document tabs). */
   opened?(label: string): void;
-  /** Parts open in other document tabs, for Insert component. */
-  openParts?(): { doc: PartDoc; fileName: string }[];
+  /** Parts, assemblies and models open in other document tabs, for Insert and Replace component. */
+  openDocs?(): OpenDoc[];
   /** Opens a part in the modeller (edit part in place); `back` is called with the edited part. */
   editPart?(doc: PartDoc, fileName: string, label: string, back: (doc: PartDoc) => void, ctx?: PartContext, handle?: FileSystemFileHandle, first?: PlaneRef): void;
   /** The part open in the modeller, if any (Make assembly from part). */
@@ -113,6 +115,10 @@ export interface AsmHost {
 const unit = (v: V3): V3 => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+/** A component's document: a part, or the assembly of a sub-assembly. */
+interface Source { pd: PartDoc; asm?: AsmDoc }
+type PopupItem = [string, () => void] | DocRow;
+const SOURCE_TYPES = `${PART_EXT},${ASM_EXT},.step,.stp,.iges,.igs,.brep`;
 const FOREIGN = /\.(step|stp|iges|igs|brep)$/i;
 const MATE_TYPES: MateType[] = ["coincident", "parallel", "perpendicular", "tangent", "concentric", "lock", "distance", "angle"];
 const STD_PLANE_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
@@ -188,7 +194,7 @@ export class AsmController {
   /** The last build's components and shown meshes: what Save keeps as the parts' display meshes. */
   /** Counts finished builds: part of the token that says a board-in-enclosure check is out of date. */
   private builtN = 0;
-  private lastBuilt: { comps: Component[]; parts: { id: string; data: PartData }[] } | null = null;
+  private lastBuilt: { comps: Component[]; parts: { id: string; data: PartData; partColors?: Float32Array }[] } | null = null;
   /** The display meshes the opened file kept, until a build of this document replaces them. */
   private filePreview: Uint8Array | null = null;
   /** The file's display meshes are on screen and no build has replaced them yet. */
@@ -930,7 +936,7 @@ export class AsmController {
           this.host.show(r.parts.map(p => p.data), tree, this.first && r.parts.length > 0);
           if (r.parts.length) this.first = false;
           this.previewShown = false;
-          this.lastBuilt = { comps: ex.doc.components, parts: r.parts.map(p => ({ id: p.id, data: p.data })) };
+          this.lastBuilt = { comps: ex.doc.components, parts: r.parts.map(p => ({ id: p.id, data: p.data, ...(p.partColors ? { partColors: p.partColors } : {}) })) };
           this.builtN++;
           this.applyOpacity();
           this.drawPicked();
@@ -3706,27 +3712,32 @@ export class AsmController {
   /** Insert component (FR-ASM-002): a part or a STEP/IGES/BREP model, embedded. */
   insertComponent(file?: File) {
     if (!this.doc) return;
-    const run = async (f: File) => {
-      const src = await this.readSource(f);
-      if (src) this.insertPart(src.pd, f.name, src.asm);
-    };
-    if (file) { void run(file); return; }
-    const browse = () => {
-      const inp = document.createElement("input");
-      inp.type = "file";
-      inp.accept = `${PART_EXT},${ASM_EXT},.step,.stp,.iges,.igs,.brep`;
-      inp.addEventListener("change", () => { const f = inp.files?.[0]; if (f) void run(f); });
-      inp.click();
-    };
-    // Parts open in other tabs come first, as a CAD app lists open documents (FR-DOC-003).
-    const open = this.host.openParts?.() ?? [];
-    const btn = document.querySelector<HTMLElement>('#asm-tools [data-ac="insert"]');
-    if (!open.length || !btn) { browse(); return; }
-    const r = btn.getBoundingClientRect();
+    const run = (src: Source, name: string) => this.insertPart(src.pd, name, src.asm);
+    if (file) { void this.readSource(file).then(src => { if (src) run(src, file.name); }); return; }
+    const r = document.querySelector<HTMLElement>('#asm-tools [data-ac="insert"]')?.getBoundingClientRect();
+    this.askSource(run, r?.width ? r.left : innerWidth / 2, r?.width ? r.bottom + 4 : innerHeight / 3);
+  }
+
+  /**
+   * Asks where a component comes from: the documents open in other tabs come first, as a CAD app lists them (FR-DOC-003),
+   * then a file. One that cannot go in stays in the list and says why. With nothing else open, the file dialog at once.
+   */
+  private askSource(run: (src: Source, name: string) => void, x: number, y: number) {
+    const browse = () => askFile(SOURCE_TYPES, f => void this.readSource(f).then(src => { if (src && this.doc) run(src, f.name); }));
+    const open = this.host.openDocs?.() ?? [];
+    if (!open.length) { browse(); return; }
+    const copy = <T,>(v: T) => JSON.parse(JSON.stringify(v)) as T;
     this.popup([
-      ...open.map(o => [t("Open document: {name}", { name: o.fileName }), () => this.insertPart(JSON.parse(JSON.stringify(o.doc)) as PartDoc, o.fileName)] as [string, () => void]),
+      ...docRows(open, o => o.part && !o.part.features.length ? "the part is empty"
+        : o.asm && !o.asm.components.length ? "the assembly is empty"
+        : o.asm && holdsAssembly(o.asm, this.doc!.id) ? "it contains this assembly" : "", o => {
+        if (o.part) run({ pd: copy(o.part) }, o.name);
+        else if (o.asm) run({ pd: newPart(o.asm.name), asm: copy(o.asm) }, o.name);
+        else if (o.data) void this.readSource(new File([o.data], o.name)).then(src => { if (src && this.doc) run(src, o.name); });
+      }),
+
       [t("Browse…"), browse],
-    ], r.left, r.bottom + 4);
+    ], x, y);
   }
 
   /** Adds a component of this part (or sub-assembly) document, named after its file. */
@@ -3799,7 +3810,7 @@ export class AsmController {
   }
 
   /** A file as a component source: a part, an assembly (sub-assembly) or a foreign model as an imported part. */
-  private async readSource(f: File): Promise<{ pd: PartDoc; asm?: AsmDoc } | null> {
+  private async readSource(f: File): Promise<Source | null> {
     try {
       const low = f.name.toLowerCase();
       if (low.endsWith(PART_EXT)) return { pd: await unpackPart(await f.arrayBuffer()) };
@@ -3838,16 +3849,19 @@ export class AsmController {
 
   /** Replace component (FR-ASM-008): another file in its place; mates find their faces by name where they can. */
   replaceComponent(id: string, file?: File) {
-    const run = async (f: File) => {
-      const src = await this.readSource(f);
-      if (!src || !this.doc) return;
-      const key = this.sourceKey(src.pd, src.asm, f.name), base = f.name.replace(/\.[^.]+$/, "") || src.pd.name;
+    const run = async (src: Source, file: string) => {
+      if (!this.doc) return;
+      const key = this.sourceKey(src.pd, src.asm, file), base = file.replace(/\.[^.]+$/, "") || src.pd.name;
       this.change(d => {
-        d.parts[key] ??= { name: base, file: f.name, doc: src.pd, ...(src.asm ? { asm: src.asm } : {}) };
+        d.parts[key] ??= { name: base, file, doc: src.pd, ...(src.asm ? { asm: src.asm } : {}) };
         const c = d.components.find(x => x.id === id);
         if (!c) return;
         c.part = key;
-        c.name = `${base}<${d.components.filter(x => x.part === key).length}>`;
+        // The next free number: the same file inserted before may be another part entry.
+        const used = new Set(d.components.filter(x => x !== c).map(x => x.name));
+        let n = 1;
+        while (used.has(`${base}<${n}>`)) n++;
+        c.name = `${base}<${n}>`;
         for (const k of Object.keys(d.parts)) if (!partUsed(d, k)) delete d.parts[k];
       });
       // The new part's faces are known once it is built: count the lost mates then, not against the old faces (exam #88).
@@ -3857,12 +3871,8 @@ export class AsmController {
       const lost = (this.doc.mates ?? []).filter(m => (m.a.comp === id || m.b.comp === id) && missing.includes(m.id)).length;
       if (lost) toast(t("{n} mate could not find its face on the new component.|{n} mates could not find their faces on the new component.", { n: lost }), "warn");
     };
-    if (file) { void run(file); return; }
-    const inp = document.createElement("input");
-    inp.type = "file";
-    inp.accept = `${PART_EXT},${ASM_EXT},.step,.stp,.iges,.igs,.brep`;
-    inp.addEventListener("change", () => { const f = inp.files?.[0]; if (f) void run(f); });
-    inp.click();
+    if (file) { void this.readSource(file).then(src => { if (src) void run(src, file.name); }); return; }
+    this.askSource((src, name) => void run(src, name), ...this.popupAt);
   }
 
   // ---------- linked components (FR-ASM-003, FR-IO-011) ----------
@@ -3872,13 +3882,7 @@ export class AsmController {
   /** Why a reference in `missingLinks` shows its copy, when not simply missing. */
   private refWhy = new Map<string, RefWhy>();
   private linkCount() { return Object.values(this.doc?.parts ?? {}).filter(p => p.link).length; }
-  private pickFile(run: (f: File) => void) {
-    const inp = document.createElement("input");
-    inp.type = "file";
-    inp.accept = `${PART_EXT},${ASM_EXT},.step,.stp,.iges,.igs,.brep`;
-    inp.addEventListener("change", () => { const f = inp.files?.[0]; if (f) run(f); });
-    inp.click();
-  }
+  private pickFile(run: (f: File) => void) { askFile(SOURCE_TYPES, run); }
 
   /** Link a component's part to a file: its document is read from the file now and on every Update links. */
   linkComponent(id: string, file?: File) {
@@ -3941,11 +3945,7 @@ export class AsmController {
       toast(t("Links: {u} updated, {s} unchanged, {m} missing.", { u: fresh.size, s: plan.same.length, m: plan.missing.length }), plan.missing.length ? "warn" : undefined);
     };
     if (files) { void run(files); return; }
-    const inp = document.createElement("input");
-    inp.type = "file";
-    (inp as HTMLInputElement & { webkitdirectory: boolean }).webkitdirectory = true;
-    inp.addEventListener("change", () => { if (inp.files?.length) void run([...inp.files]); });
-    inp.click();
+    askFiles({ folder: true }, fs => void run(fs));
   }
 
   setSuppressed(id: string, on: boolean) {
@@ -5794,13 +5794,18 @@ export class AsmController {
     ], x, y);
   }
 
-  private popup(items: [string, () => void][], x: number, y: number) {
+  /** Where the last menu opened, for a command that follows it with its own. */
+  private popupAt: [number, number] = [0, 0];
+  private popup(items: PopupItem[], x: number, y: number) {
+    this.popupAt = [x, y];
     document.getElementById("asm-menu")?.remove();
     const m = document.createElement("div");
     m.id = "asm-menu";
     m.className = "mc-menu";
     m.setAttribute("role", "menu");
-    m.innerHTML = items.map(([l], i) => `<button role="menuitem" data-i="${i}"><span class="mc-i" aria-hidden="true">${menuIcon(l)}</span>${esc(l)}</button>`).join("");
+    const heading = items.some(it => it[2]) ? `<div class="mc-menu-h" role="presentation">${esc(t("Open documents"))}</div>` : "";
+    m.innerHTML = heading + items.map(([l, , d], i) => d ? docRowHtml(l, d, `role="menuitem" data-i="${i}"`)
+      : `<button role="menuitem" data-i="${i}"><span class="mc-i" aria-hidden="true">${menuIcon(l)}</span>${esc(l)}</button>`).join("");
     m.style.left = `${x}px`;
     m.style.top = `${y}px`;
     document.body.appendChild(m);
@@ -5810,7 +5815,7 @@ export class AsmController {
     const h = Math.min(r.height, H - 8);
     if (y + h > H - 4) m.style.top = `${Math.max(4, Math.min(y - h, H - 4 - h))}px`;
     if (x + r.width > W - 4) m.style.left = `${Math.max(4, W - 4 - r.width)}px`;
-    m.querySelectorAll<HTMLButtonElement>("button").forEach(b => b.addEventListener("click", () => { m.remove(); items[Number(b.dataset.i)][1](); }));
+    m.querySelectorAll<HTMLButtonElement>("button").forEach(b => b.addEventListener("click", () => { const it = items[Number(b.dataset.i)]; if (it[2]?.why) return; m.remove(); it[1](); }));
     // Esc closes the menu and gives the focus back; the arrows move through its items
     const opener = document.activeElement as HTMLElement | null;
     m.addEventListener("keydown", ev => {
@@ -5819,7 +5824,7 @@ export class AsmController {
       else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); bs[(i + (ev.key === "ArrowDown" ? 1 : bs.length - 1)) % bs.length]?.focus(); }
     });
     setTimeout(() => document.addEventListener("pointerdown", ev => { if (!m.contains(ev.target as Node)) m.remove(); }, { once: true }), 0);
-    m.querySelector<HTMLButtonElement>("button")?.focus();
+    m.querySelector<HTMLButtonElement>("button:not([aria-disabled])")?.focus();
   }
 
   private wasCmd = false;

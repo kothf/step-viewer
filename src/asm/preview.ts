@@ -38,7 +38,7 @@ export function movedData(d: PartData, t: Tf, name = d.name): PartData {
  * The bytes to keep: for each part key the first shown component's mesh moved back into the part's axes.
  * `shown` = the built meshes (world) by shown component id; `comps` = the expanded document's components.
  */
-export function encodeAsmPreview(comps: Tinted[], shown: { id: string; data: PartData }[],
+export function encodeAsmPreview(comps: Tinted[], shown: { id: string; data: PartData; partColors?: Float32Array }[],
   partColor?: (key: string) => readonly number[] | undefined): Uint8Array | null {
   const byId = new Map(comps.map(c => [c.id, c]));
   const kept = new Map<string, Uint8Array>();
@@ -50,7 +50,7 @@ export function encodeAsmPreview(comps: Tinted[], shown: { id: string; data: Par
     if (!c || kept.has(c.part)) continue;
     const n = s.data.index.length / 3;
     if (n > PREVIEW_MAX_TRIS || tris + n > ASM_PREVIEW_MAX_TRIS) continue;
-    const b = encodePreview({ ...movedData(s.data, invert(c.tf)), ...(c.color ? { color: tint(partColor?.(c.part) ?? DEFAULT_COLOR) } : {}) });
+    const b = encodePreview({ ...movedData(s.data, invert(c.tf)), ...(c.color ? { color: tint(partColor?.(c.part) ?? DEFAULT_COLOR), colors: s.partColors ?? null } : {}) });
     if (b) { kept.set(c.part, b); tris += n; }
   }
   return packAsmPreview(kept);

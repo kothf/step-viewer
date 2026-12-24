@@ -197,7 +197,7 @@ await pg.waitForTimeout(1500);
 await pg.click("#cm-t-assembly").catch(() => {});
 await pg.click('#asm-tools [data-ac="insert"]');
 await pg.waitForTimeout(300);
-await pg.getByText(/^Open document: Part/).first().click();
+await pg.locator('#asm-menu [data-doc*="Part"]').first().click();
 await pg.waitForTimeout(800);
 const vp = await pg.$eval("#viewport", e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
 await clickAt(pg, [vp[0] + 250, vp[1] - 150]);
