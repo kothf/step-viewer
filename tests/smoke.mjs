@@ -17082,7 +17082,7 @@ try {
     await mp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
     const settle = async () => { await mp.waitForTimeout(150); await mp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 }); };
     // A 20 × 20 bar, 200 long along Y, in a steel with E 210 GPa.
-    await mp.evaluate(() => window.__sv.model.store.change("Part", d => {
+    await mp.evaluate(() => window.__sv.model.store.change("Part", d => { d.stdShown = ["XY", "XZ", "YZ"];
       const P = (k, x, y) => ({ id: `s1p${k}`, t: "point", x, y }), L = (k, a, b) => ({ id: `s1l${k}`, t: "line", a: `s1p${a}`, b: `s1p${b}` });
       d.features.push({ id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P(1, -10, 0), P(2, 10, 0), P(3, 10, 200), P(4, -10, 200), L(1, 1, 2), L(2, 2, 3), L(3, 3, 4), L(4, 4, 1)] },
         { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } });
@@ -17139,7 +17139,6 @@ try {
       `sim 1.608: the cantilever solves in two passes: deflection, stress and reaction match beam theory, the plot and results show (${JSON.stringify({ err: r1.error, maxU: r1.maxU, maxVm: r1.maxVm, reaction, passes: r1.passes, plot: r1.plot, shown })})`);
     // Safety factor: yield 235 MPa over the highest stress at the low end, capped at 10; the planes stay off a plot.
     const planes = () => mp.evaluate(() => { let n = 0; window.__sv.viewer.scene.traverse(o => { if (o.isMesh && o.userData.ref?.std && o.visible) n++; }); return n; });
-    await mp.evaluate(() => window.__sv.model.store.amendQuiet(d => { d.stdShown = ["XY", "XZ", "YZ"]; }));
     await mp.selectOption('#sim-legend [data-k="kind"]', "sf");
     await mp.waitForTimeout(150);
     const rs = await sim();
