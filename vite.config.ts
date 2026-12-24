@@ -1,10 +1,20 @@
 import { readFileSync } from "node:fs";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import credits from "./scripts/credits-plugin.mjs";
 import sw from "./scripts/sw-plugin.mjs";
 import { buildIds } from "./scripts/build-ids.mjs";
+import { iconFile, isIcon } from "./src/icons";
 
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+
+// `<i3 n="part" s="18"></i3>` in index.html becomes that 3D icon (src/icons), so the page has its icons before any script.
+const icons: Plugin = {
+  name: "i3-icons",
+  transformIndexHtml: { order: "pre", handler: html => html.replace(/<i3 n="(\w+)" s="(\d+)"><\/i3>/g, (_, n: string, s: string) => {
+    if (!isIcon(n)) throw new Error(`index.html: no icon "${n}"`);
+    return iconFile(n, Number(s)).replace(' xmlns="http://www.w3.org/2000/svg"', "");
+  }) },
+};
 
 // Relative base so the build works from any sub-path (e.g. aerocat.tech/tools/step-viewer/).
 export default defineConfig({
@@ -12,7 +22,7 @@ export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(version), __BUILD_IDS__: JSON.stringify(buildIds()) },
   worker: { format: "es" },
   // credits.json + THIRD-PARTY-LICENSES.txt for the About page; occt-import-js is loaded from occt/ at runtime
-  plugins: [sw({ version }), credits({
+  plugins: [icons, sw({ version }), credits({
     extra: [
       { dir: "node_modules/occt-import-js", entry: { author: "Viktor Kovács" },
         files: ["node_modules/occt-import-js/dist/license.occt-import-js.txt"], note: "Loaded at runtime from the occt/ folder, unmodified." },

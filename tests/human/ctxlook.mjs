@@ -17,7 +17,7 @@ await pg.waitForFunction(() => window.__sv.asm.active && !window.__sv.asm.buildi
 await idle(pg);
 
 // CL-1
-const row = pg.locator("#asm-tree .ft-row").filter({ hasText: /\) Board◉/ }).first();
+const row = pg.locator("#asm-tree .ft-row").filter({ hasText: /\) Board$/ }).first();
 await row.click({ button: "right" });
 await pg.locator(".mc-menu button, [role=menu] button").filter({ hasText: "Edit in context" }).first().click();
 await pg.waitForFunction(() => document.querySelector("#app").classList.contains("model") && document.querySelector("#mc-ret .mc-ctxlook"), null, { timeout: 120000 });

@@ -1,5 +1,6 @@
 // The Macros window (FR-SC-050..056): saved macros on the left, the editor and the console on the
 // right. A run goes to the sandbox worker; only a run that ends well changes the part, as one undo step.
+import { icon } from "../icons";
 import "./macros.css";
 import { t } from "../i18n";
 import { toast, trapFocus } from "../ui";
@@ -382,7 +383,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
   };
   const renderList = () => {
     list.innerHTML = macros.length
-      ? macros.map((m, i) => `<li role="option" id="mac-o${i}" data-id="${m.id}" aria-selected="${m === sel}"${m === sel ? ' class="on"' : ""}${m.events?.length ? ` title="${esc(`${t("Runs on its own")}: ${m.events.map(e => t(EVENT_TEXT[e])).join(", ")}`)}"` : ""}><span translate="no">${esc(m.name)}</span>${m.events?.length ? `<span class="mac-ev" aria-label="${esc(t("Runs on its own"))}">⚡</span>` : ""}</li>`).join("")
+      ? macros.map((m, i) => `<li role="option" id="mac-o${i}" data-id="${m.id}" aria-selected="${m === sel}"${m === sel ? ' class="on"' : ""}${m.events?.length ? ` title="${esc(`${t("Runs on its own")}: ${m.events.map(e => t(EVENT_TEXT[e])).join(", ")}`)}"` : ""}><span translate="no">${esc(m.name)}</span>${m.events?.length ? `<span class="mac-ev" aria-label="${esc(t("Runs on its own"))}">${icon("bolt", 14)}</span>` : ""}</li>`).join("")
       : `<li class="mac-none muted" role="presentation">${esc(t("No macros yet. Make a new one or start from an example."))}</li>`;
     const i = sel ? macros.indexOf(sel) : -1;
     if (i >= 0) list.setAttribute("aria-activedescendant", `mac-o${i}`); else list.removeAttribute("aria-activedescendant");

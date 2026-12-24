@@ -56,9 +56,10 @@ the bug: which other place to check, which test to add, what to document. Every 
   *If it fails:* storage moved between versions: add a migration and a test here.
 - **A8** · `apt-get remove mobiuscad` → binary, menu entry and mime XML gone; `~/.config/tech.aerocat.mobiuscad`
   and `~/.local/share/tech.aerocat.mobiuscad` kept (user data). Reinstall → data comes back.
-- **A10** · Part, assembly and drawing files (`.mcadprt`, `.mcadasm`, `.mcaddrw`) in the file manager → each kind has its
-  own icon (blue bracket, bracket with a pin, white sheet with views), in icon and list view and in a theme with its own
-  file icons (Adwaita, Papirus); after `dpkg -r` they are plain files again.
+- **A10** · A file of every format in one folder (part, assembly, drawing, results, plugin, sketch block; STEP, STL, IGES,
+  BREP, OBJ, 3MF, glTF, SLDPRT, SLDASM, Gerber, drill, DXF, DWG, VTU) in the file manager → each kind has its own icon
+  (`scripts/file-icons.mjs`), in icon and list view and in a theme with its own file icons (Adwaita, Papirus). Papirus
+  has STL, DXF and DWG icons of its own and keeps them. After `dpkg -r` they are plain files again.
 - **A9** · Package size and start: .deb ≤ 60 MB, installed size reported by `dpkg -s` matches.
 
 ## B. Start-up
@@ -207,6 +208,18 @@ Each row: done by clicks/keys, picture of the result, number checked where there
 - **I12** · Russian UI: Start card, menus, a feature panel in Russian; no English left.
 - **I13** · Keyboard in a Russian layout (xdotool with `ru` keymap): Ctrl+Z still undoes.
 - **I14** · WebGL: frame rate shown in the status bar ≥ 10 fps on a small model (software GL in Xvfb).
+- **I15** · Assembly tree, right-click a component, Component colour… → the system's colour window opens; the colour picked there and Select is on the component.
+- **I16** · The same from a right-click on the component in the view.
+- **I17** · Esc in the colour window → nothing changes.
+- **I18** · Part: right-click a face, Face colour… → window, the face takes the colour.
+- **I19** · Part: Feature colour… → window, the feature takes the colour.
+- **I20** · Insert component with a part and a STEP model open in other tabs → both are listed.
+- **I21** · Insert component, Browse…, pick a part file → the part is inserted.
+- **I22** · The same with a STEP file → the model is inserted.
+- **I23** · Pick the open part in the list → it is inserted.
+- **I24** · Pick the open STEP model in the list → it is inserted.
+- **I25** · In a new assembly, pick the open assembly → it goes in as a sub-assembly.
+- **I26** · After I20 to I25 → no error message.
 
 ## J. Long session (short form; the long form is point 7 of the round)
 
@@ -229,7 +242,7 @@ Each row: done by clicks/keys, picture of the result, number checked where there
 | F | `tests/desktop/storage.mjs`, and with no network `tests/desktop/offline.sh` |
 | G | `tests/desktop/storage.mjs` |
 | B11, H1–H3 | `mobiuscad --self-test out.json` + `scripts/self-test-check.mjs` |
-| I | `tests/desktop/areas.mjs` |
+| I | `tests/desktop/areas.mjs`; I15 to I19 `tests/desktop/colour.mjs`; I20 to I26 `tests/desktop/insert.mjs` |
 | J1 | `tests/desktop/long.mjs` |
 
 All runners need `bash tests/desktop/rig.sh` first (Xvfb :99, openbox, D-Bus session, tauri-driver on :4444) and

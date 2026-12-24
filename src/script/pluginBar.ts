@@ -1,5 +1,6 @@
 // The Macros tab of the command bar (FR-SC-072): one button per command of the plugins that are on, then
 // Plugins… to manage them. Kept small: it is in the main bundle; running and the windows load on use.
+import { icon } from "../icons";
 import { onLangChange, t } from "../i18n";
 import { onCmTab, cmTab } from "../commandBar";
 import { activeCommands, loadPlugins } from "./plugins";
@@ -27,9 +28,9 @@ export function bindPluginBar(host: PluginBarHost) {
     const why = host.blocked();
     const dis = why ? ` disabled data-why="${esc(t(why))}" aria-description="${esc(t(why))}"` : "";
     pane.innerHTML = cmds.map((c, i) => `<button class="mc-b plg-b" data-plg="${i}" title="${esc(t("{label} · plugin {plugin}", { label: c.cmd.label, plugin: c.plugin }))}"${dis}>`
-      + `<span class="mc-i" aria-hidden="true" translate="no">${esc(c.cmd.icon || "▶")}</span><span class="mc-l" translate="no">${esc(c.cmd.label)}${c.cmd.params?.length ? "…" : ""}</span></button>`).join("")
+      + `<span class="mc-i" aria-hidden="true" translate="no">${c.cmd.icon ? esc(c.cmd.icon) : icon("play")}</span><span class="mc-l" translate="no">${esc(c.cmd.label)}${c.cmd.params?.length ? "…" : ""}</span></button>`).join("")
       + (cmds.length ? "" : `<span class="plg-off muted">${esc(t("Every plugin is off"))}</span>`)
-      + `<div class="mc-sep"></div><button class="mc-b" data-plg-a="manage" title="${esc(t("Install, turn off or remove plugins"))}"><span class="mc-i" aria-hidden="true">⚙</span><span class="mc-l">${esc(t("Plugins…"))}</span></button>`;
+      + `<div class="mc-sep"></div><button class="mc-b" data-plg-a="manage" title="${esc(t("Install, turn off or remove plugins"))}"><span class="mc-i" aria-hidden="true">${icon("settings")}</span><span class="mc-l">${esc(t("Plugins…"))}</span></button>`;
   };
   pane.addEventListener("click", e => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button");

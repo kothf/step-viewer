@@ -7,9 +7,12 @@
 // the measuring tools work on modelled parts unchanged.
 import { joinPart, mayJoin } from "./joined";
 import { cacheGet, cacheKey, cacheOn, cachePut } from "../buildCache";
+import { icon, iconSet, same } from "../icons";
 import { menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
 import { tApp } from "../desktop";
+import { docRowHtml, docRows, type DocRow, type OpenDoc } from "../openDocs";
+import { askFile } from "../pickFile";
 import { commandFor, comboOf, loadShortcuts } from "../shortcuts";
 import { showSelStatus } from "../selStatus";
 import type { ExportMesh } from "../kernel/occ";
@@ -81,18 +84,19 @@ import { entBezier } from "../sketch/conic";
 import { bezPts } from "../sketch/spline";
 import { hoverKindOfSketch, type HoverKind } from "../hoverCursor";
 import { SketchEditor, REL_NAME, relName, trimNum, type EntityProps, type SkTool } from "../sketch/editor";
-import { relIcon, type RelIconKind } from "../sketch/relIcons";
+import { relIcon, relPic, type RelIconKind } from "../sketch/relIcons";
 import { SNAP_KINDS, parseSnaps } from "../sketch/snaps";
 import { ORIGIN, isOver, repairs, solve } from "../sketch/solver";
 import { sketchPath, sketchProfile, textPath } from "../sketch/profile";
 import { blockFile, readBlockFile } from "../sketch/blocks";
 import type { SketchBlock } from "./types";
 import { regionAt, regionPoint, sketchRegions, type Region } from "../sketch/regions";
-import { SEL_FILTER } from "../tools/Snapper";
+import { SEL_FILTER, SNAP_FILTERS } from "../tools/Snapper";
 import { lassoMode, mergeSel, rectRegion, regionInside, regionProbe, regionTaken, type Rect, type Region as SelArea } from "../boxSelect";
 import { SelDrag } from "../selDrag";
 import { bodyMasses, combine } from "../tools/inertia";
 import { units, UNITS, type Unit } from "../tools/units";
+import { edgeLabel, edgePairs, faceTris, type OtherKinds, type OtherPick } from "../selectOther";
 import { csys } from "../tools/csys";
 import { COACH, coachFirst } from "../coach";
 import { setTips } from "../hints";
@@ -102,6 +106,7 @@ import { fsaDir, memDir } from "../asm/refs";
 import { folderAccess, foldersOk, pickFolder } from "../asm/folders";
 import { packAsm } from "../asm/file";
 import { zip } from "./zip";
+import { pickColour } from "../colorPick";
 import { askFileName, askNote, bindTabs, confirmModal, focusPanel, toast, trapFocus } from "../ui";
 import { cmTab, onCmTab, selectCmTab } from "../commandBar";
 import { rememberWeld } from "../weldments/defaults";
@@ -109,7 +114,7 @@ import { WELD_ICONS, WELD_TOOLS, WELD_TOOL_SET, bindWeldPanel, cornerSpots, cutL
 import type { EndCapFeature, GussetFeature } from "../weldments/types";
 import { capDir, splitSubs } from "../weldments/types";
 import { showSheetProps } from "../sheetmetal/propsUi";
-import { bindSmPanel, smCheck, smDraft, smPanel, SM_BASES, SM_ICONS, SM_TOOLS, SM_TREE_ICONS } from "../sheetmetal/ui";
+import { bindSmPanel, smCheck, smDraft, smPanel, SM_BASES, SM_ICONS, SM_TOOLS } from "../sheetmetal/ui";
 import { isSheet, isSheetBase, type SmBaseFeature, type SmHemFeature, type SmFlangeFeature, type SmFormFeature, type SmUnfoldFeature, type SmReliefFeature, type SmGussetFeature, type SmConvertFeature, type SmInsertFeature, type SmTabSlotFeature } from "../sheetmetal/types";
 import { apply as smApply, applyDir as smApplyDir, bendOfFace, flatPatternDoc, type SheetState, reliefCorners, crossBreakLines, flatBendLines, flatFormLines, flatPointOn, panelOfFace, placedState, unfoldBendLines } from "../sheetmetal/sheet";
 import { flatDrawing, flatDxf } from "../sheetmetal/flat";
@@ -136,6 +141,8 @@ type DragArrow = { obj: THREE.Group; pick: THREE.Mesh; base: THREE.Vector3; dir:
 const recoverName = (j: JournalEntry) => j.fileName || (j.kind === "drawing" ? `${j.doc.name}.mcaddrw` : j.kind === "assembly" ? `${j.doc.name}.mcadasm` : j.doc.name);
 
 export interface ModelHost {
+  /** Documents open in other tabs, for Insert body. */
+  openDocs?(): OpenDoc[];
   /** Opens an assembly or a drawing kept by the autosave journal (the start screen's recovery list); false = not opened. */
   recover?(j: JournalEntry): Promise<boolean>;
   /** Runs a custom feature's plugin command again (SC11): its new output, or why not. */
@@ -164,6 +171,14 @@ export interface ModelHost {
   faceAt(clientX: number, clientY: number): { faceId: number; point: V3 } | null;
   /** Every face under a screen point, front to back (to reach a face behind a surface). */
   facesUnder?(clientX: number, clientY: number): { faceId: number; point: V3 }[];
+  /** Select other (FR-SEL-004): how many faces and edges lie under a screen point, hidden ones included. */
+  othersUnder?(clientX: number, clientY: number, kinds?: OtherKinds): number;
+  /** Opens the list of those faces and edges; the one chosen is picked as if it had been clicked. */
+  selectOther?(clientX: number, clientY: number, kinds?: OtherKinds): void;
+  /** Picks the i-th face under the point (front to back, going round) as if it had been clicked. */
+  pickBehind?(clientX: number, clientY: number, i: number): void;
+  /** True while such a pick runs: every pick answers with the chosen face or edge, so nothing drawn in front may take the click. */
+  forced?(): boolean;
   /** Edge under a screen point (snapping), or the face when no edge is close. */
   edgeAt(clientX: number, clientY: number): { edge?: EdgeInfo; faceId?: number } | null;
   /** The nearest visible edge within the snap radius of a screen point, even where a point snap would win; `px` = its distance. */
@@ -252,7 +267,18 @@ const SEED_TYPES = new Set(["extrude", "revolve", "mirror", "lpattern", "cpatter
 
 const DEFAULT_COLOR: V3 = [0.72, 0.75, 0.8];
 const STD_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
-const ICONS: Record<string, string> = { route: "⌇", custom: "ƒ", sketch3d: "⟁", curve: "〰", sweepsurf: "⤼", helix: "∿", sweep: "⤳", loft: "⏢", rib: "⊿", split: "⊘", import: "⇩", combine: "⊕", indent: "⊔", intersect: "⧇", untrimsurf: "⬚", bsplit: "◨", delbody: "⊖", movebody: "⇲", moveface: "⇧", dome: "◓", wrap: "◍", delface: "⌫", planesurf: "▢", extsurf: "⊓", offsurf: "⫽", knit: "⧉", thicken: "▤", replaceface: "⇄", revsurf: "◠", loftsurf: "⏥", trimsurf: "✂", fillsurf: "◈", extendsurf: "⇱", scale: "⤢", flex: "⌒", deform: "⦿", thread: "≋", hole: "◎", sketch: "✎", extrude: "▰", cut: "▱", revolve: "↻", fillet: "◜", chamfer: "◺", plane: "▭", axis: "⟋", point: "✳", csys: "⊹", shell: "◫", draft: "◿", mirror: "⧎", lpattern: "⋯", cpattern: "✲", spattern: "⁘", part: "◆", material: "▦", heal: "✚", member: "⌗", trimext: "⇥", endcap: "▮", gusset: "◣", weldbead: "◢", ...SM_TREE_ICONS };
+/** Tree icons by feature type. */
+const ICONS: Record<string, string> = {
+  ...iconSet(same(
+    "custom", "sketch3d", "curve", "sweepsurf", "helix", "sweep", "loft", "rib", "split", "import", "combine",
+    "indent", "intersect", "untrimsurf", "bsplit", "delbody", "movebody", "moveface", "dome", "wrap", "delface",
+    "planesurf", "extsurf", "offsurf", "knit", "thicken", "replaceface", "revsurf", "loftsurf", "trimsurf",
+    "fillsurf", "extendsurf", "scale", "flex", "deform", "thread", "hole", "sketch", "extrude", "cut", "revolve",
+    "fillet", "chamfer", "plane", "axis", "point", "csys", "shell", "draft", "mirror", "lpattern", "cpattern",
+    "spattern", "part", "material", "heal",
+  )),
+  route: icon("pipe"), ...SM_ICONS, ...WELD_ICONS,
+};
 const BASES = [...SM_BASES, "Revolve cut", "Sketch", "Extrude", "Cut", "Revolve", "Fillet", "Chamfer", "Plane", "Axis", "Point", "Coordinate system", "Shell", "Draft", "Mirror", "LPattern", "CirPattern", "Hole", "Thread", "Cut-Sweep", "Cut-Loft", "Helix", "Sweep", "Loft", "Rib", "Split Line", "Combine", "Split", "Body-Delete/Keep", "Body-Move/Copy", "Imported", "Scale", "DeleteFace", "MoveFace", "Surface-Plane", "Surface-Extrude", "Surface-Offset", "Surface-Knit", "Thicken", "ReplaceFace", "Surface-Revolve", "Surface-Loft", "Surface-Trim", "Structural Member", "Trim/Extend", "End cap", "Gusset", "Fillet Bead", "SketchPattern", "TablePattern", "CurvePattern"];
 
 const d3v = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -261,8 +287,8 @@ const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySe
 /** Selection box colours (FR-SEL-011), in box order: orange, blue, green, purple (3:1 on the model grey and the background). */
 const BOX_COLORS = [0xe8590c, 0x1971c2, 0x2b8a3e, 0x9c36b5];
 /** Eye icons for the tree's show/hide buttons (FR-HIS-013). */
-const EYE = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1 8s2.6-4.5 7-4.5S15 8 15 8s-2.6 4.5-7 4.5S1 8 1 8z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2.1" fill="currentColor"/></svg>`;
-const EYE_OFF = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1 8s2.6-4.5 7-4.5S15 8 15 8s-2.6 4.5-7 4.5S1 8 1 8z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.5 13.5l11-11" stroke="currentColor" stroke-width="1.3"/></svg>`;
+const EYE = icon("show", 16);
+const EYE_OFF = icon("hide", 16);
 const eyeButton = (hidden: boolean, name: string) => {
   const tip = hidden ? t("Show") : t("Hide");
   return `<button class="icon ft-eye${hidden ? " off" : ""}" tabindex="-1" data-a="eye" title="${esc(tip)}" aria-label="${esc(tip)}: ${esc(name)}" aria-pressed="${!hidden}">${hidden ? EYE_OFF : EYE}</button>`;
@@ -304,7 +330,7 @@ function statusText(s: FeatureStatus) {
 }
 
 /** A part kept in a document tab while another document is shown. */
-export interface PartTab { store: DocStore; fileName: string; handle: FileSystemFileHandle | null; vault: ModelController["vault"]; returnTo: ModelController["returnTo"]; context: PartContext | null; sel: string | null }
+export interface PartTab { store: DocStore; fileName: string; handle: FileSystemFileHandle | null; vault: ModelController["vault"]; context: PartContext | null; sel: string | null }
 
 /**
  * Hole positions in the panel (FR-FT-052): on a face square to a world axis they show as the world coordinates
@@ -398,17 +424,23 @@ export class ModelController {
     return this.store && !this.store.dirty ? this.filePreview : null;
   }
 
-  /** Edit part in place (FR-ASM-007): the assembly the part came from, and how to go back to it with the edited part. */
-  returnTo: { label: string; back(doc: PartDoc): void } | null = null;
+  /**
+   * The assembly this part was opened from (FR-ASM-007), and how to show it again. Set by the document tabs, which
+   * keep the two documents in step (src/docLinks.ts).
+   */
+  returnTo: { label: string; back(): void } | null = null;
+  setReturn(r: { label: string; back(): void } | null) {
+    const same = this.returnTo?.label === r?.label && !!document.getElementById("mc-ret") === !!r;
+    this.returnTo = r;
+    if (!same) this.renderReturnBar();
+  }
 
-  /** Opens a component's part for editing; Return to assembly hands the edited part back. */
-  editIn(doc: PartDoc, fileName: string, ret: { label: string; back(doc: PartDoc): void }, ctx?: PartContext, handle?: FileSystemFileHandle, first?: PlaneRef) {
+  /** Opens a component's part for editing; `unsaved` = the assembly holds changes its file does not have yet. */
+  editIn(doc: PartDoc, fileName: string, ctx?: PartContext, handle?: FileSystemFileHandle, first?: PlaneRef, unsaved = false) {
     // a part the assembly references: Save writes its own file
     this.load(doc, fileName, handle ?? null);
-    this.store!.markSaved();
-    this.returnTo = ret;
+    if (unsaved) this.store!.markUnsaved(); else this.store!.markSaved();
     this.setContext(ctx ?? null);
-    this.renderReturnBar();
     // Insert part in place (FR-ASM-031): the first sketch on the face clicked in the assembly.
     if (first) { this.warm(); void this.createSketch(first); }
   }
@@ -419,6 +451,13 @@ export class ModelController {
    */
   private context: PartContext | null = null;
   private ctxView = new THREE.Group();
+
+  /** Edit in context on a part that is open already: the assembly around it as it is now (null = the part alone). */
+  showContext(ctx: PartContext | null) {
+    if (!this.store || (!ctx && !this.context)) return;
+    this.setContext(ctx);
+    this.renderReturnBar();
+  }
 
   private setContext(ctx: PartContext | null) {
     this.context = ctx;
@@ -531,11 +570,79 @@ export class ModelController {
   /** The first context face under the pointer that a section plane has not cut away. */
   private ctxHit(x: number, y: number): THREE.Intersection | null {
     if (!this.ctxPickable) return null;
+    if (this.host.forced?.()) return this.ctxForced?.hit ?? null;
+    return this.ctxHits(x, y)[0] ?? null;
+  }
+
+  /** Every context face along the ray under the pointer, front to back, but for what a section plane cuts away. */
+  private ctxHits(x: number, y: number): THREE.Intersection[] {
     const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
     const rc = new THREE.Raycaster();
     rc.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), v.camera);
     const hits = rc.intersectObjects(this.ctxView.children.filter(o => (o as THREE.Mesh).isMesh), false);
-    return hits.find(h => h.faceIndex != null && this.ctxKept(h.point)) ?? null;
+    return hits.filter(h => h.faceIndex != null && this.ctxKept(h.point));
+  }
+
+  /** The context face or edge chosen in Select other, while it is being picked. */
+  private ctxForced: { hit?: THREE.Intersection; edge?: ModelEdge } | null = null;
+  forceContext(p: OtherPick | null) { this.ctxForced = p ? this.ctxPicks.get(p) ?? null : null; }
+  private ctxPicks = new WeakMap<OtherPick, { hit?: THREE.Intersection; edge?: ModelEdge }>();
+
+  /** Faces and edges of the other components under the pointer while editing in context, for Select other. */
+  contextUnder(x: number, y: number, px = 8): OtherPick[] {
+    if (!this.ctxPickable) return [];
+    const out: OtherPick[] = [], seen = new Set<unknown>(), v = this.host.viewer, look = v.camera.getWorldDirection(new THREE.Vector3());
+    const deep = (q: THREE.Vector3) => q.clone().sub(v.camera.position).dot(look);
+    if (SEL_FILTER.faces) for (const hit of this.ctxHits(x, y)) {
+      const c = hit.object.userData.ctx as PartContext["comps"][number], f = c.faces.find(g => hit.faceIndex! >= g.triStart && hit.faceIndex! < g.triStart + g.triCount);
+      if (!f?.name || seen.has(f)) continue;
+      seen.add(f);
+      const p: OtherPick = { kind: "face", label: f.plane ? t("Planar face") : t("Face"), owner: c.label, dist: deep(hit.point), shape: () => faceTris(hit.object as THREE.Mesh, f.triStart, f.triCount) };
+      this.ctxPicks.set(p, { hit });
+      out.push(p);
+    }
+    if (SEL_FILTER.edges) for (const edge of this.ctxEdgesAt(x, y, px)) {
+      const P = edge.pts!, near = this.linePx(P, x, y);
+      const p: OtherPick = { kind: "edge", label: edgeLabel(edge), owner: this.ctxEdgeRefs.get(edge)?.ctx?.label ?? "", dist: deep(new THREE.Vector3(...(near.at ?? edge.mid))), shape: () => edgePairs(P) };
+      this.ctxPicks.set(p, { edge });
+      out.push(p);
+    }
+    return out;
+  }
+
+  /** The feature that made a face, for Select other. */
+  faceOwner(faceId: number): string {
+    const f = this.store?.feature(this.last?.faceNames[faceId]?.split(":")[0] ?? "");
+    return f ? featureLabel(f.name) : "";
+  }
+  /** A face the open command itself made (its preview): the command cannot take it, so Select other leaves it out. */
+  ownPreview(faceId: number): boolean { const m = this.mode; return m.kind === "feature" && !!this.last?.faceNames[faceId]?.startsWith(`${m.draft.id}:`); }
+  /** What a pick in the open command would change (null = no command open): the same before and after = the command did not take it. */
+  pickState(): string | null { const m = this.mode; return m.kind === "feature" ? JSON.stringify([m.draft, m.focus ?? null]) : null; }
+
+  /** Alt+click in a command (FR-SEL-004): the next face behind; at the same spot again the one picked before is let go first. */
+  private altAt: { x: number; y: number; i: number; m: Mode; was: string } | null = null;
+  private altPick(e: PointerEvent) {
+    const m = this.mode, a = this.altAt, same = !!a && a.m === m && Math.hypot(a.x - e.clientX, a.y - e.clientY) <= 4;
+    const n = this.host.othersUnder?.(e.clientX, e.clientY, "face") ?? 0;
+    if (!n) return;
+    const i = same ? (a.i + 1) % n : Math.min(1, n - 1);
+    const was = same ? a.was : this.pickState() ?? "";
+    if (same && m.kind === "feature") {
+      const [d, f] = JSON.parse(was) as [Feature, Focus | null], cur = m.draft as unknown as Record<string, unknown>;
+      for (const k of Object.keys(cur)) delete cur[k];
+      Object.assign(cur, d);
+      m.focus = f ?? undefined;
+    }
+    this.altAt = { x: e.clientX, y: e.clientY, i, m, was };
+    this.host.pickBehind?.(e.clientX, e.clientY, i);
+    if (n > 1) toast(t("Face {i} of {n} under the cursor (Alt+click for the next)", { i: i + 1, n }));
+  }
+
+  /** "Select other…" for a right-click menu, when more than one face or edge lies under the pointer. */
+  private otherRow(e: MouseEvent, kinds?: OtherKinds): [string, () => void, string?][] {
+    const x = e.clientX, y = e.clientY;
+    return (this.host.othersUnder?.(x, y, kinds) ?? 0) > 1 ? [[t("Select other…"), () => this.host.selectOther!(x, y, kinds)]] : [];
   }
 
   /** A point of the context (world axes) on the kept side of every section plane. */
@@ -613,11 +720,13 @@ export class ModelController {
   /**
    * Edges of context components near the pointer (within `px` screen pixels), nearest first, in this part's
    * coordinates; each carries its external reference for the sketcher (`edgeRef`). With `face`, every edge of
-   * the context face under the pointer when none is near.
+   * the context face under the pointer when none is near. With `centre` > 0, also circles and arcs whose centre is
+   * within that many pixels (a hole's centre lies away from its rim).
    */
-  private ctxEdgesAt(x: number, y: number, px = 8, face = false): ModelEdge[] {
+  private ctxEdgesAt(x: number, y: number, px = 8, face = false, centre = 0): ModelEdge[] {
     const ctx = this.context;
     if (!ctx || !this.ctxPickable || !ctx.comps.some(c => c.edges?.length)) return [];
+    if (this.host.forced?.() && !(face && this.ctxForced?.hit)) return this.ctxForced?.edge ? [this.ctxForced.edge] : [];
     const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
     const inv = tfInvert(ctx.tf), q = new THREE.Vector3();
     // A point a section plane cuts away is not on screen.
@@ -640,6 +749,10 @@ export class ModelController {
         if (prev && s2) best = Math.min(best, segDist(prev, s2));
         prev = s2;
       }
+      if (centre && ed.center && SNAP_FILTERS.center && !(best <= px)) {
+        const s2 = scr(...ed.center), d = s2 ? Math.hypot(s2[0] - x, s2[1] - y) : Infinity;
+        if (d <= centre) { near.push({ c, ed, d }); continue; }
+      }
       if (best <= px) near.push({ c, ed, d: best });
     }
     near.sort((a, b) => a.d - b.d);
@@ -651,7 +764,52 @@ export class ModelController {
       const f = c && c.faces.find(g => hit!.faceIndex! >= g.triStart && hit!.faceIndex! < g.triStart + g.triCount);
       if (c && f?.name) list = (c.edges ?? []).filter(ed => ed.faces.includes(f.name)).map(ed => ({ c, ed }));
     }
-    return list.map(({ c, ed }) => this.ctxEdge(c, ed));
+    // An edge this part hides counts as farther than one that is seen, so what is on screen wins.
+    return list.map(({ c, ed }, i) => {
+      const me = this.ctxEdge(c, ed);
+      me.away = i < 8 && this.ctxSeen(me, x, y) ? 2 : 6;
+      return me;
+    });
+  }
+
+  /** Whether this part leaves another component's edge in sight at its point nearest the pointer (or at its centre). */
+  private ctxSeen(ed: ModelEdge, x: number, y: number): boolean {
+    if (!this.host.visibleAt || !ed.pts) return true;
+    const near = this.linePx(ed.pts, x, y);
+    // A hole half behind this part counts as seen when its centre is.
+    return !near.at || this.host.visibleAt(near.at) || (!!ed.center && this.host.visibleAt(ed.center));
+  }
+
+  /** How far the pointer is on screen from a polyline of this part's coordinates, and the polyline's point there. */
+  private linePx(P: ArrayLike<number>, x: number, y: number): { px: number; at: V3 | null } {
+    const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect(), q = new THREE.Vector3();
+    let px = Infinity, at: V3 | null = null, prev: [number, number] | null = null;
+    for (let k = 0; k + 2 < P.length; k += 3) {
+      q.set(P[k], P[k + 1], P[k + 2]).project(v.camera);
+      const s: [number, number] = [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height];
+      if (prev) {
+        const dx = s[0] - prev[0], dy = s[1] - prev[1], l2 = dx * dx + dy * dy, u = l2 ? Math.max(0, Math.min(1, ((x - prev[0]) * dx + (y - prev[1]) * dy) / l2)) : 0;
+        const d = Math.hypot(prev[0] + dx * u - x, prev[1] + dy * u - y);
+        if (d < px) { px = d; at = [0, 1, 2].map(j => P[k - 3 + j] + (P[k + j] - P[k - 3 + j]) * u) as V3; }
+      }
+      prev = s;
+    }
+    return { px, at };
+  }
+
+  /** The vertex, midpoint or hole centre of another component within `px` screen pixels, in this part's coordinates (status bar snap boxes apply). */
+  private ctxPointAt(x: number, y: number, px = 9): V3 | null {
+    const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
+    let best: V3 | null = null, bd = px;
+    for (const ed of this.ctxEdgesAt(x, y, px, false, px)) {
+      const pts = [...(SNAP_FILTERS.vertex && !ed.closed ? [ed.start, ed.end] : []), ...(SNAP_FILTERS.midpoint && !ed.closed ? [ed.mid] : []), ...(SNAP_FILTERS.center && ed.center ? [ed.center] : [])];
+      for (const p of pts) {
+        const q = new THREE.Vector3(...p).project(v.camera);
+        const d = Math.hypot(r.left + ((q.x + 1) / 2) * r.width - x, r.top + ((1 - q.y) / 2) * r.height - y);
+        if (d < bd) { bd = d; best = p.slice() as V3; }
+      }
+    }
+    return best;
   }
 
   /** A context component's edge in this part's coordinates, with its external reference kept for `edgeRef`. */
@@ -672,7 +830,8 @@ export class ModelController {
    * sketch most; else the face under the pointer with all its loops (outer first).
    */
   private convertPickAt(x: number, y: number, chain: boolean, n: V3, before: number): ConvItem | null {
-    const EDGE_PX = 6;
+    // An edge chosen in Select other is taken whatever lies nearer the pointer.
+    const forced = !!this.host.forced?.(), EDGE_PX = forced ? 12 : 6;
     const v = this.host.viewer, part = v.parts[0], data = part?.data, r = v.renderer.domElement.getBoundingClientRect();
     const toScr = (w: THREE.Vector3) => { const q = w.project(v.camera); return q.z > 1 ? null : [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height] as [number, number]; };
     const polyPx = (P: ArrayLike<number>, world: (a: number, b: number, c: number) => THREE.Vector3) => {
@@ -696,7 +855,7 @@ export class ModelController {
     // A curve of an earlier sketch shown in the view.
     const doc = this.doc;
     for (const g of doc.features.slice(0, before)) {
-      if (g.type !== "sketch" || g.suppressed || !this.sketchShown(g)) continue;
+      if (forced || g.type !== "sketch" || g.suppressed || !this.sketchShown(g)) continue;
       const fr = this.frameOf(g);
       for (const e of g.ents) {
         if (e.t === "point" || e.t === "text" || e.id.includes("~")) continue;
@@ -707,7 +866,7 @@ export class ModelController {
       }
     }
     // The outline of a round face seen side-on.
-    const sil = this.silhouetteAt(x, y, n);
+    const sil = forced ? null : this.silhouetteAt(x, y, n);
     if (sil && sil.px <= EDGE_PX) cands.push({ d: sil.px, item: () => ({ key: `s:${r5(sil.ed.mid)}`, kind: "edge", label: t("Silhouette edge"), loops: [[{ ed: sil.ed, ref: this.silRefs.get(sil.ed) ?? null }]] }) });
     // This part's own edge right under the pointer.
     const hit = this.host.edgeAt(x, y);
@@ -786,19 +945,14 @@ export class ModelController {
     return loopOf((c.edges ?? []).filter(q => q.faces.includes(name)), ed) ?? [ed];
   }
 
-  /** Back to the assembly with the part as it is now. */
-  returnToAssembly() {
-    const r = this.returnTo;
-    if (!r || !this.store) return;
+  /** Shows the assembly the part was opened from; the part stays open in its tab. */
+  returnToAssembly() { if (this.store) this.returnTo?.back(); }
+
+  /** Closes a sketch or command that is open, as leaving the tab does (an open sketch is kept). */
+  settle() {
+    if (!this.store) return;
     if (this.mode.kind === "sketch") this.ok();
     else if (this.mode.kind !== "none") this.exitMode(false);
-    const doc = JSON.parse(JSON.stringify(this.doc)) as PartDoc;
-    // The assembly keeps the edit; the recovery journal does not need it.
-    this.store.markSaved();
-    journalDrop(this.doc.id);
-    this.returnTo = null;
-    this.setContext(null);
-    r.back(doc);
   }
 
   private renderReturnBar() {
@@ -1299,9 +1453,8 @@ export class ModelController {
   /** Document tabs (FR-DOC-003): the open part with its undo history, kept while another document is shown. */
   park(): PartTab | null {
     if (!this.store) return null;
-    if (this.mode.kind === "sketch") this.ok();
-    else if (this.mode.kind !== "none") this.exitMode(false);
-    const tab: PartTab = { store: this.store, fileName: this.fileName, handle: this.handle, vault: this.vault, returnTo: this.returnTo, context: this.context, sel: this.selected };
+    this.settle();
+    const tab: PartTab = { store: this.store, fileName: this.fileName, handle: this.handle, vault: this.vault, context: this.context, sel: this.selected };
     this.close();
     return tab;
   }
@@ -1311,14 +1464,14 @@ export class ModelController {
     this.load(tab.store.doc, tab.fileName, tab.handle, tab.store);
     this.vault = tab.vault;
     this.renderVaultBar();
-    this.returnTo = tab.returnTo;
     this.setContext(tab.context);
-    this.renderReturnBar();
     this.host.setDoc(this.docLabel());
     // The row that was selected when the tab was left (FR-DOC-003).
     if (tab.sel && (tab.sel.includes(":") || this.store?.feature(tab.sel))) { this.selected = tab.sel; this.renderTree(); this.drawDecor(); }
   }
 
+  /** Save writes a file or vault of its own (else the part lives in the assembly it was opened from). */
+  get savesItself() { return !!(this.handle || this.vault); }
   /** Whether the part has unsaved changes. */
   get dirty() { return !!this.store?.dirty; }
   /** The unsaved part for the autosave journal (FR-STO-003); null when it is saved. */
@@ -1744,6 +1897,7 @@ export class ModelController {
 
   /** The straight line of a sketch drawn in the view nearest the pointer (within 8 px), among the sketches before `before`. */
   private sketchLineAt(x: number, y: number, before: number, only?: Set<string>): { sketch: string; ent: string } | null {
+    if (this.host.forced?.()) return null;
     const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
     const scr = (p: V3) => { const q = new THREE.Vector3(...p).project(v.camera); return q.z > 1 ? null : [((q.x + 1) / 2) * r.width + r.left, ((1 - q.y) / 2) * r.height + r.top]; };
     let best: { sketch: string; ent: string } | null = null, bd = 8;
@@ -1767,6 +1921,7 @@ export class ModelController {
 
   /** The sketch drawn in the view whose curve is nearest the pointer (within 8 px), among those before `before`. */
   private sketchAt(x: number, y: number, before: number, only?: Set<string>): string | null {
+    if (this.host.forced?.()) return null;
     const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
     const scr = (p: number[], i: number) => { const q = new THREE.Vector3(p[i], p[i + 1], p[i + 2]).project(v.camera); return q.z > 1 ? null : [((q.x + 1) / 2) * r.width + r.left, ((1 - q.y) / 2) * r.height + r.top]; };
     let best: string | null = null, bd = 8;
@@ -1984,18 +2139,19 @@ export class ModelController {
       unit: () => ({ mm: 1 / UNITS[units.current].f, name: units.current, decimals: units.decimals ?? this.doc.units.decimals }),
       vars: () => evalVars(this.doc, units.current).values,
       onSelection: () => this.renderPanel(),
+      forced: () => !!this.host.forced?.(),
       modelEdges: e => {
+        if (this.host.forced?.()) { const one = this.host.edgeAt(e.clientX, e.clientY)?.edge; return one ? [one] : this.ctxEdgesAt(e.clientX, e.clientY); }
         const hit = this.host.edgeAt(e.clientX, e.clientY);
         const data = this.host.viewer.parts[0]?.data;
         // The outline of a round face seen side-on (no model edge) right under the pointer, else the nearest edge.
         const sil = this.silhouetteAt(e.clientX, e.clientY, editor.frame.n);
         const near = hit?.edge ? null : this.host.edgeNear?.(e.clientX, e.clientY);
         if (sil && (sil.px < 4 || !(hit?.edge || near))) return [sil.ed];
-        // Edges of other components while editing in context (FR-ASM-030) come after this part's own edge.
-        if (hit?.edge) return [hit.edge];
-        if (near) return [near.edge];
-        const cx = this.ctxEdgesAt(e.clientX, e.clientY);
-        if (cx.length) return cx.slice(0, 1);
+        // This part's edge or one of another component (FR-ASM-030), whichever is nearer the pointer.
+        const own = hit?.edge ?? near?.edge, cx = this.ctxEdgesAt(e.clientX, e.clientY)[0];
+        if (cx && (!own || this.linePx(cx.pts!, e.clientX, e.clientY).px + (cx.away ?? 0) < this.linePx(own.pts, e.clientX, e.clientY).px)) return [cx];
+        if (own) return [own];
         if (hit && data && hit.faceId != null) return data.edges.filter(x => x.faces.includes(hit.faceId!));
         const cf = this.ctxEdgesAt(e.clientX, e.clientY, 8, true);
         return cf.length ? cf : null;
@@ -2014,11 +2170,12 @@ export class ModelController {
       },
       edgeRef: ed => this.ctxEdgeRefs.get(ed) ?? this.silRefs.get(ed) ?? this.refOfEdge(ed as EdgeInfo),
       convertPick: (e, chain): ConvItem | null => this.convertPickAt(e.clientX, e.clientY, chain, editor.frame.n, Math.max(0, this.doc.features.findIndex(f => f.id === id))),
-      modelEdge: e => {
+      modelEdge: (e, reach = 9) => {
         // The edge under the pointer, then every edge that ends or is centred at the snapped point (a vertex
         // snap may name an edge square to the sketch, which projects to nothing).
         const out: ModelEdge[] = [];
         const hit = this.host.edgeAt(e.clientX, e.clientY);
+        if (this.host.forced?.()) return hit?.edge ? [hit.edge] : this.ctxEdgesAt(e.clientX, e.clientY);
         // The outline of a round face seen side-on (a fillet, a pin lying along the sketch: no model edge there).
         const sil = this.silhouetteAt(e.clientX, e.clientY, editor.frame.n);
         if (sil && sil.px < 4) out.push(sil.ed);
@@ -2031,7 +2188,7 @@ export class ModelController {
           const near = (q?: V3) => !!q && Math.hypot(q[0] - sp.point[0], q[1] - sp.point[1], q[2] - sp.point[2]) < 1e-4 * (1 + Math.hypot(...sp.point));
           for (const x of data.edges) if (!out.includes(x) && (near(x.start) || near(x.end) || near(x.center) || near(x.mid))) out.push(x);
         }
-        return [...out, ...this.ctxEdgesAt(e.clientX, e.clientY)];
+        return [...out, ...this.ctxEdgesAt(e.clientX, e.clientY, 8, false, reach)];
       },
       renamedDim: (from, to) => this.store!.change("Rename dimension", d => renameEverywhere(d, from, to)),
     }, sk, this.frameOf(sk));
@@ -3058,11 +3215,7 @@ export class ModelController {
       this.renderPanel();
     };
     if (file) { void run(file); return; }
-    const inp = document.createElement("input");
-    inp.type = "file";
-    inp.accept = "image/png,image/jpeg,image/gif,image/bmp,image/webp,image/svg+xml";
-    inp.addEventListener("change", () => { const f = inp.files?.[0]; if (f) void run(f); });
-    inp.click();
+    askFile("image/png,image/jpeg,image/gif,image/bmp,image/webp,image/svg+xml", f => void run(f));
   }
 
   /** Blocks of every sketch of the part, one per name and contents (the open sketch's own first). */
@@ -3090,13 +3243,7 @@ export class ModelController {
       this.renderPanel();
     });
     if (file) { fromFile(file); return; }
-    const pick = () => {
-      const inp = document.createElement("input");
-      inp.type = "file";
-      inp.accept = ".mcadblk,application/json";
-      inp.addEventListener("change", () => { const f = inp.files?.[0]; if (f) fromFile(f); });
-      inp.click();
-    };
+    const pick = () => askFile(".mcadblk,.json", fromFile);
     const defs = this.partBlocks(ed);
     if (!defs.length) { pick(); return; }
     const b = document.querySelector<HTMLElement>('#mc-tools [data-c="skinsblk"]')?.getBoundingClientRect();
@@ -3173,11 +3320,7 @@ export class ModelController {
       this.renderBar();
     };
     if (file) { void run(file); return; }
-    const inp = document.createElement("input");
-    inp.type = "file";
-    inp.accept = ".dxf";
-    inp.addEventListener("change", () => { const f = inp.files?.[0]; if (f) void run(f); });
-    inp.click();
+    askFile(".dxf", f => void run(f));
   }
 
   /**
@@ -3206,11 +3349,17 @@ export class ModelController {
       this.editFeature(id);
     };
     if (file) { void run(file); return; }
-    const inp = document.createElement("input");
-    inp.type = "file";
-    inp.accept = `.step,.stp,.iges,.igs,.brep,${PART_EXT}`;
-    inp.addEventListener("change", () => { const f = inp.files?.[0]; if (f) void run(f); });
-    inp.click();
+    const browse = () => askFile(`.step,.stp,.iges,.igs,.brep,${PART_EXT}`, f => void run(f));
+    // Documents open in other tabs come first, as in Insert component.
+    const open = (this.host.openDocs?.() ?? []).filter(o => !o.asm);
+    if (!open.length) { browse(); return; }
+    const r = document.querySelector<HTMLElement>('#mc-tools [data-c="import"], #mc-tools [data-fly="bodies"]')?.getBoundingClientRect();
+    const back = document.activeElement as HTMLElement | null;
+    this.showMenu([
+      ...docRows(open, o => o.part && !o.part.features.length ? "the part is empty" : "",
+        o => void (async () => run(new File([o.part ? (await packPart(o.part, "")) as BlobPart : o.data!], o.name)))()),
+      [t("Browse…"), browse],
+    ], r?.width ? r.left : innerWidth / 2, r?.width ? r.bottom + 4 : innerHeight / 3, () => back?.focus());
   }
 
   /**
@@ -3769,6 +3918,7 @@ export class ModelController {
       if (e.button !== 0 || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return;
       // Measuring inside the command: Smart measure takes the click (main.ts), the feature does not.
       if (m.kind === "feature" && this.measuring) return;
+      if (e.altKey && !this.host.forced?.() && (m.kind === "feature" || m.kind === "plane")) { this.altPick(e); return; }
       // Not stopped: the orbit controls must see the button go up. Smart measure skips these clicks (`picking`).
       if (m.kind === "none" && this.simHook?.active()) { this.simHook.click(e); return; }
       if (m.kind === "none" && this.multi && !e.ctrlKey && !e.metaKey) { this.multi = null; this.drawDecor(); }
@@ -3889,7 +4039,7 @@ export class ModelController {
       || (!!tg.matches?.("#sim-tree input") && ((tg as HTMLInputElement).type !== "text" || (tg as HTMLInputElement).value === (tg as HTMLInputElement).defaultValue)));
     if ((tg.matches?.("input, select, textarea") && !studyList) || tg.closest?.("dialog, .ai-hdl")) return;
     // A menu open over a command handles its own keys (Esc closes it, not the command), and so does a selection box (Delete clears it).
-    if (tg.closest?.("#mc-menu") && this.mode.kind !== "none") return;
+    if ((tg.closest?.("#mc-menu") && this.mode.kind !== "none") || tg.closest?.("#sel-other")) return;
     if (tg.matches?.(".pm-box[data-clearable]") && (e.key === "Delete" || e.key === "Backspace" || e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) return;
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (this.tabKey(e)) { stop(); return; }
@@ -4022,7 +4172,7 @@ export class ModelController {
     rc.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), v.camera);
     // `skip`: a plane that cannot be the answer (an extrude's own sketch plane): the click goes through it to what lies behind.
     const skipKey = skip ? JSON.stringify(skip) : "";
-    const ph = rc.intersectObjects(this.planeMeshes, false).find(h => !skipKey || JSON.stringify(h.object.userData.ref) !== skipKey);
+    const ph = (this.host.forced?.() ? [] : rc.intersectObjects(this.planeMeshes, false)).find(h => !skipKey || JSON.stringify(h.object.userData.ref) !== skipKey);
     const f = this.host.faceAt(e.clientX, e.clientY);
     const fd = f ? new THREE.Vector3(...f.point).distanceTo(rc.ray.origin) : Infinity;
     // A face beats the standard planes (drawn over the whole model); reference planes count when nearer.
@@ -4654,6 +4804,7 @@ export class ModelController {
     const back = () => this.host.viewer.renderer.domElement.focus();
     this.showMenu([
       ...this.okItems(),
+      ...this.otherRow(e),
       [t("Select loop"), () => this.addEdges(edgeLoop(data.edges, ed, face))],
       [t("Select tangency"), () => this.addEdges(tangentChain(data.edges, ed))],
       [round ? t("Select round edges of the same radius") : t("Select straight edges of the same length"), () => this.addEdges(sameEdges(data.edges, ed))],
@@ -4815,6 +4966,9 @@ export class ModelController {
       if (rows.length && rows.at(-1) !== null) rows.push(null);
       rows.push([t("Quick snaps") + " ▸", () => this.quickSnapMenu(e.clientX, e.clientY, () => this.host.viewer.renderer.domElement.focus())]);
     }
+    // What the tool can take from the model: Select and Dimension its edges, Intersection curve a face, Convert both.
+    const kinds: OtherKinds | null = m.editor.tool === "select" || m.editor.tool === "dim" ? "edge" : m.editor.tool === "intersect" ? "face" : m.editor.tool === "convert" ? "both" : null;
+    if (kinds) { const other = this.otherRow(e, kinds); if (other.length) rows.unshift(...other, null); }
     if (rows.length && rows.at(-1) !== null) rows.push(null);
     // Features straight from the open sketch (FR-SK-004): it is exited and used as the profile.
     for (const id of ["extrude", "cut", "revolve"] as const) rows.push([this.cmdInfo(id)[0], () => this.command(id), ICON_SVG[id]]);
@@ -4855,8 +5009,8 @@ export class ModelController {
     const m = this.mode;
     if (m.kind === "none") return this.emptyMenu(e) || this.geometryMenu(e);
     if (m.kind !== "feature" && m.kind !== "plane") return false;
-    const items = this.okItems();
-    items.pop();
+    const items = this.okItems(), other = this.otherRow(e);
+    if (other.length) items.push(...other); else items.pop();
     this.showMenu(items, e.clientX, e.clientY, () => this.host.viewer.renderer.domElement.focus());
     return true;
   }
@@ -5175,6 +5329,8 @@ export class ModelController {
     // The Simulation tab on: supports and loads for this face first, as other CAD apps offer them on the geometry.
     const study = !hit.edge && hit.faceId != null ? this.simHook?.menu?.(hit.faceId) ?? [] : [];
     if (study.length) items.push(...study, null);
+    const other = this.otherRow(e);
+    if (other.length) items.push(...other, null);
     if (f) {
       const sk = "sketch" in f && typeof f.sketch === "string" ? this.store.feature(f.sketch) : undefined;
       items.push([t("Edit feature"), () => this.editFeature(f.id)]);
@@ -5211,16 +5367,11 @@ export class ModelController {
   /** Opens the browser's colour picker for a face or feature appearance (gap list M2). */
   private pickAppearance(kind: "face" | "feature", key: string) {
     const cur = (kind === "face" ? this.doc.faceColors?.[key] : this.doc.featureColors?.[key]) ?? this.doc.color ?? DEFAULT_COLOR;
-    const inp = document.createElement("input");
-    inp.type = "color";
-    inp.value = "#" + cur.map(x => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, "0")).join("");
-    inp.style.cssText = "position:fixed;left:-100px;top:0;opacity:0";
-    document.body.append(inp);
-    const done = () => inp.remove();
-    inp.addEventListener("change", () => { const h = inp.value; this.setAppearance(kind, key, [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255) as V3); done(); });
-    inp.addEventListener("blur", () => setTimeout(done, 500));
-    inp.click();
+    pickColour(cur, c => this.setAppearance(kind, key, c));
   }
+
+  /** The part's own colour (null = the default one) as one undo step. */
+  setPartColor(color: V3 | null) { this.store?.change("Part colour", d => { if (color) d.color = color; else delete d.color; }); }
 
   /** Sets (or with null removes) a face's or a feature's colour as one undo step. */
   setAppearance(kind: "face" | "feature", key: string, color: V3 | null) {
@@ -5765,17 +5916,20 @@ export class ModelController {
       // Snapped as later clicks are (origin, vertices, centres on the face): the face's plane stands in for the sketch frame.
       const fc = hit ? this.host.viewer.parts[0]?.data.faces[hit.faceId] : undefined;
       const sn = hit && fc?.normal ? this.holeSnap(e, { o: fc.centroid, n: fc.normal, x: [1, 0, 0], y: [0, 1, 0] }) : null;
-      void this.holePositions(hit && "face" in r ? sn ?? hit.point : undefined);
+      void this.holePositions(hit && "face" in r ? sn ?? hit.point : undefined, e);
       return;
     }
     const hit = this.host.faceAt(e.clientX, e.clientY);
     const fr = this.last?.frames[f.id];
+    // A vertex, midpoint or hole centre of another component (edit in context) places a hole over it, seen past this part or not.
+    const cp = fr && !(hit && this.holeSnap(e, fr)) ? this.ctxPointAt(e.clientX, e.clientY) : null;
+    if (cp) { void this.holePositions(cp, e); return; }
     if (!hit) return;
     // A face other than the hole's face (FR-FT-052): a hole there, square to that face where it was clicked (curved faces too).
     const other = f.plane && "face" in f.plane ? this.faceRef(hit.faceId) : null;
     if (other && !other.name.startsWith(`${f.id}:`) && "face" in f.plane! && other.name !== f.plane.face.name) { this.toggleSpot(f, other, hit.point); return; }
     // On the hole's face: into the position sketch, with a point here.
-    if (fr) { void this.holePositions(this.holeSnap(e, fr) ?? hit.point); return; }
+    if (fr) { void this.holePositions(this.holeSnap(e, fr) ?? hit.point, e); return; }
     // Clicks made before the plane's frame arrives are placed once it does.
     if (!fr || this.pendingHole.length) { this.pendingHole.push({ p: hit.point, at: { clientX: e.clientX, clientY: e.clientY } }); return; }
     this.placeHole(f, this.holeSnap(e, fr) ?? hit.point, fr);
@@ -5862,7 +6016,7 @@ export class ModelController {
    * dimensioned and constrained like any sketch points; ✓ on the sketch comes back to the hole. `at` = a point
    * clicked on the face: the first new point.
    */
-  private async holePositions(at?: V3) {
+  private async holePositions(at?: V3, ev?: PointerEvent) {
     const m = this.mode;
     if (m.kind !== "feature" || m.draft.type !== "hole" || !this.store) return;
     const f = m.draft;
@@ -5893,7 +6047,7 @@ export class ModelController {
     mm.editor.setTool("point");
     if (at) {
       const fr = mm.editor.frame, d: V3 = [at[0] - fr.o[0], at[1] - fr.o[1], at[2] - fr.o[2]];
-      mm.editor.addPointAt([d[0] * fr.x[0] + d[1] * fr.x[1] + d[2] * fr.x[2], d[0] * fr.y[0] + d[1] * fr.y[1] + d[2] * fr.y[2]]);
+      mm.editor.addPointAt([d[0] * fr.x[0] + d[1] * fr.x[1] + d[2] * fr.x[2], d[0] * fr.y[0] + d[1] * fr.y[1] + d[2] * fr.y[2]], ev);
     }
     toast(t("Hole positions: place points, dimension them, then ✓ to go back to the hole."));
     this.renderBar();
@@ -6324,7 +6478,7 @@ export class ModelController {
       if (row === 0 && flip) {
         const fb = document.createElement("button");
         fb.className = "mc-handle mc-vflip";
-        fb.textContent = "⇄";
+        fb.innerHTML = icon("flip", 16);
         fb.title = t("Reverse direction");
         fb.setAttribute("aria-label", t("Reverse direction"));
         fb.addEventListener("click", () => { flip.click(); });
@@ -7316,6 +7470,7 @@ export class ModelController {
 
   /** Whether the pointer is on a drag arrow; the one hit becomes the arrow in use. */
   private arrowHit(e: PointerEvent) {
+    if (this.host.forced?.()) return false;
     const ray = this.ray(e);
     for (const a of this.arrows) {
       // Ctrl/Meta+click adds to the selection: the push arrow on a picked face must not take it.
@@ -8021,27 +8176,27 @@ export class ModelController {
     const pinned = loadMacros().filter(m => m.pinned);
     if (!pinned.length) return "";
     const why = t("Finish or cancel the command first.");
-    return `<div class="mc-sep"></div>` + pinned.map(m => `<button class="mc-b mc-macro" data-macro="${esc(m.id)}" title="${esc(t("Run macro {name}", { name: m.name }))}"${busy ? ` disabled data-why="${esc(why)}"` : ""}><span class="mc-i" aria-hidden="true">▶</span><span class="mc-l" translate="no">${esc(m.name)}</span></button>`).join("");
+    return `<div class="mc-sep"></div>` + pinned.map(m => `<button class="mc-b mc-macro" data-macro="${esc(m.id)}" title="${esc(t("Run macro {name}", { name: m.name }))}"${busy ? ` disabled data-why="${esc(why)}"` : ""}><span class="mc-i" aria-hidden="true">${icon("play")}</span><span class="mc-l" translate="no">${esc(m.name)}</span></button>`).join("");
   }
 
   /** The quick snap button in the quick access bar while sketching (FR-SK-046); shows the active snap. */
   private quickSnapButton(ed: SketchEditor): string {
     const on = ed.quickSnap ? SNAP_KINDS.find(k => k[0] === ed.quickSnap)![1] : null;
     const title = t("Quick snaps: pick one snap type for the next point");
-    return `<div class="mc-sep"></div><button class="mc-b mc-qsnap${on ? " on" : ""}" data-fly="qsnap" aria-haspopup="menu" title="${esc(title)}"${on ? ' aria-pressed="true"' : ""}><span class="mc-i" aria-hidden="true">⌖</span><span class="mc-l">${esc(on ? t(on) : t("Quick snaps"))} ▾</span></button>`;
+    return `<div class="mc-sep"></div><button class="mc-b mc-qsnap${on ? " on" : ""}" data-fly="qsnap" aria-haspopup="menu" title="${esc(title)}"${on ? ' aria-pressed="true"' : ""}><span class="mc-i" aria-hidden="true">${icon("quickSnap")}</span><span class="mc-l">${esc(on ? t(on) : t("Quick snaps"))} ▾</span></button>`;
   }
 
   /** Grid, snap to grid and automatic relations toggles in the quick access bar while sketching (FR-UI-055). */
   private sketchToggles(ed: SketchEditor): string {
     const tg = (k: string, icon: string, label: string, title: string, on: boolean) =>
       `<button class="mc-b mc-qt${on ? " on" : ""}" data-qt="${k}" title="${esc(title)}" aria-pressed="${on}"><span class="mc-i" aria-hidden="true">${icon}</span><span class="mc-l">${esc(label)}</span></button>`;
-    return tg("grid", "#", t("Grid"), t("Show grid"), ed.grid)
-      + tg("gridsnap", "⌗", t("Snap to grid"), t("Points that snap to nothing else go to the nearest grid point; hold Ctrl to place freely."), ed.gridSnap)
-      + tg("autorels", "⊥", t("Inferences"), t("Lines snap horizontal, vertical, perpendicular, parallel or tangent and keep that relation; hold Ctrl to draw without them."), ed.autoRels)
-      + tg("adddims", "↔", t("Add dimensions"), t("New lines, rectangles, circles and arcs get their sizes as dimensions and the Modify box opens on each."), ed.addDims)
-      + tg("shade", "▨", t("Shade"), t("Fill closed regions while sketching, so an outline that does not close shows at once."), ed.shadeRegions)
-      + tg("showdims", "⇹", t("Show dimensions"), t("Dimensions on the sketch; off hides them (a selected one still shows) to see the shape."), ed.showDims)
-      + (this.host.openSettings ? `<button class="mc-b mc-qset" data-qset="sketch" title="${esc(t("Sketch settings: relations, snaps, grid and display (Ctrl+,)"))}"><span class="mc-i" aria-hidden="true"><svg viewBox="3 3 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M17.25 10.74L19.14 11.04L19.14 12.96L17.25 13.26L16.60 14.82L17.72 16.37L16.37 17.72L14.82 16.60L13.26 17.25L12.96 19.14L11.04 19.14L10.74 17.25L9.18 16.60L7.63 17.72L6.28 16.37L7.40 14.82L6.75 13.26L4.86 12.96L4.86 11.04L6.75 10.74L7.40 9.18L6.28 7.63L7.63 6.28L9.18 7.40L10.74 6.75L11.04 4.86L12.96 4.86L13.26 6.75L14.82 7.40L16.37 6.28L17.72 7.63L16.60 9.18Z"/><circle cx="12" cy="12" r="2.6"/></svg></span><span class="mc-l">${esc(t("Settings"))}</span></button>` : "");
+    return tg("grid", icon("grid"), t("Grid"), t("Show grid"), ed.grid)
+      + tg("gridsnap", icon("gridsnap"), t("Snap to grid"), t("Points that snap to nothing else go to the nearest grid point; hold Ctrl to place freely."), ed.gridSnap)
+      + tg("autorels", icon("autorels"), t("Inferences"), t("Lines snap horizontal, vertical, perpendicular, parallel or tangent and keep that relation; hold Ctrl to draw without them."), ed.autoRels)
+      + tg("adddims", icon("adddims"), t("Add dimensions"), t("New lines, rectangles, circles and arcs get their sizes as dimensions and the Modify box opens on each."), ed.addDims)
+      + tg("shade", icon("shade"), t("Shade"), t("Fill closed regions while sketching, so an outline that does not close shows at once."), ed.shadeRegions)
+      + tg("showdims", icon("showdims"), t("Show dimensions"), t("Dimensions on the sketch; off hides them (a selected one still shows) to see the shape."), ed.showDims)
+      + (this.host.openSettings ? `<button class="mc-b mc-qset" data-qset="sketch" title="${esc(t("Sketch settings: relations, snaps, grid and display (Ctrl+,)"))}"><span class="mc-i" aria-hidden="true">${icon("settings")}</span><span class="mc-l">${esc(t("Settings"))}</span></button>` : "");
   }
 
   /** Flips one sketch toggle, remembers it, and keeps the quick bar and the sketch panel in step. */
@@ -8458,7 +8613,7 @@ export class ModelController {
         list.push({ id: "", icon: pick.edge ? "╱" : "▱", label: pick.edge ? t("Edge") : t("Face") });
         const f = this.store.feature(this.last.faceNames[fid]?.split(":")[0] ?? "");
         if (f) {
-          list.push({ id: f.id, icon: f.type === "extrude" && f.op === "cut" ? ICONS.cut : ICONS[f.type] ?? "•", label: featureLabel(f.name) });
+          list.push({ id: f.id, icon: f.type === "extrude" && f.op === "cut" ? ICONS.cut : ICONS[f.type] ?? icon("body"), label: featureLabel(f.name) });
           const sk = "sketch" in f && typeof f.sketch === "string" ? this.store.feature(f.sketch) : undefined;
           if (sk) list.push({ id: sk.id, icon: ICONS.sketch, label: featureLabel(sk.name) });
         }
@@ -8807,13 +8962,13 @@ export class ModelController {
     let html = row("part", ICONS.part, d.name, "", " ft-root");
     html += `<div class="ft-group" role="group">`;
     html += row("material", ICONS.material, d.material ? t(d.material.name) : t("Material <not specified>"), "", " ft-plane");
-    html += row("configs", "◇", t("Configuration: {name}", { name: d.config ?? "Default" }), "", " ft-plane");
-    html += row("equations", "Σ", d.vars?.length ? t("Equations ({n})", { n: d.vars.length }) : t("Equations"), "", " ft-plane");
+    html += row("configs", icon("config"), t("Configuration: {name}", { name: d.config ?? "Default" }), "", " ft-plane");
+    html += row("equations", icon("equations"), d.vars?.length ? t("Equations ({n})", { n: d.vars.length }) : t("Equations"), "", " ft-plane");
     for (const std of ["XY", "XZ", "YZ"] as const) {
       const hid = (d.stdHidden ?? []).includes(std);
-      html += row(`std:${std}`, ICONS.plane, t(STD_NAMES[std]), `<span class="ft-tools">${eyeButton(hid, t(STD_NAMES[std]))}</span>`, ` ft-plane${hid ? " hid" : ""}`);
+      html += row(`std:${std}`, icon(`plane${std}`), t(STD_NAMES[std]), `<span class="ft-tools">${eyeButton(hid, t(STD_NAMES[std]))}</span>`, ` ft-plane${hid ? " hid" : ""}`);
     }
-    html += row("origin", "⊹", t("Origin"), "", " ft-plane");
+    html += row("origin", icon("origin"), t("Origin"), "", " ft-plane");
     html += this.bodiesRows(row);
     html += cutListRows(this.cutItems(), !this.closedFolders.has("cutlist"), row, this.doc.cutProps, this.doc.subWelds);
     html += `</div>`;
@@ -8835,15 +8990,15 @@ export class ModelController {
       const rel = par.has(f.id) ? " ft-parent" : kids.has(f.id) ? " ft-child" : "";
       const relTip = par.has(f.id) ? t("Used by the selected feature") : kids.has(f.id) ? t("Uses the selected feature") : "";
       const editing = (m.kind === "sketch" && m.id === f.id) || (m.kind === "feature" && !m.isNew && m.index === i);
-      const icon = f.type === "extrude" && f.op === "cut" ? ICONS.cut : f.type === "custom" && f.icon ? f.icon : ICONS[f.type] ?? "•";
+      const glyph = f.type === "extrude" && f.op === "cut" ? ICONS.cut : f.type === "custom" && f.icon ? f.icon : ICONS[f.type] ?? icon("body");
       const badge = s && !s.ok ? `<span class="ft-err" title="${esc(statusText(s))}" role="img" aria-label="${esc(t("Error"))}: ${esc(statusText(s))}">⚠</span>`
         : s?.code === "warning" ? `<span class="ft-warn" title="${esc(statusText(s))}" role="img" aria-label="${esc(t("Warning"))}: ${esc(statusText(s))}">⚠</span>` : "";
       const hid = this.isHidden(f);
-      const tools = `<span class="ft-tools">${hid == null ? "" : eyeButton(hid, featureLabel(f.name))}<button class="icon" tabindex="-1" data-a="sup" title="${esc(f.suppressed ? t("Unsuppress") : t("Suppress"))}" aria-label="${esc(f.suppressed ? t("Unsuppress") : t("Suppress"))}">${f.suppressed ? "◌" : "●"}</button><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`;
+      const tools = `<span class="ft-tools">${hid == null ? "" : eyeButton(hid, featureLabel(f.name))}<button class="icon" tabindex="-1" data-a="sup" title="${esc(f.suppressed ? t("Unsuppress") : t("Suppress"))}" aria-label="${esc(f.suppressed ? t("Unsuppress") : t("Suppress"))}">${icon(f.suppressed ? "unsuppress" : "suppress", 16)}</button><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`;
       const runMark = this.customRunning === f.id ? `<span class="ft-run" title="${esc(t("Running the script…"))}" role="img" aria-label="${esc(t("Running the script…"))}">⟳</span>` : "";
       const relMark = rel ? `<span class="ft-rel" title="${esc(relTip)}" role="img" aria-label="${esc(relTip)}">${par.has(f.id) ? "↑" : "↓"}</span>` : "";
-      const note = f.comment ? `<span class="ft-note" data-a="note" title="${esc(f.comment)}" role="img" aria-label="${esc(t("Comment"))}: ${esc(f.comment)}">💬</span>` : "";
-      const ice = i < frozen ? `<span class="ft-ice" title="${esc(t("Frozen"))}" role="img" aria-label="${esc(t("Frozen"))}">❄</span>` : "";
+      const note = f.comment ? `<span class="ft-note" data-a="note" title="${esc(f.comment)}" role="img" aria-label="${esc(t("Comment"))}: ${esc(f.comment)}">${icon("comment", 14)}</span>` : "";
+      const ice = i < frozen ? `<span class="ft-ice" title="${esc(t("Frozen"))}" role="img" aria-label="${esc(t("Frozen"))}">${icon("freeze", 14)}</span>` : "";
       // External reference (FR-ASM-030): -> in context, ->* locked, ->? out of context (a CAD app marks).
       const xk = ctxMark(d, f);
       const xm = xk === "none" ? null : xk === "locked" ? ["->*", t("External reference (locked)")] : this.context ? ["->", t("External reference")] : ["->?", t("External reference (out of context)")];
@@ -8851,7 +9006,7 @@ export class ModelController {
       // A feature with an absorbed sketch folds it away (FR-HIS-013).
       const kidsOf = [...absorbed.values()].includes(i), open = !this.closedFeats.has(f.id);
       const twist = kidsOf ? `<button class="icon ft-twist" tabindex="-1" data-a="twist" aria-expanded="${open}" title="${esc(open ? t("Collapse") : t("Expand"))}" aria-label="${esc(open ? t("Collapse") : t("Expand"))}">${open ? "▾" : "▸"}</button>` : "";
-      return row(f.id, icon, featureLabel(f.name), runMark + ext + relMark + note + ice + badge + tools, `${hid ? " hid" : ""}${child ? " child" : ""}${inFolder ? " infolder" : ""}${f.suppressed ? " sup" : ""}${i >= end ? " rolled" : ""}${i < frozen ? " frozen" : ""}${editing ? " editing" : ""}${s && !s.ok ? " bad" : ""}${rel}${kidsOf ? " ft-parentrow" : ""}`, ` data-i="${i}"${f.comment ? ` title="${esc(`${featureLabel(f.name)}\n${f.comment}`)}"` : ""} draggable="${m.kind === "none" && i >= frozen}"${kidsOf ? ` aria-expanded="${open}"` : ""}`).replace('<span class="ft-ico"', `${twist}<span class="ft-ico"`);
+      return row(f.id, glyph, featureLabel(f.name), runMark + ext + relMark + note + ice + badge + tools, `${hid ? " hid" : ""}${child ? " child" : ""}${inFolder ? " infolder" : ""}${f.suppressed ? " sup" : ""}${i >= end ? " rolled" : ""}${i < frozen ? " frozen" : ""}${editing ? " editing" : ""}${s && !s.ok ? " bad" : ""}${rel}${kidsOf ? " ft-parentrow" : ""}`, ` data-i="${i}"${f.comment ? ` title="${esc(`${featureLabel(f.name)}\n${f.comment}`)}"` : ""} draggable="${m.kind === "none" && i >= frozen}"${kidsOf ? ` aria-expanded="${open}"` : ""}`).replace('<span class="ft-ico"', `${twist}<span class="ft-ico"`);
     };
     // Folders (FR-HIS-009): a folder row comes before its first member; closed folders hide their members.
     const frozen = this.frozenCount();
@@ -8859,7 +9014,7 @@ export class ModelController {
     for (const g of d.folders ?? []) for (const x of g.ids) folderOf.set(x, g);
     const shownFolder = new Set<string>();
     let inFolder = false;
-    const freezeBar = `<div class="ft-freeze" role="separator" aria-label="${esc(t("Freeze bar"))}" title="${esc(t("Freeze bar: the features above it are not rebuilt"))}"><span>❄ ${esc(t("Freeze bar"))}</span></div>`;
+    const freezeBar = `<div class="ft-freeze" role="separator" aria-label="${esc(t("Freeze bar"))}" title="${esc(t("Freeze bar: the features above it are not rebuilt"))}"><span>${icon("freeze", 14)} ${esc(t("Freeze bar"))}</span></div>`;
     const bar = `<div class="ft-rollback" role="treeitem" tabindex="0" aria-selected="false" aria-label="${esc(t("Rollback bar: drag, or use the arrow keys"))}" title="${esc(t("Rollback bar: drag, or use the arrow keys"))}"></div>`;
     d.features.forEach((f, i) => {
       if (i === end) html += bar;
@@ -9251,21 +9406,27 @@ export class ModelController {
   }
 
   /** A pop-up menu at x, y; Esc or Tab closes it and calls `back` (focus returns there). */
-  private showMenu(items: ([string, () => void, string?] | null)[], x: number, y: number, back: () => void) {
+  private showMenu(items: ([string, () => void, string?] | DocRow | null)[], x: number, y: number, back: () => void) {
     const menu = $("#mc-menu");
-    menu.innerHTML = items.map((it, k) => (it ? `<button role="menuitem" tabindex="-1" data-k="${k}"><span class="mc-i" aria-hidden="true">${it[2] || menuIcon(it[0])}</span>${esc(it[0])}</button>` : `<hr role="separator" />`)).join("");
+    const heading = items.some(it => it && typeof it[2] === "object") ? `<div class="mc-menu-h" role="presentation">${esc(t("Open documents"))}</div>` : "";
+    menu.innerHTML = heading + items.map((it, k) => {
+      if (!it) return `<hr role="separator" />`;
+      const at = `role="menuitem" tabindex="-1" data-k="${k}"`;
+      return typeof it[2] === "object" ? docRowHtml(it[0], it[2], at)
+        : `<button ${at}><span class="mc-i" aria-hidden="true">${it[2] || menuIcon(it[0])}</span>${esc(it[0])}</button>`;
+    }).join("");
     menu.hidden = false;
     const r = menu.getBoundingClientRect();
     menu.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
     menu.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
     const btns = [...menu.querySelectorAll<HTMLButtonElement>("button")];
-    btns.forEach(b => b.addEventListener("click", () => { this.closeMenu(); items[+b.dataset.k!]![1](); }));
+    btns.forEach(b => b.addEventListener("click", () => { const it = items[+b.dataset.k!]!; if (typeof it[2] === "object" && it[2].why) return; this.closeMenu(); it[1](); }));
     menu.onkeydown = e => {
       const k = btns.indexOf(document.activeElement as HTMLButtonElement);
       if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); btns[(k + (e.key === "ArrowDown" ? 1 : -1) + btns.length) % btns.length].focus(); }
       else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); this.closeMenu(); back(); }
     };
-    btns[0]?.focus();
+    (btns.find(b => !b.hasAttribute("aria-disabled")) ?? btns[0])?.focus();
   }
 
   private closeMenu() { const m = document.getElementById("mc-menu"); if (m && !m.hidden) { m.hidden = true; m.innerHTML = ""; } }
@@ -9294,7 +9455,7 @@ export class ModelController {
       const tools = `<span class="ft-tools"><button class="icon ft-eye${hidden ? " off" : ""}" tabindex="-1" data-a="bhide" title="${esc(hidden ? t("Show body") : t("Hide body"))}" aria-label="${esc(hidden ? t("Show body") : t("Hide body"))}: ${esc(name)}">${hidden ? EYE_OFF : EYE}</button>`
         + `<input type="color" class="ft-color" tabindex="-1" data-bcolor value="${hex(st[b.key]?.color)}" title="${esc(t("Body colour"))}" aria-label="${esc(t("Body colour"))}: ${esc(name)}" />`
         + `<button class="icon" tabindex="-1" data-a="bdel" title="${esc(t("Delete body"))}" aria-label="${esc(t("Delete body"))}: ${esc(name)}">✕</button></span>`;
-      html += row(`body:${b.key}`, "▣", name, tools, ` infolder ft-body${hidden ? " sup hid" : ""}`);
+      html += row(`body:${b.key}`, icon("body"), name, tools, ` infolder ft-body${hidden ? " sup hid" : ""}`);
     }
     return html;
   }
@@ -9538,7 +9699,7 @@ export class ModelController {
       const note = document.createElement("p");
       note.className = "pm-measnote";
       note.setAttribute("role", "status");
-      note.textContent = t("Measuring: clicks in the view measure. Esc or 📏 goes back to picking.");
+      note.textContent = t("Measuring: clicks in the view measure. Esc or the ruler goes back to picking.");
       okc.closest(".pm-head")!.after(note);
     }
     const b = document.createElement("button");
@@ -9548,7 +9709,7 @@ export class ModelController {
     const tip = this.measuring ? t("Back to picking (Esc)") : t("Measure without leaving the command (M)");
     b.title = tip;
     b.setAttribute("aria-label", tip);
-    b.textContent = "📏";
+    b.innerHTML = icon("measure");
     b.addEventListener("click", () => this.setMeasuring(!this.measuring));
     okc.prepend(b);
   }
@@ -9568,7 +9729,7 @@ export class ModelController {
     const card = document.createElement("div");
     card.className = "pm-coach";
     card.setAttribute("role", "note");
-    card.innerHTML = `<div class="pm-coach-h"><span aria-hidden="true">💡</span> <b>${esc(t(title))}</b></div><p>${esc(t(how))}</p>`
+    card.innerHTML = `<div class="pm-coach-h"><span aria-hidden="true">${icon("bulb")}</span> <b>${esc(t(title))}</b></div><p>${esc(t(how))}</p>`
       + `<div class="pm-coach-a"><button class="btn small" data-coach="ok">${esc(t("Got it"))}</button><button class="btn small ghost" data-coach="off">${esc(t("Turn off tips"))}</button></div>`;
     card.addEventListener("click", e => {
       const a = (e.target as HTMLElement).closest<HTMLElement>("[data-coach]")?.dataset.coach;
@@ -10091,7 +10252,7 @@ export class ModelController {
       const focus = document.activeElement === inp;
       if (focus || inp.value !== inp.defaultValue) typing.set(key, { value: inp.value, focus, a: inp.selectionStart, b: inp.selectionEnd });
     });
-    pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(title)}</h3><span class="pm-okc"><button class="pm-pin${this.pinned ? " on" : ""}" data-k="pin" aria-pressed="${this.pinned}" title="${esc(t("Keep visible: OK starts the same command again (Ctrl+Enter does it once)"))}" aria-label="${esc(t("Keep visible"))}">📌</button><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
+    pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(title)}</h3><span class="pm-okc"><button class="pm-pin${this.pinned ? " on" : ""}" data-k="pin" aria-pressed="${this.pinned}" title="${esc(t("Keep visible: OK starts the same command again (Ctrl+Enter does it once)"))}" aria-label="${esc(t("Keep visible"))}">${icon("pushpin")}</button><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + err + `<p class="pm-help muted">${esc(m.isNew ? t("Set the values; the view shows the result. ✓ or Enter keeps it, ✕ or Esc cancels.") : t("Editing: ✓ or Enter applies the change, ✕ or Esc cancels."))}</p>`
       + name + body;
     typing.forEach((st, key) => {
@@ -11026,13 +11187,7 @@ export class ModelController {
       inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commit(); } });
     });
     pm.querySelector("[data-a=cfgcsv]")!.addEventListener("click", () => download(new Blob([configTable(this.doc)], { type: "text/csv" }), `${this.doc.name || "part"}-configurations.csv`));
-    pm.querySelector("[data-a=cfgin]")!.addEventListener("click", () => {
-      const inp = document.createElement("input");
-      inp.type = "file";
-      inp.accept = ".csv,.txt,text/csv";
-      inp.onchange = async () => { const f = inp.files?.[0]; if (f) this.importConfigTable(await f.text()); };
-      inp.click();
-    });
+    pm.querySelector("[data-a=cfgin]")!.addEventListener("click", () => askFile(".csv,.txt", async f => this.importConfigTable(await f.text())));
     pm.querySelector("[data-a=add]")!.addEventListener("click", () => {
       const name = nextConfigName(d);
       this.store!.change(`Add configuration ${name}`, dd => addConfig(dd, name));
@@ -11223,8 +11378,8 @@ export class ModelController {
       + `<p class="pm-help muted">${esc(t("Draw with the tools above. Double-click a dimension to change it."))}</p>`
       + `<ul class="pm-legend" aria-label="${esc(t("Sketch colours"))}"><li><i class="sw under"></i>${esc(t("Blue: under defined, can still move"))}</li><li><i class="sw full"></i>${esc(t("Black: fully defined by dimensions and relations"))}</li><li><i class="sw over"></i>${esc(t("Red: over defined, relations or dimensions conflict"))}</li><li><i class="sw cons"></i>${esc(t("Dashed: construction geometry, not in profiles"))}</li><li><i class="sw hot"></i>${esc(t("Thick turquoise: under the cursor, what a click takes"))}</li><li><i class="sw sel"></i>${esc(t("Orange: selected"))}</li><li><i class="sw fill"></i>${esc(t("Light blue fill: a closed region a feature can use"))}</li><li><i class="sw open"></i>${esc(t("Orange dot: an open end, joined to nothing"))}</li></ul>`
       + `<div class="pm-sec"><h4>${esc(t("Selected"))}: ${nSel}</h4>`
-      + (nSel ? `<div class="pm-rels">${rels.map(r => `<button class="btn small rel-btn" data-rel="${r}" title="${esc(t(REL_NAME[r]))}">${relIcon(r)}<span>${esc(t(REL_NAME[r]))}</span></button>`).join("")}</div>`
-        + `<div class="pm-rels"><button class="btn small" data-a="cons">${esc(t("Construction"))}</button>${ed.canMerge() ? `<button class="btn small rel-btn" data-a="merge" title="${esc(t("Merge the two points into one"))}">${relIcon("merge")}<span>${esc(t("Merge points"))}</span></button>` : ""}<button class="btn small danger" data-a="del">${esc(t("Delete"))}</button></div>`
+      + (nSel ? `<div class="pm-rels">${rels.map(r => `<button class="btn small rel-btn" data-rel="${r}" title="${esc(t(REL_NAME[r]))}">${relPic(r)}<span>${esc(t(REL_NAME[r]))}</span></button>`).join("")}</div>`
+        + `<div class="pm-rels"><button class="btn small" data-a="cons">${esc(t("Construction"))}</button>${ed.canMerge() ? `<button class="btn small rel-btn" data-a="merge" title="${esc(t("Merge the two points into one"))}">${relPic("merge")}<span>${esc(t("Merge points"))}</span></button>` : ""}<button class="btn small danger" data-a="del">${esc(t("Delete"))}</button></div>`
         : `<p class="muted">${esc(t("Select sketch items or model edges to add relations (Ctrl+click for more)."))}</p>`)
       + (ed.piercing ? `<p class="muted pm-pierce" role="status">${esc(t("Click a model edge that crosses the sketch plane: the point moves to where it pierces the plane."))}</p>` : "")
       + `</div>`
@@ -11387,14 +11542,16 @@ export class ModelController {
     const f = UNITS[units.current].f;
     const LABEL: Record<string, string> = { x: "X", y: "Y", x1: "Start X", y1: "Start Y", x2: "End X", y2: "End Y", len: "Length", ang: "Angle", cx: "Centre X", cy: "Centre Y", r: "Radius", sweep: "Arc angle" };
     const TITLE: Record<EntityProps["kind"], string> = { point: "Point", line: "Line", circle: "Circle", arc: "Arc" };
+    // A model edge picked for a relation: it is named as such and its values are only read.
+    const comp = ed.refOf(pr.id);
     const field = (k: string) => {
       const angle = k === "ang" || k === "sweep";
       const val = angle ? trimNum((pr.v[k] * 180) / Math.PI, 4) : trimNum(pr.v[k] * f, 4);
-      const ro = k === "sweep";
+      const ro = k === "sweep" || comp != null;
       return `<label class="pm-field"><span>${esc(t(LABEL[k]))}</span><span class="pm-in"><input type="text" inputmode="decimal" class="pm-n" data-ep="${k}" value="${val}"${ro ? " readonly" : ""} /><span class="muted">${angle ? "°" : units.current}</span></span></label>`;
     };
-    return `<div class="pm-sec pm-entprops"><h4>${esc(t(TITLE[pr.kind]))}</h4>${Object.keys(pr.v).map(field).join("")}`
-      + `<p class="muted pm-help">${esc(t("Type a value to move it; relations and dimensions still hold."))}</p></div>`;
+    return `<div class="pm-sec pm-entprops"><h4>${esc(comp == null ? t(TITLE[pr.kind]) : comp ? pr.kind === "point" ? `${t("Point")} · ${comp}` : t("Edge of {comp}", { comp }) : t(pr.kind === "point" ? "Point" : "Edge"))}</h4>${Object.keys(pr.v).map(field).join("")}`
+      + (comp != null ? "</div>" : `<p class="muted pm-help">${esc(t("Type a value to move it; relations and dimensions still hold."))}</p></div>`);
   }
 
   private bindEntityBox(pm: HTMLElement, ed: SketchEditor) {
@@ -11779,6 +11936,9 @@ export class ModelController {
       const ref = ed ? this.edgeRefs([ed])[0] : undefined;
       return ref ? { p: snap.point, model: { t: "onVertex", vertex: { edge: ref, at: snap.point }, geo: { k: "point", o: snap.point } } } : { p: snap.point };
     }
+    // A vertex, midpoint or hole centre of another component (edit in context) places it there.
+    const cp = this.ctxPointAt(e.clientX, e.clientY);
+    if (cp) return { p: cp };
     const eh = free ? null : this.host.edgeAt(e.clientX, e.clientY);
     if (eh?.edge) {
       const on = this.edgeClick(eh.edge, e.clientX, e.clientY, scr), ref = this.edgeRefs([eh.edge])[0];
@@ -12305,7 +12465,7 @@ export class ModelController {
     if (points.length && !s3.sel.some(id => f.segs.some(g => g.id === id))) add += rb("fix", points.every(id => f.pts.find(p => p.id === id)?.fixed) ? t("Unfix") : t("Fix"));
     if (s3.sel.length) add += `<button class="btn small danger" data-s3a="del">${esc(t("Delete"))}</button>`;
     const relLabel = (r: Sk3Rel) => this.relLabel3d(r);
-    const rels = f.rels.map(r => `<li><span class="rel-row">${relIcon((r.t === "onLine" ? "onCurve" : r.t) as RelIconKind)}${esc(relLabel(r))}</span> <span class="muted" translate="no">${r.e.map(entName).join(", ")}</span> <button class="icon" data-s3rdel="${r.id}" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></li>`).join("");
+    const rels = f.rels.map(r => `<li><span class="rel-row">${relPic((r.t === "onLine" ? "onCurve" : r.t) as RelIconKind)}${esc(relLabel(r))}</span> <span class="muted" translate="no">${r.e.map(entName).join(", ")}</span> <button class="icon" data-s3rdel="${r.id}" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></li>`).join("");
     const dims = f.dims.map((d, i) => `<li class="s3dim"><label class="pm-field"><span translate="no">D${i + 1} (${d.t === "fillet" ? `<span translate="yes">${esc(t("Fillet"))}</span> ` : ""}${esc(d.e.map(entName).join(", "))}${d.t === "planeDist" || d.t === "planeAngle" ? ` – ${d.plane ?? "XY"}` : ""})</span><input type="text" inputmode="decimal" class="pm-n" data-s3dim="${d.id}" value="${esc(d.val.expr ?? (d.t === "angle" || d.t === "planeAngle" ? trimNum((d.val.v * 180) / Math.PI, 4) : trimNum(d.val.v * u, 4)))}" />${d.t === "angle" || d.t === "planeAngle" ? "°" : ""}</label> <button class="icon" data-s3ddel="${d.id}" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></li>`).join("");
     // The status line says what a click does now (FR-SK-080).
     const ms = document.getElementById("mc-status");
@@ -12458,17 +12618,12 @@ export class ModelController {
       else if (a === "clear") upd(() => { f.edges = []; }, true);
       else if (a === "clearf") upd(() => { f.faces = []; }, true);
       else if (a === "csv") {
-        const input = document.createElement("input");
-        input.type = "file"; input.accept = ".csv,.txt,.xyz,text/csv,text/plain";
-        input.addEventListener("change", async () => {
-          const file = input.files?.[0];
-          if (!file) return;
+        askFile(".csv,.txt,.xyz", async file => {
           const pts = parseXyz(await file.text(), 1 / UNITS[units.current].f);
           if (pts.length < 2) { toast(t("The file has fewer than two points (x, y, z per line)."), true); return; }
           upd(() => { f.pts = pts; }, true);
           toast(t("{n} point read|{n} points read", { n: pts.length }));
         });
-        input.click();
       }
     }));
   }
@@ -12596,7 +12751,7 @@ export class ModelController {
     const sel = ed.selection;
     const shown = sel.size ? rels.filter(r => sel.has(r.id) || r.e.some(x => sel.has(x))) : rels;
     return (sel.size ? `<p class="muted">${esc(t("Relations of the selection:"))}</p>` : "")
-      + `<ul class="pm-rel-list">${shown.map(r => `<li${bad.has(r.id) ? ' class="pm-err"' : r.dangling ? ' class="pm-dangling"' : ""}><span class="rel-row">${relIcon(r.ext ? "edge" : r.t)}<button class="link" data-selrel="${r.id}">${esc(t(relName(r)))}</button>${bad.has(r.id) ? ` · ${esc(t("conflicting"))}` : r.dangling ? ` · ${esc(t("dangling"))} <button class="link" data-reattach="${r.id}">${esc(t("Re-attach"))}</button>` : ""}</span><button class="icon" data-delrel="${r.id}" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))} ${esc(t(relName(r)))}">✕</button></li>`).join("")}</ul>`;
+      + `<ul class="pm-rel-list">${shown.map(r => `<li${bad.has(r.id) ? ' class="pm-err"' : r.dangling ? ' class="pm-dangling"' : ""}><span class="rel-row">${relPic(r.ext ? "edge" : r.t)}<button class="link" data-selrel="${r.id}">${esc(t(relName(r)))}</button>${bad.has(r.id) ? ` · ${esc(t("conflicting"))}` : r.dangling ? ` · ${esc(t("dangling"))} <button class="link" data-reattach="${r.id}">${esc(t("Re-attach"))}</button>` : ""}</span><button class="icon" data-delrel="${r.id}" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))} ${esc(t(relName(r)))}">✕</button></li>`).join("")}</ul>`;
   }
 
   /** Exact body properties from the last rebuild (density 1). */
@@ -12691,7 +12846,6 @@ function sketchSegments(sk: SketchFeature, f: Frame, cons = false): number[] {
   return out;
 }
 
-const S = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 /** Whether a feature uses a sketch up (a CAD app hides it once used). */
 /** Whether view face i belongs to one of the bodies `keys` (the worker lists shown faces body by body). */
 function bodyFaces(bodies: { key: string; faces?: number }[], keys: string[]): (i: number) => boolean {
@@ -12835,142 +12989,32 @@ const SURF_TOOLS = (): [SurfTool, string, string][] => [
   ["replaceface", t("Replace Face"), t("Replace faces of a solid with a surface")],
 ];
 
+/** The command icons (icons/set.ts has the pictures): most commands carry their picture's name. */
 const ICON_SVG: Record<string, string> = {
   ...SM_ICONS,
-  extsurf: S('<path d="M2 12c2-3 4-3 6 0s4 3 6 0"/><path d="M2 7c2-3 4-3 6 0s4 3 6 0"/><path d="M2 7v5M14 7v5"/>'),
-  planesurf: S('<path d="M2 11l4-7h8l-4 7z" fill="currentColor" fill-opacity=".2"/>'),
-  offsurf: S('<path d="M2 13c3-4 9-4 12 0"/><path d="M2 8c3-4 9-4 12 0" stroke-dasharray="2 1.5"/><path d="M8 10V6"/>'),
-  knit: S('<path d="M2 4h5v8H2zM9 4h5v8H9z"/><path d="M7 6h2M7 8h2M7 10h2"/>'),
-  revsurf: S('<path d="M8 1v14" stroke-dasharray="2 1.5"/><path d="M12 3c2 3 2 7 0 10M4 3c-2 3-2 7 0 10"/>'),
-  loftsurf: S('<path d="M2 13l4-3M14 13l-4-3M2 13h12M6 10h4"/><path d="M5 4h6M5 4l1 6M11 4l-1 6"/>'),
-  trimsurf: S('<path d="M2 11l4-7h8l-4 7z"/><path d="M9 2v13" stroke-dasharray="2 1.5"/>'),
-  fillsurf: S('<path d="M3 5l5-3 5 3v6l-5 3-5-3z"/><path d="M5 6l3-2 3 2v4l-3 2-3-2z" fill="currentColor" fill-opacity=".3" stroke="none"/>'),
-  extendsurf: S('<path d="M2 12l3-6h6l-3 6z"/><path d="M11 6h4M8 12h4l3-6" stroke-dasharray="2 1.5"/>'),
-  untrimsurf: S('<path d="M2 12l3-6h9l-3 6z" stroke-dasharray="2 1.5"/><path d="M5 11l2-4h4l-2 4z" fill="currentColor" fill-opacity=".3"/>'),
-  intersect: S('<rect x="2" y="3" width="8" height="8"/><rect x="6" y="6" width="8" height="8"/><path d="M6 6h4v5H6z" fill="currentColor" fill-opacity=".35" stroke="none"/>'),
-  replaceface: S('<path d="M2 14V7h10v7z"/><path d="M1 6c4-3 9-3 14 0" stroke-dasharray="2 1.5"/><path d="M7 9V5"/>'),
-  thicken: S('<path d="M2 9c3-3 9-3 12 0v3c-3-3-9-3-12 0z" fill="currentColor" fill-opacity=".2"/>'),
-  sweep: S('<path d="M3 13c0-6 4-10 10-10"/><circle cx="3" cy="13" r="1.8"/><circle cx="13" cy="3" r="1.8"/>'),
-  sweepcut: S('<path d="M2 6h12v8H2z"/><path d="M4 12c2-4 5-5 8-5" stroke-dasharray="2 1.5"/>'),
-  loft: S('<path d="M3 13h6v-2H3zM9 4h4v3H9z"/><path d="M3 11l6-7M9 11l4-4"/>'),
-  loftcut: S('<path d="M2 6h12v8H2z"/><path d="M5 12h3l3-4H9z" fill="currentColor" fill-opacity=".3"/>'),
-  boundary: S('<path d="M3 13h7M6 4h7"/><path d="M3 13c0-4 1-7 3-9M10 13c1-3 2-6 3-9" stroke-dasharray="2 1.5"/>'),
-  boundarycut: S('<path d="M2 6h12v8H2z"/><path d="M4 12h5l2-4H7z" fill="currentColor" fill-opacity=".3" stroke-dasharray="2 1.5"/>'),
-  import: S('<path d="M8 2v8M5 7l3 3 3-3"/><path d="M3 11v3h10v-3"/>'),
-  combine: S('<circle cx="6" cy="8" r="4"/><circle cx="10" cy="8" r="4"/>'),
-  indent: S('<path d="M2 7h4v3h4V7h4v4H2z"/><path d="M6 2h4v8H6z" stroke-dasharray="2 1.5"/>'),
-  bsplit: S('<path d="M2 4h12v9H2z"/><path d="M9 2l-2 13"/>'),
-  movebody: S('<path d="M2 9h6v5H2z"/><path d="M8 9l3-3h3v5l-3 3M9 3h5v5"/>'),
-  scale: S('<path d="M2 14V8h6v6z"/><path d="M8 8l6-6M10 2h4v4"/>'),
-  flex: S('<path d="M2 14h3a7 7 0 0 0 7-7V2"/><path d="M5 14v-3M12 7h-3" stroke-dasharray="1.5 1.5"/>'),
-  deform: S('<path d="M1 12h3c2 0 2-6 4-6s2 6 4 6h3"/><path d="M8 1v3M6.5 2.8 8 4.3l1.5-1.5"/>'),
-  delbody: S('<path d="M3 5h10v9H3z"/><path d="M5 7l6 6M11 7l-6 6"/>'),
-  dome: S('<path d="M2 13h12v-3H2z"/><path d="M3 10a5 4 0 0 1 10 0"/>'),
-  wrap: S('<ellipse cx="8" cy="3.5" rx="5" ry="1.5"/><path d="M3 3.5v9c0 .8 2.2 1.5 5 1.5s5-.7 5-1.5v-9"/><path d="M6 7h4v4H6z"/>'),
-  moveface: S('<path d="M2 8h9v6H2z"/><path d="M6 8V3M4 5l2-2 2 2"/><path d="M2 8l3-3h9l-3 3M14 5v6l-3 3"/>'),
-  savebodies: S('<path d="M3 3h8l2 2v8H3z"/><path d="M5 3v4h5V3M5 13V9h6v4"/>'),
-  heal: S('<path d="M3 13l7-7 3 3-7 7H3z"/><path d="M9 3l4 4M12 2l2 2"/>'),
-  recognize: S('<path d="M2 5h12v8H2z"/><circle cx="8" cy="9" r="2.2"/><path d="M5 2l-2 2M11 2l2 2"/>'),
-  recblend: S('<path d="M2 13V7a5 5 0 0 1 5-5h7v11z"/><path d="M5 2l-2 2M11 2l2 2"/>'),
-  recall: S('<path d="M2 7h12v7H2z"/><path d="M6 7V4h4v3"/><circle cx="5" cy="10.5" r="1.3"/><path d="M8 1.5l1 1.6 1.8.3-1.3 1.3.3 1.8L8 5.6 6.2 6.5l.3-1.8-1.3-1.3 1.8-.3z"/>'),
-  recext: S('<path d="M2 6h12v7H2z"/><path d="M6 6V3h4v3"/><path d="M5 1l-2 2M11 1l2 2"/>'),
-  delface: S('<path d="M2 6h9v8H2z"/><path d="M2 6l3-3h9l-3 3M14 3v8l-3 3"/><path d="M12 1l3 3M15 1l-3 3"/>'),
-  split: S('<path d="M2 4h12v9H2z"/><path d="M8 1v14" stroke-dasharray="2 1.5"/>'),
-  rib: S('<path d="M2 14h12M3 14V3"/><path d="M3 5l9 9" stroke-width="2.6"/>'),
-  sketch3d: S('<path d="M2 12l5 2 7-4M7 14V7l7-4M7 7L2 5"/><path d="M2 12V5" stroke-dasharray="1.5 1.5"/>'),
-  xyzcurve: S('<path d="M2 13c3-1 3-7 6-7s3 5 6 3"/><circle cx="2" cy="13" r="1"/><circle cx="8" cy="6" r="1"/><circle cx="14" cy="9" r="1"/>'),
-  compcurve: S('<path d="M2 12h5l3-6h4"/><circle cx="7" cy="12" r="1"/><circle cx="10" cy="6" r="1"/>'),
-  projcurve: S('<path d="M3 3h10M5 3v6M11 3v6" stroke-dasharray="1.5 1.5"/><path d="M2 13c2-3 4-3 6-3s4 0 6 3"/>'),
-  sweepsurf: S('<path d="M2 12c3 0 4-8 8-8h4"/><path d="M2 12l3 2M14 4l-2 3M5 14c3 0 4-7 7-7"/>'),
-  helix: S('<path d="M4 14c4 0 8-1 8-2s-8-1-8-2 8-1 8-2-8-1-8-2 8-1 8-2"/>'),
-  sketch: S('<path d="M2.5 13.5 4 9.5l7-7 2.5 2.5-7 7z"/><path d="M9.5 4 12 6.5"/>'),
-  extrude: S('<path d="M3 11h7v3H3z"/><path d="M3 11l3-3h7l-3 3M13 8v3l-3 3"/><path d="M8 7V2M6 4l2-2 2 2"/>'),
-  cut: S('<path d="M2 6h12v8H2z"/><path d="M6 6v4h4V6" fill="currentColor" fill-opacity=".3"/><path d="M8 4V1M6.5 2.5 8 4l1.5-1.5"/>'),
-  revolve: S('<path d="M8 1.5v13" stroke-dasharray="2 1.5"/><path d="M12.5 8a4.5 2 0 1 1-9 0"/><path d="M3.5 8a4.5 2 0 0 1 8-1.2M11.5 6.8l.4-1.6M11.5 6.8l-1.6-.2"/>'),
-  fillet: S('<path d="M2.5 13.5V8a5.5 5.5 0 0 1 5.5-5.5h5.5"/>'),
-  chamfer: S('<path d="M2.5 13.5V7l4.5-4.5h6.5"/>'),
-  undo: S('<path d="M5 3 2 6l3 3"/><path d="M2 6h7.5a4 4 0 0 1 0 8H6"/>'),
-  redo: S('<path d="m11 3 3 3-3 3"/><path d="M14 6H6.5a4 4 0 0 0 0 8H10"/>'),
-  save: S('<path d="M2.5 2.5h9l2 2v9h-11z"/><path d="M5 2.5v3.5h5V2.5M5 13.5V9h6v4.5"/>'),
-  step: S('<path d="M8 10V2M5 5l3-3 3 3M3 9.5v4h10v-4"/>'),
-  exit: S('<path d="m3 8.5 3 3 7-7"/>'),
-  normal: S('<path d="M1.5 12 4.5 7h10l-3 5z"/><path d="M8 9.5V1.5M6 3.5l2-2 2 2"/>'),
-  edit: S('<path d="M2.5 2.5h7v4"/><path d="M2.5 2.5v11h5"/><path d="m8.5 13.5.5-2.5 4.5-4.5 2 2-4.5 4.5z"/>'),
-  editsk: S('<path d="M2 12.5h7M2 12.5 6 5"/><path d="m9 13.5.5-2.5 4-4 2 2-4 4z"/>'),
-  thread: S('<path d="M4 2.5h8M4 13.5h8M4 2.5v11M12 2.5v11"/><path d="M4 5.5l8-1.5M4 8.5l8-1.5M4 11.5l8-1.5" stroke-dasharray="1.6 1.2"/>'),
-  hole: S('<ellipse cx="8" cy="4.5" rx="5" ry="2"/><path d="M3 4.5v7M13 4.5v7"/><path d="M3 11.5a5 2 0 0 0 10 0"/><ellipse cx="8" cy="4.5" rx="2.2" ry=".9" fill="currentColor"/>'),
-  shell: S('<path d="M2.5 5 8 2l5.5 3v6L8 14l-5.5-3z"/><path d="M5 6.3 8 4.6l3 1.7v3.4L8 11.4 5 9.7z" fill="currentColor" fill-opacity=".3"/>'),
-  draft: S('<path d="M3 13.5h10"/><path d="M4.5 13.5 6.5 3h4l1 10.5" fill="currentColor" fill-opacity=".3"/><path d="M8 2.5v4" stroke-dasharray="1.5 1.2"/>'),
-  mirror: S('<path d="M8 1.5v13" stroke-dasharray="2 1.5"/><path d="M6 4 2.5 11H6z"/><path d="M10 4l3.5 7H10z" opacity=".55"/>'),
-  lpattern: S('<rect x="1.5" y="6" width="3.5" height="3.5"/><rect x="6.25" y="6" width="3.5" height="3.5" opacity=".7"/><rect x="11" y="6" width="3.5" height="3.5" opacity=".45"/><path d="M2 13h12M12 11.5l2 1.5-2 1.5"/>'),
-  spattern: S('<path d="M2 13 14 3" stroke-dasharray="1.5 1.5"/><rect x="1" y="11" width="3.5" height="3.5"/><rect x="6.25" y="6.25" width="3.5" height="3.5" opacity=".7"/><rect x="11.5" y="1.5" width="3.5" height="3.5" opacity=".45"/>'),
-  tpattern: S('<path d="M1.5 2.5h13v11h-13zM1.5 6h13M1.5 9.5h13M6 2.5v11"/>'),
-  fpattern: S('<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><circle cx="5" cy="5" r="1.3"/><circle cx="11" cy="5" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="5" cy="11" r="1.3"/><circle cx="11" cy="11" r="1.3"/>'),
-  cvpattern: S('<path d="M1.5 13C4 4 10 12 14.5 3" stroke-dasharray="1.5 1.5"/><circle cx="2.5" cy="11" r="1.6"/><circle cx="8" cy="8.3" r="1.6" opacity=".7"/><circle cx="13" cy="5" r="1.6" opacity=".45"/>'),
-  cpattern: S('<circle cx="8" cy="8" r="1"/><circle cx="8" cy="3" r="1.6"/><circle cx="12.5" cy="10.5" r="1.6" opacity=".7"/><circle cx="3.5" cy="10.5" r="1.6" opacity=".45"/>'),
-  filter: S('<path d="M2 3h12l-4.5 5.5V13l-3 1.5v-6z"/>'),
-  "sel:faces": S('<path d="M2.5 5.5 8 2.5l5.5 3v6L8 14.5l-5.5-3z" fill="currentColor" fill-opacity=".35"/>'),
-  "sel:edges": S('<path d="M2.5 5.5 8 2.5l5.5 3v6L8 14.5l-5.5-3z" opacity=".35"/><path d="M8 8.5v6" stroke-width="2.4"/>'),
-  "sel:vertices": S('<path d="M2.5 5.5 8 2.5l5.5 3v6L8 14.5l-5.5-3z" opacity=".35"/><circle cx="8" cy="8.5" r="2" fill="currentColor"/>'),
-  skdynmirror: S('<path d="M8 1.5v13" stroke-dasharray="1.6 1.4"/><path d="M2.5 12 6 4"/><path d="M13.5 12 10 4" opacity=".55"/><circle cx="6" cy="4" r="1.1" fill="currentColor"/>'),
-  skmirror: S('<path d="M8 1.5v13" stroke-dasharray="1.6 1.4"/><path d="M6 4 2.5 12H6z"/><path d="M10 4l3.5 8H10z" opacity=".55"/>'),
-  sklpat: S('<rect x="1.5" y="6" width="3" height="4"/><rect x="6.5" y="6" width="3" height="4" opacity=".6"/><rect x="11.5" y="6" width="3" height="4" opacity=".35"/>'),
-  skcpat: S('<circle cx="8" cy="8" r="1"/><circle cx="8" cy="2.8" r="1.6"/><circle cx="12.5" cy="10.6" r="1.6" opacity=".6"/><circle cx="3.5" cy="10.6" r="1.6" opacity=".35"/>'),
-  skmove: S('<path d="M8 1.5v13M1.5 8h13"/><path d="M6 3.5 8 1.5l2 2M6 12.5l2 2 2-2M3.5 6 1.5 8l2 2M12.5 6l2 2-2 2"/>'),
-  skrot: S('<path d="M13 8a5 5 0 1 1-1.5-3.5"/><path d="M12 1.8v2.9H9.1"/>'),
-  skscale: S('<rect x="1.5" y="8.5" width="6" height="6"/><rect x="1.5" y="1.5" width="13" height="13" stroke-dasharray="1.6 1.4"/><path d="M8.5 7.5l4-4M9.5 3.5h3v3"/>'),
-  skstretch: S('<path d="M1.5 3.5h6l3 4.5-3 4.5h-6z" stroke-dasharray="1.6 1.4"/><path d="M1.5 3.5h9l3 4.5-3 4.5h-9z"/><path d="M9 8h5M12 6l2 2-2 2"/>'),
-  sksec: S('<path d="M2 12 8 9l6 3-6 3z"/><path d="M8 1.5v7.5M3 6.5l5-2.5 5 2.5"/>'),
-  skblock: S('<path d="M2.5 2.5h11v11h-11z" stroke-dasharray="2 1.5"/><path d="M5 10l3-5 3 5z"/>'),
-  skinsblk: S('<path d="M5.5 5.5h8v8h-8z"/><path d="M8 11.5l1.5-3 1.5 3z"/><path d="M2.5 10.5v-8h8"/>'),
-  skpic: S('<path d="M1.5 2.5h13v11h-13z"/><path d="M1.5 11.5l4-4 3 3 2-2 4 4"/><circle cx="11" cy="5.5" r="1.2"/>'),
-  skdxf: S('<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3"/><path d="M5.5 9.5h5M5.5 12h5"/>'),
-  cons: S('<path d="M2 14 14 2" stroke-dasharray="2.2 1.8"/>'),
-  "sk:select": S('<path d="M3 2l9 5-4 1.2L6.5 13z"/>'),
-  "sk:line": S('<path d="M3 13 13 3"/><circle cx="3" cy="13" r="1.3" fill="currentColor"/><circle cx="13" cy="3" r="1.3" fill="currentColor"/>'),
-  "sk:rect": S('<path d="M2.5 4h11v8h-11z"/>'),
-  "sk:crect": S('<path d="M2.5 4h11v8h-11z"/><circle cx="8" cy="8" r=".9" fill="currentColor"/>'),
-  "sk:circle": S('<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r=".9" fill="currentColor"/>'),
-  "sk:arc": S('<path d="M2.5 11a5.5 5.5 0 0 1 11 0"/><circle cx="8" cy="11" r=".9" fill="currentColor"/>'),
-  "sk:point": S('<circle cx="8" cy="8" r="2" fill="currentColor"/>'),
-  "sk:text": S('<path d="M3 13L8 3l5 10M5 9h6"/>'),
-  axis: S('<path d="M2 14 14 2" stroke-dasharray="4 1.5 1 1.5"/>'),
-  point: S('<path d="M8 3v10M3 8h10M4.5 4.5l7 7M11.5 4.5l-7 7"/>'),
-  csys: S('<path d="M3 13h10M3 13V3M3 13l-1.5 1.5"/><path d="M11 11l2 2-2 2M1.5 5 3 3l1.5 2"/>'),
-  plane: S('<path d="M1.5 11 5 4h9.5L11 11z"/><path d="M8 7.5v-6M6.5 3 8 1.5 9.5 3" />'),
-  "sk:pcircle": S('<circle cx="8" cy="8" r="4.5"/><path d="M1.5 3.5h13M1.5 12.5h13M3.5 1.5v13"/>'),
-  "sk:circle3": S('<circle cx="8" cy="8" r="5.5"/><circle cx="2.5" cy="8" r="1.1" fill="currentColor"/><circle cx="12" cy="4.3" r="1.1" fill="currentColor"/><circle cx="11" cy="12.6" r="1.1" fill="currentColor"/>'),
-  "sk:tarc": S('<path d="M1.5 12.5h6"/><path d="M7.5 12.5a5 5 0 0 0 5-5"/><circle cx="7.5" cy="12.5" r="1.1" fill="currentColor"/><circle cx="12.5" cy="7.5" r="1.1" fill="currentColor"/>'),
-  "sk:cline": S('<path d="M2 14 14 2" stroke-dasharray="3 1.5 1 1.5"/>'),
-  "sk:mline": S('<path d="M2 12 14 4"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/>'),
-  "sk:arc3": S('<path d="M2.5 11a5.5 5.5 0 0 1 11 0"/><circle cx="2.5" cy="11" r="1.1" fill="currentColor"/><circle cx="13.5" cy="11" r="1.1" fill="currentColor"/><circle cx="8" cy="5.5" r="1.1" fill="currentColor"/>'),
-  "sk:polygon": S('<path d="M8 2 13.7 6.1 11.5 12.9h-7L2.3 6.1z"/>'),
-  "sk:trim": S('<path d="M2 13 13 2" stroke-dasharray="2 2"/><path d="M2 8h12"/><circle cx="5" cy="11" r="1.6"/><circle cx="11" cy="11" r="1.6"/><path d="M6.2 9.9 9.8 6M9.8 9.9 6.2 6"/>'),
-  "sk:spline": S('<path d="M2 12c2.5-8 5-8 6-4s3.5 4 6-4"/><circle cx="2" cy="12" r="1" fill="currentColor"/><circle cx="8" cy="8" r="1" fill="currentColor"/><circle cx="14" cy="4" r="1" fill="currentColor"/>'),
-  "sk:ellipse": S('<ellipse cx="8" cy="8" rx="6" ry="3.5" transform="rotate(-25 8 8)"/><circle cx="8" cy="8" r="0.9" fill="currentColor"/>'),
-  "sk:sspline": S('<path d="M2 13 5 3 11 13 14 3" stroke-dasharray="1.2 1.4"/><path d="M2 13C4 6 7 6 8 8S12 10 14 3"/>'),
-  "sk:parabola": S('<path d="M2.5 2.5Q8 20 13.5 2.5"/><circle cx="8" cy="7" r="0.9" fill="currentColor"/>'),
-  "sk:conic": S('<path d="M2.5 13Q3 3 13 2.5"/><path d="M2.5 13 2.5 2.5 13 2.5" stroke-dasharray="1.2 1.4"/>'),
-  "sk:eqn": S('<path d="M1.5 9c2-5 3.5-5 5 0s3 5 5 0 2.5-3 3-3"/><path d="M1.5 14.5h13M1.5 1.5v13" stroke-width="1"/>'),
-  "sk:earc": S('<path d="M2.6 10.5A6 3.5 -25 0 1 13.4 5.5"/><circle cx="8" cy="8" r="0.9" fill="currentColor"/><path d="M8 8 13.4 5.5" stroke-dasharray="1.2 1.4"/>'),
-  "sk:slot": S('<path d="M5 4.5h6a3.5 3.5 0 0 1 0 7H5a3.5 3.5 0 0 1 0-7z"/><path d="M5 8h6" stroke-dasharray="1.5 1.5"/>'),
-  "sk:rect3": S('<path d="M3 9.5 9.5 3l3.5 3.5L6.5 13z"/><circle cx="3" cy="9.5" r="1.1" fill="currentColor"/><circle cx="9.5" cy="3" r="1.1" fill="currentColor"/><circle cx="13" cy="6.5" r="1.1" fill="currentColor"/>'),
-  "sk:crect3": S('<path d="M3 9.5 9.5 3l3.5 3.5L6.5 13z"/><circle cx="8" cy="8" r="1.1" fill="currentColor"/><circle cx="11.25" cy="4.75" r="1.1" fill="currentColor"/>'),
-  "sk:pgram": S('<path d="M5 4h9l-3 8H2z"/>'),
-  "sk:cslot": S('<path d="M5 4.5h6a3.5 3.5 0 0 1 0 7H5a3.5 3.5 0 0 1 0-7z"/><path d="M5 8h6" stroke-dasharray="1.5 1.5"/><circle cx="8" cy="8" r="1.1" fill="currentColor"/>'),
-  "sk:aslot": S('<path d="M2.5 12.5a5.5 5.5 0 0 1 11 0M5.5 12.5a2.5 2.5 0 0 1 5 0M2.5 12.5a1.5 1.5 0 0 0 3 0M10.5 12.5a1.5 1.5 0 0 0 3 0"/><circle cx="8" cy="12.5" r="1" fill="currentColor"/>'),
-  "sk:aslot3": S('<path d="M2.5 12.5a5.5 5.5 0 0 1 11 0M5.5 12.5a2.5 2.5 0 0 1 5 0M2.5 12.5a1.5 1.5 0 0 0 3 0M10.5 12.5a1.5 1.5 0 0 0 3 0"/><circle cx="4" cy="12.5" r="1" fill="currentColor"/><circle cx="12" cy="12.5" r="1" fill="currentColor"/><circle cx="8" cy="5.5" r="1" fill="currentColor"/>'),
-  "sk:extend": S('<path d="M2 12 9 5"/><path d="M9 5l3.5-3.5" stroke-dasharray="1.5 1.5"/><path d="M10 14 14 2"/>'),
-  "sk:split": S('<path d="M2 12 7 7M9 5l5-5"/><circle cx="8" cy="6" r="1.4"/>'),
-  "sk:segment": S('<path d="M1.5 12.5l13-9"/><circle cx="5.8" cy="9.5" r="1.2" fill="currentColor"/><circle cx="10.2" cy="6.5" r="1.2" fill="currentColor"/><path d="M1.5 14.5v-2M14.5 5.5v-2"/>'),
-  "sk:jog": S('<path d="M1.5 11.5h4v-6h5v6h4"/><circle cx="5.5" cy="11.5" r="1" fill="currentColor"/><circle cx="10.5" cy="11.5" r="1" fill="currentColor"/>'),
-  "sk:chamfer": S('<path d="M2.5 13.5V7l4.5-4.5h6.5"/>'),
-  "sk:offset": S('<path d="M2.5 13.5V5.5a3 3 0 0 1 3-3h8"/><path d="M6 13.5V8a2 2 0 0 1 2-2h5.5" stroke-dasharray="1.5 1.5"/>'),
-  "sk:intersect": S('<path d="M2 11.5 8 8.5l6 3" opacity=".5"/><path d="M2 6h12" /><path d="M4.5 3.5v5M11.5 3.5v5" opacity=".5"/><circle cx="4.5" cy="6" r="1.2" fill="currentColor"/><circle cx="11.5" cy="6" r="1.2" fill="currentColor"/>'),
-  "sk:convert": S('<path d="M3 11 8 3l5 8z" opacity=".5"/><path d="M3 13.5h10"/><path d="M8 7v4m-2-2 2 2 2-2"/>'),
-  "sk:fillet": S('<path d="M2.5 13.5V8a5.5 5.5 0 0 1 5.5-5.5h5.5"/><path d="M2.5 2.5h3M2.5 2.5v3" stroke-dasharray="1.5 1.5"/>'),
-  "sk:dim": S('<path d="M2.5 4v8M13.5 4v8M2.5 8h11M5 6 2.5 8 5 10M11 6l2.5 2L11 10"/>'),
-  "sk:hord": S('<path d="M3 13V4M8 13V4M13 13V4"/><path d="M2 13h12" opacity=".5"/><path d="M2.5 2.5h1M7 2.5h2M12 2.5h2"/>'),
-  "sk:vord": S('<path d="M3 3h9M3 8h9M3 13h9"/><path d="M3 2v12" opacity=".5"/><path d="M13.5 2.5v1M13.5 7v2M13.5 12v2"/>'),
+  ...iconSet(same(
+    "extsurf", "planesurf", "offsurf", "knit", "revsurf", "loftsurf", "trimsurf", "fillsurf", "extendsurf",
+    "untrimsurf", "intersect", "replaceface", "thicken", "sweep", "sweepcut", "loft", "loftcut", "boundary",
+    "boundarycut", "import", "combine", "indent", "bsplit", "movebody", "scale", "flex", "deform", "delbody", "dome",
+    "wrap", "moveface", "savebodies", "heal", "recognize", "recblend", "recall", "recext", "delface", "split", "rib",
+    "sketch3d", "compcurve", "projcurve", "sweepsurf", "helix", "sketch", "extrude", "cut", "revolve", "fillet",
+    "chamfer", "undo", "redo", "save", "exit", "normal", "edit", "editsk", "thread", "hole", "shell", "draft",
+    "mirror", "lpattern", "spattern", "tpattern", "fpattern", "cvpattern", "cpattern", "filter", "skdynmirror",
+    "skmirror", "sklpat", "skcpat", "skscale", "skstretch", "sksec", "skinsblk", "axis", "point", "csys", "plane",
+  )),
+  ...iconSet({
+    xyzcurve: "curve", step: "export", "sel:faces": "face", "sel:edges": "edge", "sel:vertices": "vertex",
+    skmove: "move", skrot: "rotate", skblock: "block", skpic: "picture", skdxf: "dxf", cons: "construction",
+    "sk:select": "select", "sk:line": "skline", "sk:rect": "skrect", "sk:crect": "skcrect", "sk:circle": "skcircle",
+    "sk:arc": "skarc", "sk:point": "skpoint", "sk:text": "sktext", "sk:pcircle": "skpcircle",
+    "sk:circle3": "skcircle3", "sk:tarc": "sktarc", "sk:cline": "skcline", "sk:mline": "skmline",
+    "sk:arc3": "skarc3", "sk:polygon": "skpolygon", "sk:trim": "trim", "sk:spline": "skspline",
+    "sk:ellipse": "skellipse", "sk:sspline": "sksspline", "sk:parabola": "skparabola", "sk:conic": "skconic",
+    "sk:eqn": "skeqn", "sk:earc": "skearc", "sk:slot": "skslot", "sk:rect3": "skrect3", "sk:crect3": "skcrect3",
+    "sk:pgram": "skpgram", "sk:cslot": "skcslot", "sk:aslot": "skaslot", "sk:aslot3": "skaslot3",
+    "sk:extend": "skextend", "sk:split": "splitEnt", "sk:segment": "sksegment", "sk:jog": "skjog",
+    "sk:chamfer": "skchamfer", "sk:offset": "skoffset", "sk:intersect": "skintersect", "sk:convert": "skconvert",
+    "sk:fillet": "skfillet", "sk:dim": "dim", "sk:hord": "skhord", "sk:vord": "skvord",
+  }),
 };
 Object.assign(ICON_SVG, WELD_ICONS);

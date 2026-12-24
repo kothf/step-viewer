@@ -5,6 +5,96 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1036.0] - 2026-12-24
+
+### Changed
+
+- New 3D icons all over the app: command bars, menus, trees, side tabs, panels, the view bar, the start screen, Settings, the vault, drawings, simulation, motion studies and the menus of the Linux app. Each is a small shaded solid with the same view, light and colours as the file icons of parts and assemblies.
+- The colours say what a command does: cyan is the geometry you make, steel is what is already there, amber is the action, red takes something away, green holds or confirms, violet is a load or a surface.
+- Icons on the command bars are 24 px (16 before) and 18 px in menus and trees. A command that is off is grey.
+- Tree rows, mates, studies and motion tracks have pictures in place of typed signs. The three standard planes each show which one they are.
+
+## [1.1035.0] - 2026-12-24
+
+### Added
+
+- Select other…: right-click a face or an edge to pick one hidden behind it, as in other CAD apps. The list shows every face and edge under the cursor, front to back, and the row you point at lights up through the model. It works while measuring, inside commands (Fillet, Shell, Sketch, Convert entities and the rest), in assemblies, in the Mate panel and other assembly commands that pick in the view, on the parts around a part edited in context, and on STEP files.
+- Alt+click for the face behind works inside part commands too; again at the same spot it takes the next one instead.
+- A right-click while an assembly command picks in the view offers OK and Cancel, as in parts.
+- A click on a component in an assembly, in the view or the tree, brings up a small toolbar beside it, as in other CAD apps: Open first, then Edit in context, hide, transparency, suppress, fix, View mates and colour. The right-click menu has the same icons on top and is shorter for it.
+- Open works on sub-assemblies too. For a part inside a sub-assembly, the arrow beside Open lists the part and the sub-assemblies around it.
+- Assemblies show the colours given to a part's bodies, features and faces, also in sub-assemblies, patterns, mirrored parts and lightweight assemblies. A component's own colour covers them; Reset colour brings them back.
+- Installed Linux app: every file format the app works with has its own icon now, not only parts, assemblies and drawings: STEP, STL, IGES, BREP, OBJ, 3MF, glTF, SLDPRT, SLDASM, Gerber, drill files, DXF, DWG and VTU, each with its name on a band, and the app's simulation results, plugins and sketch blocks. In small sizes the band is left out.
+- Installed Linux app: the file manager offers MöbiusCAD for all the formats it opens (OBJ, 3MF, glTF, SLDPRT, SLDASM, Gerber, drill files, VTU, simulation results and plugins too).
+
+### Changed
+
+- Open part, Edit in context and New part open the part in its own document tab; the assembly stays in its tab. Several parts and sub-assemblies of one assembly can be open together. Showing the assembly takes in the changes as one undo step, and the part stays open.
+- Embed in the assembly is now Make virtual (store in assembly), as in other CAD apps, and sits with Link to file and Update links under Part file in the right-click menu; the tree marks such a component “virtual”. Keep in its own file turns it back.
+- What the assembly changes in a part (its material, an undo, a newer file) shows in the part's tab.
+- Closing a part or sub-assembly opened from an assembly asks nothing: the assembly keeps the changes, and saving it writes them to the files.
+- Edit in context shows the assembly as it is now each time the part's tab is opened.
+- Save all writes an assembly before its parts, so files the assembly wrote are not written twice.
+
+### Fixed
+
+- A component made virtual stays in the assembly. Before, the next Save wrote it to a file and linked it again.
+- A STEP file opened together with a part or drawing gets its tab. Before, only the part opened.
+- The first items of a long component menu, Open part among them, were hidden under the header.
+- An assembly no longer reports a sub-assembly as changed in its file when only the parts' fingerprints inside it moved on.
+- The tab on screen scrolls into sight when many documents are open, and screen readers hear which tabs have unsaved changes.
+- A colour picked for a face, feature or body is drawn as picked. It was too pale before, and the rest of the part turned paler with it.
+
+## [1.1034.0] - 2026-12-23
+
+### Fixed
+
+- Shared vault: two people checking out the same file at the same moment could both be told they had it, when the earlier lock record reached the folder only after the other person had read the locks back. A check-out now reads the locks again a moment later, and the one that lost takes its claim back, so it is not listed as a conflict.
+
+## [1.1033.0] - 2026-12-23
+
+### Fixed
+
+- Assistant: you can type a request before a provider is set up. The box was switched off without saying so. Send now keeps the text, says beside the box what is missing and offers the set-up; the text is still there afterwards.
+- Assistant: the cursor stays where it was when the panel redraws while you type. It jumped to the start of the text.
+
+## [1.1032.0] - 2026-12-23
+
+### Fixed
+
+- Insert component offers every document open in another tab: parts, STEP, IGES and BREP files, and assemblies (as sub-assemblies). Before, only open parts were listed; with a STEP file open, nothing but a file from disk was offered. An open document that cannot go in stays in the list and says why.
+- Linux app: a file picked in Insert component is inserted. Before, the dialog closed and nothing happened, since the browser engine dropped its answer.
+- Replace component and Insert body offer the open documents too.
+- A replaced component gets the next free number, so two components no longer share one name.
+- Commands that read a file (Insert component, Insert body, DXF, pictures, tables, blocks, Gerber) use one file dialog. In the Linux app it names the file types.
+
+## [1.1031.0] - 2026-12-23
+
+### Fixed
+
+- Edit in context: the centre of a hole in another part is caught while sketching. Only its rim was within reach before, so a point placed at the centre stayed loose. It works with every drawing tool, Dimension, quick snaps, the Hole command and 3D sketch points, on a turned view as well as straight on, and also when the edited part hides the hole. The sketch follows when the other part moves.
+- The centre of a hole tilted to the sketch plane is caught as well, and so are the ends of tilted arcs and other curved edges. The point is held to that centre and follows it when the hole moves or its tilt changes.
+- On a turned view the snaps look at where a vertex, midpoint or centre really is on screen. The ring shows where the point lands on the sketch plane, and a dashed line joins the two.
+- A click on an edge of another part picks that edge and lights it up where it is, instead of a copy on the edited part. The nearest edge on screen wins, and the panel names it ("Edge of Fan").
+- A loose sketch point dragged onto a vertex, midpoint or hole centre of the model is held there, of the edited part too.
+- The Point tool on a hole centre or on the end of a line makes a point there. Before, nothing appeared, so the Hole command got no position.
+
+### Added
+
+- The message line says what a click would take and on which part, for example "Centre point · Fan".
+
+## [1.1030.0] - 2026-12-23
+
+### Added
+
+- Component colour… for several picked components at once, as one undo step; Reset colour takes them all back.
+
+### Fixed
+
+- Component colour…, Face colour… and Feature colour… did nothing in the installed Linux app: its engine opens the colour window only for a field that is on the page and laid out. They open it now, and the colour picked is kept.
+- A colour set in Properties for a component of an assembly, or for a part, is saved in the document. Before, it was gone at the next change. Reset look takes a component's colour off again.
+- An assembly opened lightweight, or shown while it still builds, draws components in their own colours.
+
 ## [1.1029.0] - 2026-12-23
 
 ### Fixed
@@ -7430,7 +7520,14 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1029.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1036.0...HEAD
+[1.1036.0]: https://github.com/kothf/step-viewer/compare/v1.1035.0...v1.1036.0
+[1.1035.0]: https://github.com/kothf/step-viewer/compare/v1.1034.0...v1.1035.0
+[1.1034.0]: https://github.com/kothf/step-viewer/compare/v1.1033.0...v1.1034.0
+[1.1033.0]: https://github.com/kothf/step-viewer/compare/v1.1032.0...v1.1033.0
+[1.1032.0]: https://github.com/kothf/step-viewer/compare/v1.1031.0...v1.1032.0
+[1.1031.0]: https://github.com/kothf/step-viewer/compare/v1.1030.0...v1.1031.0
+[1.1030.0]: https://github.com/kothf/step-viewer/compare/v1.1029.0...v1.1030.0
 [1.1029.0]: https://github.com/kothf/step-viewer/compare/v1.1028.0...v1.1029.0
 [1.1028.0]: https://github.com/kothf/step-viewer/compare/v1.1027.0...v1.1028.0
 [1.1027.0]: https://github.com/kothf/step-viewer/compare/v1.1026.0...v1.1027.0

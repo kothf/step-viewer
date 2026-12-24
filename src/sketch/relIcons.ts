@@ -1,8 +1,9 @@
 /**
- * Sketch relation icons, as other CAD apps draw them: one small line drawing per relation type, in
- * `currentColor`, used on the Add Relations buttons, in the Relations list, in menus, beside the cursor while
- * drawing and as the glyphs on the sketch.
+ * Sketch relation icons, as other CAD apps draw them. `relPic` = the 3D picture on the Add Relations buttons, in
+ * the Relations list and in menus; `relIcon` = the small line drawing in `currentColor` on the sketch and beside
+ * the cursor, where the colour says the relation's state (red = in conflict).
  */
+import { icon, type IconName } from "../icons";
 import type { RelKind } from "../model/types";
 
 /** Icon keys: every 2D relation, plus "edge" (a fix that follows a model edge), "merge" and the 3D sketch ones. */
@@ -45,6 +46,10 @@ const BODY: Record<RelIconKind, string> = {
 export function relIcon(k: RelIconKind, size = 14, cls = "rel-ico"): string {
   return `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${BODY[k] ?? ""}</svg>`;
 }
+
+const PICS: Partial<Record<RelIconKind, IconName>> = { fix: "fix", merge: "merge", offset: "skoffset", symmetric: "skmirror" };
+/** A relation's 3D picture for buttons, lists and menus. */
+export const relPic = (k: RelIconKind, size = 18): string => icon(PICS[k] ?? (`r${k[0].toUpperCase()}${k.slice(1)}` as IconName), size, "rel-ico");
 
 /** Every key that has a drawing (tests). */
 export const REL_ICON_KINDS = Object.keys(BODY) as RelIconKind[];

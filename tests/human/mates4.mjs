@@ -220,7 +220,7 @@ const Z = [0, 0, 1];
     await pg.locator(".mc-menu button:visible, #mc-menu button:visible", { hasText: /^Delete/ }).first().click(); await pg.waitForTimeout(800);
   }
   await pg.click('#asm-tools [data-ac="insert"]'); await pg.waitForTimeout(300);
-  await pg.getByText(/^Open document:/).first().click(); await pg.waitForTimeout(800);
+  await pg.locator("#asm-menu [data-doc]:not([aria-disabled])").first().click(); await pg.waitForTimeout(800);
   await clickAt(pg, [vp[0] + 260, vp[1] + 140]); await pg.waitForTimeout(1500); await idle(pg);
   await pg.mouse.move(vp[0], vp[1]); await pg.keyboard.press("f"); await pg.waitForTimeout(900);
   const n = (await doc(pg)).comps.length;

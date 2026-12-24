@@ -2,6 +2,7 @@
 // sensible picks, property panel-style panels and their checks. The controller calls these; the
 // generic panel handlers take `data-num` (lengths, angles) and `data-k` (plain values), and the
 // `data-sm` controls here need their own handling (gauge rows, K-factor, toggles that add fields).
+import { iconSet, same } from "../icons";
 import { t } from "../i18n";
 import type { EdgeRef, FaceRef, Feature, Num, PartDoc, SketchFeature } from "../model/types";
 import { sketchPath, sketchProfile } from "../sketch/profile";
@@ -45,37 +46,16 @@ export const SM_TOOLS = (): [SmTool, string, string][] => [
 
 /** Default feature names (translated in the tree like the others). */
 export const SM_BASES = ["Lofted-Bend", "Base-Flange", "Convert-Solid", "Insert-Bends", "Edge-Flange", "Hem", "Sketched-Bend", "Jog", "Tab", "Break-Corner", "Closed-Corner", "Corner-Relief", "Sheet-Metal-Gusset", "Cross-Break", "Vent", "Normal-Cut", "Form-Tool", "Unfold", "Fold", "Miter-Flange", "Swept-Flange", "Tab-and-Slot", "Rip", "Flat-Pattern"];
-export const SM_TREE_ICONS: Record<string, string> = { smbase: "▬", smloft: "⏢", smflange: "⌐", smhem: "⊃", smbend: "⌙", smjog: "⎍", smtab: "▭", smcorner: "◿", smclosed: "⌟", smrelief: "◳", smgusset: "◺", smcross: "⨯", smvent: "▦", smcut: "⊡", smconvert: "⬓", sminsert: "⌴", smform: "◉", smunfold: "⤢", smfold: "⤡", smmiter: "⌐", smswept: "⌒", smtabslot: "⊓", smrip: "⫽", smflat: "▭" };
 
-const S = (body: string) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
-export const SM_ICONS: Record<string, string> = {
-  smbase: S('<path d="M2 10l4-3h8l-4 3z" fill="currentColor" fill-opacity=".25"/><path d="M2 10v1.6l4-3M10 10v1.6l4-3"/>'),
-  smloft: S('<path d="M2 13h12M4.5 4h7"/><path d="M2 13l2.5-9M14 13l-2.5-9M6 13l1-9M10 13l-1-9" stroke-dasharray="1.6 1.4"/>'),
-  smflange: S('<path d="M2 12h8a2 2 0 0 0 2-2V3"/><path d="M2 14h8a4 4 0 0 0 4-4V3"/>'),
-  smmiter: S('<path d="M2 13h6V8h5"/><path d="M8 13l3-3M13 8l-2 2" stroke-dasharray="1.6 1.4"/>'),
-  smswept: S('<path d="M2 13h4a3 3 0 0 0 3-3V8a3 3 0 0 1 3-3h2"/>'),
-  smhem: S('<path d="M2 6h10a2 2 0 0 1 0 4H6"/><path d="M2 4h10a4 4 0 0 1 0 8H6"/>'),
-  smbend: S('<path d="M2 12h6l5-7"/><path d="M8 3v11" stroke-dasharray="1.6 1.4"/>'),
-  smjog: S('<path d="M1.5 11h5l3-5h5"/><path d="M1.5 13h5.6l3-5h4.4"/>'),
-  smcorner: S('<path d="M2 13h7l5-5V3"/><path d="M9 13l5-5" stroke-dasharray="1.6 1.4"/><path d="M9 13V8h5"/>'),
-  smclosed: S('<path d="M3 3v10h10"/><path d="M5.5 3v7.5H13" stroke-dasharray="1.6 1.4"/><path d="M3 13l2.5-2.5"/>'),
-  smrelief: S('<path d="M2 13h7V9h4V3"/><path d="M9 13v-4h4" stroke-dasharray="1.6 1.4"/><circle cx="11" cy="11" r="2.4"/>'),
-  smgusset: S('<path d="M3 2v11h11"/><path d="M3 7l6 6" stroke-dasharray="1.6 1.4"/><path d="M3 9.5 6.5 13"/>'),
-  smcross: S('<path d="M2 4h12v8H2z"/><path d="M2 4l12 8M14 4 2 12" stroke-dasharray="1.6 1.4"/>'),
-  smvent: S('<rect x="2" y="3" width="12" height="10" rx="1"/><path d="M5 6h6M5 8h6M5 10h6"/>'),
-  smconvert: S('<path d="M3 5h10v8H3z" stroke-dasharray="1.6 1.4"/><path d="M3 5v8h10V5"/><path d="M8 1.5v2.5M6.5 2.8 8 4l1.5-1.2"/>'),
-  sminsert: S('<path d="M3 3v8a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V3"/>'),
-  smcut: S('<path d="M2 11h12M2 13h12"/><path d="M6 3v10M10 3v10" stroke-dasharray="1.6 1.4"/>'),
-  smform: S('<path d="M1.5 11h4a2.5 2.5 0 0 0 5 0h4"/><path d="M5.5 11 7 7h2l1.5 4" stroke-dasharray="1.6 1.4"/>'),
-  smunfold: S('<path d="M2 12h6l5-6"/><path d="M8 12h6" stroke-dasharray="1.6 1.4"/><path d="M12.5 8.5l1.5 2.5"/>'),
-  smfold: S('<path d="M2 12h12" stroke-dasharray="1.6 1.4"/><path d="M2 12h6l5-6"/><path d="M12 10.5l1-2.5"/>'),
-  smflat: S('<path d="M1.5 11h13M4 5h8"/><path d="M8 5v6" stroke-dasharray="1.6 1.4"/><path d="M4 5 1.5 11M12 5l2.5 6"/>'),
-  smrip: S('<path d="M2 13V3h5"/><path d="M9 3h5v10"/><path d="M2 13h12"/><path d="M7 3l1 4M9 3L8 7" stroke-dasharray="1.6 1.4"/>'),
-  smtabslot: S('<path d="M1.5 9h4V6h3v3h6"/><path d="M1.5 11h13"/><path d="M5 3.5h4" stroke-dasharray="1.6 1.4"/>'),
-  smprops: S('<path d="M2.5 2.5h11v11h-11z"/><path d="M5 6h6M5 8.5h6M5 11h4"/>'),
-  smdwg: S('<path d="M3 2h7l3 3v9H3z"/><path d="M5 12l1.5-5 1.5 3.5L9.5 7 11 12" />'),
-  smdxf: S('<path d="M3 2h7l3 3v9H3z"/><path d="M5 9h6M8 6v6" stroke-dasharray="1.6 1.4"/>'),
-};
+/** Command and tree icons. */
+export const SM_ICONS: Record<string, string> = iconSet({
+  ...same(
+    "smbase", "smloft", "smflange", "smmiter", "smswept", "smhem", "smbend", "smjog", "smcorner", "smclosed",
+    "smrelief", "smgusset", "smcross", "smvent", "smconvert", "sminsert", "smcut", "smform", "smunfold", "smfold",
+    "smflat", "smrip", "smtabslot", "smprops",
+  ),
+  smdwg: "dwg", smdxf: "dxf",
+});
 
 export interface DraftCtx {
   id: string;

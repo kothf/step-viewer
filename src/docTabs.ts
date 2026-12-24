@@ -2,7 +2,9 @@
 // at the bottom of the window, as in other CAD apps. Only one document is live at a time; the others are parked
 // with their undo history (`park`) and come back on a click (`resume`). A drawing is shown over the 3D view,
 // so while a drawing tab is active the 3D document under it stays live (`under`).
+import { icon, type IconName } from "./icons";
 import { t } from "./i18n";
+import type { DocLink } from "./docLinks";
 import { confirmModal } from "./ui";
 
 export type DocKind = "part" | "asm" | "drawing" | "model";
@@ -15,6 +17,8 @@ export interface DocTab {
   state: unknown;
   /** The camera of a parked 3D document (FR-DOC-003), put back when it is shown again. */
   view?: unknown;
+  /** The assemblies this document was opened from, the last used one last (src/linkedTabs.ts). */
+  links?: DocLink[];
 }
 
 export interface DocsHost {
@@ -34,6 +38,14 @@ export interface DocsHost {
   forget?(tab: DocTab): void;
   /** Asked before a tab closes (a vault check-in reminder); false keeps it open. */
   beforeClose?(tab: DocTab, unsaved: boolean): Promise<boolean>;
+  /** The assembly the tab was opened from keeps its edits, so closing it asks nothing. */
+  handOver?(tab: DocTab): boolean;
+  /** The tab to show after this one closes; null = its neighbour. */
+  after?(tab: DocTab): string | null;
+  /** The live 3D document after any change of tabs. */
+  shown?(tab: DocTab | null): void;
+  /** The assembly a tab was opened from, for its tooltip (two assemblies may each have a part of one name). */
+  from?(tab: DocTab): string;
 }
 
 /**
@@ -49,14 +61,7 @@ export interface ExtraTab {
   hide(): void;
 }
 
-const VAULT_ICON = '<path d="M2.5 3h11v10h-11z M8 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4 M3.5 13v1 M12.5 13v1"/>';
-
-const ICON: Record<DocKind, string> = {
-  part: '<path d="M8 2l5 3v6l-5 3-5-3V5z M8 8l5-3 M8 8v6 M8 8L3 5"/>',
-  asm: '<path d="M2 5l4-2 4 2v4l-4 2-4-2z M10 7l4 2v4l-4 2-4-2v-2"/>',
-  drawing: '<path d="M3 2h7l3 3v9H3z M10 2v3h3 M5 9h6 M5 11.5h4"/>',
-  model: '<path d="M2 4h12v9H2z M2 7h12 M6 7v6"/>',
-};
+const ICON: Record<DocKind, IconName> = { part: "part", asm: "assembly", drawing: "drawing", model: "model" };
 const KIND: Record<DocKind, string> = { part: "Part", asm: "Assembly", drawing: "Drawing", model: "Model" };
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
@@ -68,7 +73,7 @@ export class DocTabs {
   under: DocTab | null = null;
   private busy = false;
   private parking = false;
-  /** Edit part in place: the part replaces the assembly in the same tab (and back). */
+  /** A document replaces the live one in its tab. */
   private inPlace = false;
   private seq = 0;
   /** The Vault explorer's tab. */
@@ -115,18 +120,14 @@ export class DocTabs {
   dirtyTabs() { return this.tabs.filter(x => this.host.dirty(x)); }
 
   /** The live 3D document's tab (the active one, or the one under a drawing). */
-  private get live3d() { return this.active?.kind === "drawing" ? this.under : this.active; }
-
-  /** Runs an edit-in-place switch: the new document takes over the active tab instead of opening its own. */
-  inPlaceSwitch(fn: () => void) {
-    this.inPlace = true;
-    try { fn(); } finally { this.inPlace = false; }
-  }
+  get live3d() { return this.active?.kind === "drawing" ? this.under : this.active; }
 
   /** Opens a document in place of the live one, in its tab (a vault file reloaded after the vault changed it). */
   async replacing(fn: () => Promise<void>) {
     this.inPlace = true;
     try { await fn(); } finally { this.inPlace = false; }
+    // another version of the document: an assembly it was opened from takes it in
+    for (const l of this.live3d?.links ?? []) l.rev = -1;
   }
 
   /** A 3D document (part, assembly or model) is about to open: the one shown now is parked in its tab. */
@@ -214,10 +215,11 @@ export class DocTabs {
   async close(id: string) {
     const tab = this.tabs.find(x => x.id === id);
     if (!tab || this.busy) return;
-    const unsaved = this.host.dirty(tab);
+    const kept = this.host.handOver?.(tab) ?? false;
+    const unsaved = !kept && this.host.dirty(tab);
     if (unsaved && !(await confirmModal(t("{name} has unsaved changes. Close it anyway?", { name: tab.label.replace(/\s*•$/, "") }), t("Close"), t("Close document")))) return;
     if (this.host.beforeClose && !(await this.host.beforeClose(tab, false))) return;
-    const i = this.tabs.indexOf(tab);
+    const i = this.tabs.indexOf(tab), after = this.host.after?.(tab) ?? null;
     this.busy = true;
     try {
       this.host.forget?.(tab);
@@ -230,7 +232,7 @@ export class DocTabs {
         if (tab.kind === "drawing") this.under = null;
       }
     } finally { this.busy = false; }
-    if (!this.active && this.tabs.length) await this.activate(this.tabs[Math.min(i, this.tabs.length - 1)].id);
+    if (!this.active && this.tabs.length) await this.activate((this.tabs.find(x => x.id === after) ?? this.tabs[Math.min(i, this.tabs.length - 1)]).id);
     this.render();
   }
 
@@ -246,19 +248,28 @@ export class DocTabs {
     const extra = ex ? (() => {
       const name = ex.label();
       return `<div class="dt dt-extra${exOn ? " on" : ""}"><button type="button" class="dt-b" data-dt="@extra"${exOn ? ' aria-current="page"' : ""} title="${esc(name)}">`
-        + `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">${VAULT_ICON}</svg>`
+        + icon("vault", 16)
         + `<span class="dt-l">${esc(name)}</span></button>`
         + `<button type="button" class="dt-x" data-dtx="@extra" aria-label="${esc(t("Close {name}", { name }))}" title="${esc(t("Close {name}", { name }))}">×</button></div>`;
     })() : "";
+    const scroll = this.el.scrollLeft, focus = (document.activeElement as HTMLElement | null)?.closest?.<HTMLElement>("#doc-tabs [data-dt]")?.dataset.dt;
     this.el.innerHTML = extra + this.tabs.map(tab => {
       const on = tab === this.active && !exOn;
       const name = tab.label.replace(/\s*•$/, "");
-      const dirty = this.host.dirty(tab);
+      const dirty = this.host.dirty(tab), from = this.host.from?.(tab);
       return `<div class="dt${on ? " on" : ""}${tab === this.under ? " under" : ""}">`
-        + `<button type="button" class="dt-b" data-dt="${tab.id}"${on ? ' aria-current="page"' : ""} title="${esc(`${t(KIND[tab.kind])}: ${name}`)}">`
-        + `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">${ICON[tab.kind]}</svg>`
-        + `<span class="dt-l" translate="no">${esc(name)}</span>${dirty ? '<span class="dt-dirty" aria-hidden="true">•</span>' : ""}</button>`
+        + `<button type="button" class="dt-b" data-dt="${tab.id}"${on ? ' aria-current="page"' : ""} title="${esc(`${t(KIND[tab.kind])}: ${name}${from ? ` · ${t("opened from {asm}", { asm: from })}` : ""}${dirty ? ` (${t("unsaved changes")})` : ""}`)}">`
+        + icon(ICON[tab.kind], 16)
+        + `<span class="dt-l" translate="no">${esc(name)}</span>${dirty ? `<span class="dt-dirty" aria-hidden="true">•</span><span class="sr-only">${esc(t("unsaved changes"))}</span>` : ""}</button>`
         + `<button type="button" class="dt-x" data-dtx="${tab.id}" aria-label="${esc(t("Close {name}", { name }))}" title="${esc(t("Close {name}", { name }))}">×</button></div>`;
     }).join("");
+    // Redrawing keeps the row where it was scrolled; a tab just shown comes into sight.
+    this.el.scrollLeft = scroll;
+    if (focus) this.el.querySelector<HTMLElement>(`[data-dt="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+    const on = exOn ? "@extra" : this.active?.id ?? "";
+    if (on && on !== this.inSight) this.el.querySelector(`[data-dt="${CSS.escape(on)}"]`)?.closest(".dt")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    this.inSight = on;
+    this.host.shown?.(this.live3d);
   }
+  private inSight = "";
 }

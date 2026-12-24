@@ -1,9 +1,12 @@
 // Desktop app: the config folder fills localStorage before any other module reads it (userConfig.ts).
+import { edgeLabel, edgePairs, faceLabel, faceTris, litShape, openOtherList, orderPicks, type OtherKinds, type OtherPick } from "./selectOther";
 import "./keyLayout";
 import "./userConfig";
 import { isSnapOf } from "./undoSnap";
 import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from "./sim/resultsFile";
+import { icon, iconVars, type IconName } from "./icons";
 import { MI, iconSlot, menuIcon } from "./menuIcons";
+import { rgbOf } from "./colorPick";
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
 import { showSelStatus } from "./selStatus";
 import { nativeFree, nativeImportOn } from "./nativeImport";
@@ -25,6 +28,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { Viewer, type DisplayMode, type Part } from "./viewer/Viewer";
 import { NavCube } from "./viewer/NavCube";
+import { openDocs } from "./openDocs";
 import { DocTabs, type DocTab } from "./docTabs";
 import { packPart, PART_EXT, toJson, unpackPart } from "./model/file";
 import { journalDrop, journalKeep, onJournalFull, type JournalDoc } from "./model/journal";
@@ -104,11 +108,12 @@ import { recentAdd, recentFiles, recentItem, recentList } from "./recent";
 import { drawingOf, peekDrawing, uniqueDrawings, type FoundDrawing, type ModelKey } from "./drawing/findDrawing";
 import { packAsm, ASM_EXT, unpackAsm } from "./asm/file";
 import { fileIn, memDir, writeRefs } from "./asm/refs";
+import { LinkedTabs } from "./linkedTabs";
 import { rememberAsmFolder } from "./asm/folders";
 import { packedName, renameRefs, renames, type PackNames } from "./asm/packNames";
 import type { AsmDoc } from "./asm/types";
 import { bindValueDrops, dragValue } from "./valueDrop";
-import { bindLongPress } from "./longPress";
+import { bindLongPress, isLongPress } from "./longPress";
 import { bindAppMenu } from "./appMenu";
 import { handleOf, installDesktop, isDesktop, pickFiles, tApp } from "./desktop";
 import { installDesktopMenu } from "./desktopMenu";
@@ -220,6 +225,7 @@ applyThemeToViewer();
 /** Document tabs at the bottom (FR-DOC-003); set up once the controllers exist. */
 let docs: DocTabs | undefined;
 const modeller = new ModelController({
+  openDocs: () => openDocs(docs?.tabs ?? []),
   openSettings: page => openSettings(page),
   runMacro: id => void import("./script/ui").then(m => m.runPinned(macroHost, id)),
   // Event macros (FR-SC-143): only when one is set, so a part without them never loads the macro code.
@@ -254,6 +260,10 @@ const modeller = new ModelController({
     const r = viewer.renderer.domElement.getBoundingClientRect();
     return snapper.facesUnder(x - r.left, y - r.top).map(s => ({ faceId: s.face!.id, point: s.point.toArray() as [number, number, number] }));
   },
+  othersUnder: (x, y, kinds) => othersAt(x, y, kinds).length,
+  selectOther: (x, y, kinds) => openOthers(x, y, kinds),
+  pickBehind: (x, y, i) => { const o = othersAt(x, y, "face"); if (o.length) pickOther(o[i % o.length], x, y); },
+  forced: () => !!snapper.forced,
   snapAt: (x, y) => {
     const r = viewer.renderer.domElement.getBoundingClientRect();
     const s = snapper.pick(x - r.left, y - r.top);
@@ -320,7 +330,7 @@ const asm = new AsmController({
   viewer,
   openNames: () => (docs?.tabs ?? []).map(x => x.label.replace(/\s*•$/, "").replace(/\.[^.]+$/, "")),
   saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
-  partFiles: files => tiePartTabs(files),
+  partFiles: (files, subs) => { linked.savedWith(subs); tiePartTabs(files); },
   vp: vpEl,
   show: (parts, tree, first) => showModelled(parts, tree, tree.name, first),
   partAt: (x, y) => {
@@ -343,6 +353,7 @@ const asm = new AsmController({
     const idx = viewer.parts.indexOf(s.part), edge = s.part.data.edges.indexOf(s.edge);
     if (idx < 0 || edge < 0) return null;
     // A vertex: the snap says so, or the pointer is within a few pixels of an end of the edge it found.
+    if (snapper.forced) return { idx, edge };
     const e = s.edge, part = s.part;
     const px = (p: [number, number, number]) => { const w = viewer.toWorld(part, p).project(viewer.camera); return Math.hypot(r.left + ((w.x + 1) / 2) * r.width - x, r.top + ((1 - w.y) / 2) * r.height - y); };
     const d0 = px(e.start), d1 = e.closed ? Infinity : px(e.end);
@@ -350,6 +361,9 @@ const asm = new AsmController({
     if (!e.closed && (s.kind === "vertex" || Math.min(d0, d1) <= 7)) return { idx, edge, end: d0 <= d1 ? 0 : 1 };
     return { idx, edge };
   },
+  othersUnder: (x, y) => othersAt(x, y).length,
+  selectOther: (x, y) => openOthers(x, y),
+  forced: () => !!snapper.forced,
   facesAt: (x, y) => {
     const r = viewer.renderer.domElement.getBoundingClientRect();
     return snapper.facesUnder(x - r.left, y - r.top).map(s => ({ idx: viewer.parts.indexOf(s.part!), face: s.part!.data.faces.indexOf(s.face!) }));
@@ -360,9 +374,9 @@ const asm = new AsmController({
   measureTool: () => state.tool,
   picking: on => { if (on && state.selection) handlePick(null); updateHint(); },
   opened: label => docs?.opened("asm", label),
-  openParts: () => (docs?.tabs ?? []).filter(x => x.kind === "part" && x.state).map(x => { const st = x.state as PartTab; return { doc: st.store.doc, fileName: st.fileName || `${st.store.doc.name}.mcadprt` }; }),
-  // Edit part in place: the part takes over the assembly's tab, and Return to assembly takes it back.
-  editPart: (doc, file, label, back, ctx, handle, first) => (docs ? docs.inPlaceSwitch(() => modeller.editIn(doc, file, { label, back: d => docs!.inPlaceSwitch(() => back(d)) }, ctx, handle, first)) : modeller.editIn(doc, file, { label, back }, ctx, handle, first)),
+  openDocs: () => openDocs(docs?.tabs ?? []),
+  // Open part, Edit in context, a new part in place, Open sub-assembly: a tab of its own beside the assembly's.
+  openLinked: r => void linked.open(r),
   openPart: () => modeller.openPart(),
   appVersion: __APP_VERSION__,
 }, new URL("occt/", document.baseURI).href);
@@ -597,6 +611,7 @@ const gerber = new GerberView($("#gerber"), {
 const panels = initPanels($("#app"));
 initModals();
 initConfirmCorners();
+iconVars();
 // the desktop app opens files through a native dialog, so they keep their paths (Save goes back to them)
 const openPicker = () => {
   if (!isDesktop()) { $<HTMLInputElement>("#file-input").click(); return; }
@@ -907,18 +922,24 @@ function clearModelView() {
 }
 /** The camera a document tab was parked with, applied by its first show (FR-DOC-003). */
 let tabView: ReturnType<Viewer["getView"]> | null = null;
+const linked = new LinkedTabs(() => docs ?? null, modeller, asm);
 docs = new DocTabs({
+  handOver: tab => linked.handOver(tab),
+  after: tab => linked.after(tab),
+  shown: tab => linked.shown(tab),
+  from: tab => linked.from(tab),
   view: () => ($("#empty").hidden && viewer.parts.length ? viewer.getView() : null),
   park(kind) {
     if (kind === "part") return modeller.park();
     // an unsaved document going into a tab is kept by the journal too (a part keeps itself when it closes)
-    if (kind === "asm") { const j = asm.journalEntry(); if (j) journalKeep(j.doc, j.fileName); return asm.park(); }
+    if (kind === "asm") { linked.beforePark(docs?.live3d ?? null); const j = asm.journalEntry(); if (j) journalKeep(j.doc, j.fileName); return asm.park(); }
     if (kind === "drawing") { const j = drawing.journalEntry(); if (j) journalKeep(j.doc, j.fileName); return drawing.park(); }
     const src = modelSrc;
     modelSrc = null;
     return src;
   },
   async resume(tab: DocTab) {
+    linked.beforeShow(tab);
     tabView = tab.kind === "drawing" ? null : ((tab.view as typeof tabView) ?? null);
     if (tab.kind === "part") modeller.resume(tab.state as PartTab);
     else if (tab.kind === "asm") asm.resume(tab.state as AsmTab);
@@ -956,6 +977,7 @@ docs = new DocTabs({
     return vaultPanel.closeReminder(tie);
   },
   forget(tab) {
+    linked.closing(tab);
     // Closed without saving: no "recover unsaved work" entry for it later.
     const kept = tabDoc(tab);
     if (kept) journalDrop(kept.doc.id);
@@ -1525,7 +1547,8 @@ const boardGerbers = new Map<string, GerberSet>();
 async function pcbFilesOf(files: File[]): Promise<File[]> {
   const out: File[] = [];
   for (const f of files) {
-    if (is3dName(f.name)) continue;
+    // our own documents are ZIP files too, as a zipped Gerber set is
+    if (is3dName(f.name) || modeller.isPartName(f.name) || asm.isAsmName(f.name) || isDrawingName(f.name)) continue;
     if (isPcbName(f.name) || sniff(new Uint8Array(await f.slice(0, 8192).arrayBuffer()))) out.push(f);
   }
   return out;
@@ -1592,8 +1615,8 @@ async function toOpenTab(f: File, kind: "part" | "asm"): Promise<boolean> {
   if (!tab) return false;
   const same = toJson(docOf(tab).doc) === toJson(doc), dirty = docs.dirtyTabs().includes(tab);
   if (docs.active !== tab) await docs.activate(tab.id);
-  // a part opened from its assembly keeps that edit (and Return to assembly) rather than being read again
-  const fromAsm = kind === "part" && !tab.state && !!modeller.returnTo;
+  // a document that lives in its assembly keeps the assembly's version rather than being read again
+  const fromAsm = !!tab.links?.length && !linked.hasFile(tab);
   if (!same && !dirty && fromAsm) toast(t("{name} is open already, from its assembly.", { name: f.name }));
   else if (!same && !dirty) {
     await docs.replacing(async () => { if (kind === "part") await modeller.openFile({ name: f.name, data }); else await asm.openFile({ name: f.name, data }); });
@@ -1899,6 +1922,8 @@ function showModelled(parts: PartData[], tree: TreeNode, name: string, first: bo
     showEntity(hl.selFace, hl.selEdge, null);
     showEntity(hl.hoverFace, hl.hoverEdge, null);
   }
+  // The part Properties shows stays the one shown (a colour set there rebuilds): the new part in its place.
+  const was = !first && state.selectedParts.length === 1 && viewer.parts.length === parts.length ? state.selectedParts[0] : null;
   viewer.load(parts, tree, first && parts.length > 0);
   // the section caps' stencil passes hang on the part groups load just replaced
   if (!first && section.planes.some(p => p.enabled)) section.rebuild();
@@ -1911,6 +1936,9 @@ function showModelled(parts: PartData[], tree: TreeNode, name: string, first: bo
   $("#empty").hidden = true;
   setLoading(false);
   buildTree();
+  const now = was && viewer.parts[was.idx]?.data.name === was.data.name ? viewer.parts[was.idx] : null;
+  state.selectedNode = now ? nodeForPart(now) : null;
+  state.selectedParts = now && state.selectedNode ? [now] : [];
   renderProps();
   updateHint();
   if (first && parts.length) viewer.viewFrom(new THREE.Vector3(1, -1, 0.8), false);
@@ -2081,7 +2109,7 @@ function buildTree() {
     if (hasKids) row.setAttribute("aria-expanded", "true");
     row.tabIndex = depth === 0 ? 0 : -1;
     const sw = leafPart ? `<span class="swatch" aria-hidden="true" style="background:#${leafPart.baseColor.getHexString()}"></span>` : "";
-    row.innerHTML = `<span class="caret" aria-hidden="true">${hasKids ? "▾" : ""}</span><button class="eye" title="${esc(t("Show/hide"))}" aria-label="${esc(t("Show or hide {name}", { name: n.name }))}" tabindex="-1">●</button>${sw}<span class="nm" translate="no" title="${esc(n.name)}">${esc(n.name)}</span><span class="cnt">${count > 1 ? count : ""}</span>`;
+    row.innerHTML = `<span class="caret" aria-hidden="true">${hasKids ? "▾" : ""}</span><button class="eye" title="${esc(t("Show/hide"))}" aria-label="${esc(t("Show or hide {name}", { name: n.name }))}" tabindex="-1">${icon("show", 16)}</button>${sw}<span class="nm" translate="no" title="${esc(n.name)}">${esc(n.name)}</span><span class="cnt">${count > 1 ? count : ""}</span>`;
     el.appendChild(row);
     const kids = document.createElement("div");
     kids.className = "kids";
@@ -2132,7 +2160,7 @@ function refreshTreeVisibility() {
     const vis = ps.filter(p => p.visible).length;
     el.classList.toggle("hidden-part", vis === 0);
     const eye = el.querySelector(":scope > .row-n .eye") as HTMLElement;
-    eye.textContent = vis === 0 ? "○" : vis < ps.length ? "◐" : "●";
+    eye.innerHTML = icon(vis === 0 ? "hide" : vis < ps.length ? "fade" : "show", 16);
     el.classList.toggle("sel", n === state.selectedNode);
     el.querySelector(":scope > .row-n")!.setAttribute("aria-selected", String(n === state.selectedNode));
   }
@@ -2309,10 +2337,18 @@ function renderProps() {
 
 function bindPropControls() {
   const ps = state.selectedParts;
+  // In an assembly the colour is the component's (its other shown parts follow), in a part the part's: both are kept.
+  const own = asm.active ? asm.colourOwners(ps.map(p => viewer.parts.indexOf(p))) : null;
+  const tinted = own ? [...new Set([...ps, ...own.parts.map(i => viewer.parts[i]).filter(Boolean)])] : ps;
   $("#p-color")?.addEventListener("input", e => {
     const c = (e.target as HTMLInputElement).value;
-    ps.forEach(p => { p.baseColor.set(c); p.material.color.set(c); p.material.vertexColors = false; p.material.needsUpdate = true; });
+    tinted.forEach(p => { p.baseColor.set(c); p.material.color.set(c); p.material.vertexColors = false; p.material.needsUpdate = true; });
     viewer.invalidate();
+  });
+  $("#p-color")?.addEventListener("change", e => {
+    const c = rgbOf((e.target as HTMLInputElement).value);
+    if (own?.ids.length) asm.setColors(own.ids, c);
+    else if (modeller.active) modeller.setPartColor(c);
   });
   $("#p-opacity")?.addEventListener("input", e => {
     const o = parseFloat((e.target as HTMLInputElement).value);
@@ -2324,6 +2360,7 @@ function bindPropControls() {
   $("#p-showall")?.addEventListener("click", showAll);
   $("#p-fit")?.addEventListener("click", () => { const b = new THREE.Box3(); ps.forEach(p => b.expandByObject(p.mesh)); viewer.fit(true, b); });
   $("#p-reset")?.addEventListener("click", () => {
+    if (own?.ids.length && asm.doc?.components.some(c => c.color && own.ids.includes(c.id))) asm.setColors(own.ids, null);
     ps.forEach(p => {
       p.baseColor.setRGB(...p.data.color, THREE.SRGBColorSpace);
       p.material.color.set(p.data.colors ? 0xffffff : p.baseColor);
@@ -2971,22 +3008,22 @@ function renderReadout() {
   box.querySelectorAll<HTMLElement>("[data-cmode]").forEach(b => b.addEventListener("click", () => setCircleMode(b.dataset.cmode as CircleMode | "custom")));
   box.querySelectorAll<HTMLSelectElement>("[data-amode]").forEach(el => el.addEventListener("change", () => setArcMode(Number(el.dataset.amode) as 0 | 1, el.value as CircleMode)));
   const acts = box.querySelector(".acts")!;
-  const add = (label: string, fn: () => void) => {
+  const add = (pic: IconName, label: string, fn: () => void) => {
     const b = document.createElement("button");
     b.className = "btn small";
-    b.textContent = t(label);
+    b.innerHTML = `${icon(pic, 16)} ${esc(t(label))}`;
     b.addEventListener("click", fn);
     acts.appendChild(b);
   };
   if (m === state.live) {
-    add("📌 Pin", pinLive);
+    add("pushpin", "Pin", pinLive);
     const e = state.selection;
-    if (e && !state.livePair && e.kind === "face" && e.face?.type === "plane") add("✂ Section here", () => addSectionFromFace(e));
-    if (e && !state.livePair) add("⬚ Whole part", () => showBody(e.part));
+    if (e && !state.livePair && e.kind === "face" && e.face?.type === "plane") add("section", "Section here", () => addSectionFromFace(e));
+    if (e && !state.livePair) add("bbox", "Whole part", () => showBody(e.part));
     const frame = e && !state.livePair ? csysFrom(e) : null;
-    if (frame) add("⌖ CSYS here", () => setCsys(frame));
+    if (frame) add("csys", "CSYS here", () => setCsys(frame));
   }
-  if (csys.active) add("⌖ Global CSYS", () => setCsys(null));
+  if (csys.active) add("csys", "Global CSYS", () => setCsys(null));
   box.hidden = false;
   placeReadout();
 }
@@ -3042,6 +3079,75 @@ function lightNote() {
   if (lightSaid === id) return;
   lightSaid = id;
   toast(t("This assembly is open lightweight, so its faces cannot be measured yet."), "info", { label: t("Build all parts"), run: () => void asm.resolve() });
+}
+// A model file (no part or assembly open) has no right-click menu of its own: a right-click without a drag opens the list.
+canvas.addEventListener("pointerup", e => { if (e.button === 2 && rightAt && Math.hypot(e.clientX - rightAt.x, e.clientY - rightAt.y) <= 4) fileOthers(e); rightAt = null; }, true);
+canvas.addEventListener("pointerdown", e => { rightAt = e.button === 2 ? { x: e.clientX, y: e.clientY } : null; }, true);
+canvas.addEventListener("contextmenu", e => { if (isLongPress(e)) fileOthers(e); });
+let rightAt: { x: number; y: number } | null = null;
+function fileOthers(e: MouseEvent) {
+  if (!viewer.parts.length || modeller.active || asm.active || state.tool !== "select" || othersAt(e.clientX, e.clientY).length < 2) return;
+  downAt = null;
+  openOthers(e.clientX, e.clientY);
+}
+/** Every face and edge under a point of the window, hidden ones included, front to back (FR-SEL-004). */
+function othersAt(x: number, y: number, kinds: OtherKinds = "both"): OtherPick[] {
+  const r = canvas.getBoundingClientRect(), eye = viewer.camera.position, look = viewer.camera.getWorldDirection(new THREE.Vector3());
+  const deep = (q: THREE.Vector3) => q.clone().sub(eye).dot(look);
+  const owner = (part: Part, face: number) => modeller.active ? modeller.faceOwner(face) : asm.active ? asm.shownName(viewer.parts.indexOf(part)) : viewer.parts.length > 1 ? part.data.name : "";
+  const out: OtherPick[] = [];
+  const add = (p: OtherPick, s: Snap) => { otherSnaps.set(p, s); out.push(p); };
+  if (kinds !== "edge") for (const s of snapper.facesUnder(x - r.left, y - r.top)) {
+    const f = s.face!, part = s.part;
+    if (modeller.active && modeller.ownPreview(f.id)) continue;
+    add({ kind: "face", label: faceLabel(f), owner: owner(part, f.id), dist: deep(s.point), shape: () => faceTris(part.mesh, f.triStart, f.triCount) }, s);
+  }
+  if (kinds !== "face") for (const { part, edge, point } of snapper.edgesUnder(x - r.left, y - r.top)) {
+    if (modeller.active && edge.faces.some(k => modeller.ownPreview(k))) continue;
+    add({ kind: "edge", label: edgeLabel(edge), owner: owner(part, edge.faces[0]), dist: deep(point), shape: () => edgePairs(edge.pts, viewer.placing(part)) }, { kind: "onEdge", point, part, edge, px: 0 });
+  }
+  // Editing in context: the components around the part too.
+  if (modeller.active) out.push(...modeller.contextUnder(x, y).filter(p => kinds === "both" || kinds === p.kind));
+  return orderPicks(out, kinds);
+}
+const otherSnaps = new WeakMap<OtherPick, Snap>();
+let otherLit: THREE.Object3D | null = null;
+function lightOther(p: OtherPick | null) {
+  if (otherLit) { viewer.scene.remove(otherLit); const m = otherLit as THREE.Mesh; m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
+  otherLit = p ? litShape(p, viewer.size) : null;
+  if (otherLit) viewer.scene.add(otherLit);
+  viewer.invalidate();
+}
+/** Select other…: the list beside the pointer; the row chosen is picked as a click on it would be. */
+function openOthers(x: number, y: number, kinds: OtherKinds = "both") {
+  const picks = othersAt(x, y, kinds);
+  if (!picks.length) return;
+  hideSnapMarks();
+  showEntity(hl.hoverFace, hl.hoverEdge, null);
+  openOtherList(picks, x, y, { lit: lightOther, back: () => canvas.focus(), pick: (p, e) => { canvas.focus(); pickOther(p, x, y, e); } });
+}
+/**
+ * Plays a click at (x, y) while every pick answers with `p`: the open command, Smart measure, the sketch or a study's
+ * panel takes it like any other click. The view controls stay out of it.
+ */
+function pickOther(p: OtherPick, x: number, y: number, keys?: MouseEvent) {
+  const was = modeller.pickState(), said = document.querySelectorAll(".toast").length;
+  snapper.forced = otherSnaps.get(p) ?? "none";
+  modeller.forceContext(snapper.forced === "none" ? p : null);
+  const on = viewer.controls.enabled;
+  viewer.controls.enabled = false;
+  const click = (type: string, buttons: number) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0, buttons,
+    pointerId: 1, pointerType: "pen", isPrimary: true, detail: 1, ctrlKey: !!keys?.ctrlKey, metaKey: !!keys?.metaKey }));
+  click("pointerdown", 1);
+  click("pointerup", 0);
+  viewer.controls.enabled = on;
+  // The part's context toolbar reads the pick a moment later.
+  setTimeout(() => {
+    snapper.forced = null;
+    modeller.forceContext(null);
+    snapper.reset();
+    if (was !== null && modeller.pickState() === was && document.querySelectorAll(".toast").length === said) toast(p.kind === "face" ? t("This command does not take that face.") : t("This command does not take that edge."), "warn");
+  }, 0);
 }
 /** Select other (FR-SEL-004): Alt+click picks the next face behind, cycling at the same spot. */
 let otherAt: { x: number; y: number; i: number } | null = null;
@@ -3151,7 +3257,7 @@ function refreshMeasurements() {
       el.style.setProperty("--c", m.color);
       const title = `${i + 1}. ${f.title}` + (m.stale ? ` (${t("out of date")})` : "");
       el.innerHTML = `<span class="dot" aria-hidden="true"></span><button class="m-main" aria-pressed="${m.id === state.selectedMeasurement}" title="${esc(`${title}: ${f.value}`)}"><span class="t">${esc(title)}</span><span class="val">${esc(f.value)}</span></button>
-        <span class="acts"><input type="color" value="${m.color}" title="${t("Colour")}" aria-label="${t("Colour of measurement {n}", { n: i + 1 })}"><button title="${t("Show/hide")}" aria-label="${t(m.visible ? "Hide measurement {n}" : "Show measurement {n}", { n: i + 1 })}" aria-pressed="${m.visible}">${m.visible ? "👁" : "◌"}</button><button title="${t("Delete")}" aria-label="${t("Delete measurement {n}", { n: i + 1 })}">✕</button></span>`;
+        <span class="acts"><input type="color" value="${m.color}" title="${t("Colour")}" aria-label="${t("Colour of measurement {n}", { n: i + 1 })}"><button title="${t("Show/hide")}" aria-label="${t(m.visible ? "Hide measurement {n}" : "Show measurement {n}", { n: i + 1 })}" aria-pressed="${m.visible}">${icon(m.visible ? "show" : "hide", 16)}</button><button title="${t("Delete")}" aria-label="${t("Delete measurement {n}", { n: i + 1 })}">✕</button></span>`;
       el.querySelector(".m-main")!.addEventListener("click", () => { state.selectedMeasurement = m.id; refreshMeasurements(); });
       const [color, vis, del] = el.querySelectorAll<HTMLElement>(".acts input, .acts button");
       color.addEventListener("click", e => e.stopPropagation());
@@ -3654,11 +3760,11 @@ const sessionViews = new Map<string, NamedView[]>();
   hud.setAttribute("role", "group");
   hud.setAttribute("aria-label", t("View"));
   hud.hidden = true;
-  hud.innerHTML = `<div class="seg" role="group"><button type="button" data-hud="area" title="${t("Zoom to area")}" aria-label="${t("Zoom to area")}">⬚</button>`
-    + `<button type="button" data-hud="prev" title="${t("Previous view (Alt+Z)")}" aria-label="${t("Previous view (Alt+Z)")}">↶</button>`
-    + `<button type="button" data-hud="section" aria-pressed="false" title="${t("Section view")}" aria-label="${t("Section view")}">◫</button>`
+  hud.innerHTML = `<div class="seg" role="group"><button type="button" data-hud="area" title="${t("Zoom to area")}" aria-label="${t("Zoom to area")}">${icon("zoomArea")}</button>`
+    + `<button type="button" data-hud="prev" title="${t("Previous view (Alt+Z)")}" aria-label="${t("Previous view (Alt+Z)")}">${icon("prevView")}</button>`
+    + `<button type="button" data-hud="section" aria-pressed="false" title="${t("Section view")}" aria-label="${t("Section view")}">${icon("section")}</button>`
     // Lasso selection (FR-SEL-008 P2): while on, a left drag from empty space draws a lasso instead of a box.
-    + `<button type="button" data-hud="lasso" aria-pressed="${lassoMode()}" title="${t("Lasso selection: drag clockwise for what is wholly inside, anticlockwise for what it touches")}" aria-label="${t("Lasso selection")}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2.5c3.6 0 6 1.7 6 3.8S11.6 10 8 10 2 8.4 2 6.3 4.4 2.5 8 2.5zM4.6 9.2c-.9 1.3-.6 2.9.9 3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>`;
+    + `<button type="button" data-hud="lasso" aria-pressed="${lassoMode()}" title="${t("Lasso selection: drag clockwise for what is wholly inside, anticlockwise for what it touches")}" aria-label="${t("Lasso selection")}">${icon("lasso")}</button></div>`;
   hud.querySelector('[data-hud="lasso"]')!.addEventListener("click", e => { const b = e.currentTarget as HTMLElement, on = !lassoMode(); setLassoMode(on); b.setAttribute("aria-pressed", String(on)); b.classList.toggle("on", on); });
   hud.querySelector('[data-hud="lasso"]')!.classList.toggle("on", lassoMode());
   hud.querySelector('[data-hud="section"]')!.addEventListener("click", () => toggleSectionView());
@@ -3669,7 +3775,7 @@ const sessionViews = new Map<string, NamedView[]>();
     const seg = hud.querySelector(".seg")!;
     const btn = document.createElement("button");
     btn.type = "button"; btn.dataset.hud = "items"; btn.setAttribute("aria-haspopup", "true"); btn.setAttribute("aria-expanded", "false");
-    btn.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>▾`;
+    btn.innerHTML = `${icon("show")}▾`;
     seg.append(btn);
     const menu = document.createElement("div");
     menu.className = "hud-items"; menu.hidden = true; menu.setAttribute("role", "group");
@@ -4083,6 +4189,8 @@ function addSection(kind: string) {
 }
 /** The B-rep face under a canvas point (section clipping respected), or null. */
 function faceUnder(sx: number, sy: number) {
+  const f0 = snapper.forced;
+  if (f0) return f0 !== "none" && f0.face ? { part: f0.part, face: f0.face, point: f0.point.clone() } : null;
   const hit = viewer.pickMeshes(new THREE.Vector2((sx / viewer.size.x) * 2 - 1, -(sy / viewer.size.y) * 2 + 1));
   if (!hit || hit.faceIndex == null) return null;
   const part = viewer.partOf(hit.object);
@@ -4157,9 +4265,9 @@ function renderSections() {
     const g = section.active === sp ? section.gizmoMode : null;
     el.innerHTML = `<div class="hd"><input type="checkbox" ${sp.enabled ? "checked" : ""} title="Enable"><span>${esc(sp.label)}</span>
       <span class="spacer"></span>
-      <button class="btn tiny ${g === "translate" ? "on" : ""}" data-a="move" title="Show the drag arrows">↕</button>
-      <button class="btn tiny ${g === "rotate" ? "on" : ""}" data-a="rot" title="Rotate gizmo (drag the rings)">⟳</button>
-      <button class="btn tiny" data-a="flip" title="Flip the kept side">⇅</button>
+      <button class="btn tiny ${g === "translate" ? "on" : ""}" data-a="move" title="Show the drag arrows">${icon("move", 16)}</button>
+      <button class="btn tiny ${g === "rotate" ? "on" : ""}" data-a="rot" title="Rotate gizmo (drag the rings)">${icon("rotate", 16)}</button>
+      <button class="btn tiny" data-a="flip" title="Flip the kept side">${icon("flip", 16)}</button>
       <button class="btn tiny" data-a="del" title="Remove">✕</button></div>
       <div class="ctl"><input type="range" data-k="range" min="${lo}" max="${hi}" step="${(hi - lo) / 1000 || 0.001}" value="${sp.offset}">
       <input type="number" data-k="off" step="any" value="${(sp.offset / f).toFixed(4)}" title="${t("Offset along the normal ({u})", { u: units.current })}"></div>
@@ -4988,10 +5096,14 @@ const fileMenu = new FileMenu({
   save: as => saveLive(as),
   async saveAll() {
     if (!docs) return;
-    const todo = docs.dirtyTabs().filter(x => x.kind !== "model");
+    linked.gatherAll();
+    // an assembly writes the files of its parts and sub-assemblies too, so the outer ones go first
+    const rank = (x: DocTab) => (x.kind === "drawing" ? 3 : x.kind === "part" ? 2 : x.links?.length ? 1 : 0);
+    const todo = docs.dirtyTabs().filter(x => x.kind !== "model").sort((a, b) => rank(a) - rank(b));
     if (!todo.length) { toast(t("Nothing to save: every document is saved.")); return; }
     const start = docs.active;
     for (const tab of todo) {
+      if (!docs.dirtyTabs().includes(tab)) continue;
       if (tab.state != null) await docs.activate(tab.id);
       else if (tab.kind === "drawing" ? !drawing.open : drawing.open && docs.active?.kind === "drawing") await docs.activate(tab.id);
       await saveLive(false);

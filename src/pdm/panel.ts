@@ -1,6 +1,8 @@
 // The Vault tab (FR-PDM-002, 080): create or open a vault, list its files with their state, version and lock,
 // and the commands Check out, Check in, Undo check-out, Get latest, History (open a version, roll back),
 // Add files, Save the open part to the vault, the audit trail and the integrity check.
+import { icon } from "../icons";
+import { askFile } from "../pickFile";
 import { menuIcon } from "../menuIcons";
 import { tApp } from "../desktop";
 import { onLangChange, t, tAs } from "../i18n";
@@ -2204,8 +2206,7 @@ export class VaultPanel {
       ${admin ? `<button class="btn small" data-add-s>${esc(t("Add state"))}</button>` : ""}
       <table class="v-table v-wf"><thead><tr><th>${esc(t("Transition"))}</th><th>${esc(t("From"))}</th><th>${esc(t("To"))}</th><th>${esc(t("Revision"))}</th><th>${esc(t("Role"))}</th><th>${esc(t("Comment"))}</th><th>${esc(t("Refs released"))}</th><th>${esc(t("Required fields"))}</th><th></th></tr></thead><tbody>${trs}</tbody></table>
       ${admin ? `<button class="btn small" data-add-t>${esc(t("Add transition"))}</button>` : ""}</div>
-      <div class="row"><label>${esc(t("Initial state"))} <select name="initial" translate="no"${dis}>${opts(w.initial)}</select></label></div>
-      <input type="file" id="v-wf-file" accept=".json" hidden />`;
+      <div class="row"><label>${esc(t("Initial state"))} <select name="initial" translate="no"${dis}>${opts(w.initial)}</select></label></div>`;
     const d = this.dialog(t("Workflow"), body, admin ? [[t("Cancel"), "cancel"], [t("Export JSON"), "export"], [t("Import JSON…"), "import"], [t("Reset to default"), "reset"], [t("Save"), "ok"]] : [[t("Export JSON"), "export"], [t("Close"), "cancel"]]);
     // Reads the table back into a workflow (renamed states follow in the transitions).
     const read = (): Workflow => {
@@ -2235,13 +2236,9 @@ export class VaultPanel {
     if (a === "export") { download(`${v.info.name}-workflow.json`, JSON.stringify(admin ? read() : w, null, 2), "application/json"); return; }
     if (a === "reset") { if (await confirmModal(t("Replace the workflow with the default one?"), t("Reset to default"))) await this.run(async () => { await v.saveSettings({ workflow: defaultWorkflow() }); toast(t("Workflow saved"), "success"); }); return; }
     if (a === "import") {
-      const inp = document.getElementById("v-wf-file") as HTMLInputElement | null ?? Object.assign(document.createElement("input"), { type: "file", accept: ".json" });
-      inp.onchange = async () => {
-        const file = inp.files?.[0];
-        if (!file) return;
+      askFile(".json", async file => {
         try { const nw = JSON.parse(await file.text()) as Workflow; if (!Array.isArray(nw.states) || !Array.isArray(nw.transitions)) throw new VaultError("Not a workflow file."); void this.workflowDlg(nw); } catch (er) { toast(errText(er), true); }
-      };
-      inp.click();
+      });
       return;
     }
     const nw = read();
@@ -2357,7 +2354,7 @@ export class VaultPanel {
       const st = sel ? this.state.get(sel.id) : undefined;
       const row = (f: FileRec, depth = 0) => {
         const s = this.state.get(f.id) ?? { mine: false, by: null, modified: false, missing: false };
-        const lock = f.checkout ? `<span class="v-lock${s.mine ? " mine" : ""}" title="${esc(t("Checked out by {user}", { user: f.checkout.user }))}">🔒 <span translate="no">${esc(f.checkout.user)}</span></span>` : "";
+        const lock = f.checkout ? `<span class="v-lock${s.mine ? " mine" : ""}" title="${esc(t("Checked out by {user}", { user: f.checkout.user }))}">${icon("lock", 14)} <span translate="no">${esc(f.checkout.user)}</span></span>` : "";
         const color = v.stateOf(f.state).color;
         const pn = f.card?.[PART_NUMBER];
         const on = picked.has(f.id);

@@ -8,18 +8,7 @@
 .vx[hidden] { display: none; }
 body.vault-ex .drw { visibility: hidden; }
 #app.vault-ex .doc-tabs { position: static; }
-.vx .vx-i { flex: none; width: 16px; height: 16px; }
-.vx-k-part { color: #2f7de1; }
-.vx-k-assembly { color: #d9822b; }
-.vx-k-drawing { color: #12a37f; }
-.vx-k-file { color: var(--muted); }
-.vx-k-vault { color: var(--accent-text); }
-.vx-k-folder, .vx-node .vx-i { color: #c9a227; }
-.vx-node.vx-special .vx-i, .vx-node[data-dir=""] > .vx-nr .vx-i { color: var(--accent-text); }
-:root[data-theme="dark"] .vx-k-part { color: #6aa6f8; }
-:root[data-theme="dark"] .vx-k-assembly { color: #f0a35c; }
-:root[data-theme="dark"] .vx-k-drawing { color: #41c9a2; }
-:root[data-theme="dark"] .vx-k-folder, :root[data-theme="dark"] .vx-node .vx-i { color: #e3c25b; }
+.vx .vx-i { flex: none; width: 18px; height: 18px; }
 
 /* Toolbar */
 .vx-bar { display: flex; align-items: center; gap: 4px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; flex-wrap: nowrap; overflow: hidden; }
