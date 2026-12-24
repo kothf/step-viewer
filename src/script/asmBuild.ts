@@ -7,7 +7,9 @@ import type { PartData } from "../topology";
 import type { Inertia } from "./api";
 import { partRefs } from "../asm/refGeo";
 import { followMateRefs } from "../asm/mateRefind";
-import { solve, placeGeo, type Geo } from "../asm/solver";
+import type { Geo } from "../asm/solver";
+import { placePlanes, worldRef } from "../asm/planes";
+import { solveAsm } from "../asm/solveAsm";
 import { expandPatterns, flattenSubs } from "../asm/patterns";
 import { applyPoint, poseAngles } from "../asm/math";
 import { combine, inertiaOf, principal, rotateSym, type MassBody, type Sym } from "../tools/inertia";
@@ -80,6 +82,7 @@ export async function buildAsm(b: AsmBuilder, doc0: AsmDoc, o: { interference?: 
   };
   // Mate references of the top level's own parts (sub-assemblies move as one and take no mates here).
   const geos = new Map<string, Map<string, Geo>>();
+  const geo = (p: string, f: string) => geos.get(p)?.get(f) ?? null;
   const refound: string[] = [];
   let size = 0;
   for (const [k, e] of Object.entries(doc.parts)) {
@@ -94,16 +97,16 @@ export async function buildAsm(b: AsmBuilder, doc0: AsmDoc, o: { interference?: 
     const comps = new Set(doc.components.filter(c => c.part === k).map(c => c.id));
     for (const m of followMateRefs(doc, comps, g, Math.max(1, own)).found) if (!refound.includes(m)) refound.push(m);
   }
-  const geo = (p: string, f: string) => geos.get(p)?.get(f) ?? null;
-  const s = solve({ doc, geo, size: size || 100 });
+  const s = solveAsm({ doc, geo, size: size || 100 });
   for (const c of doc.components) if (s.tfs[c.id]) c.tf = s.tfs[c.id];
   const byId = new Map(doc0.mates?.map(m => [m.id, m.name]) ?? []);
   const problems: AsmBuildInfo["problems"] = [
     ...s.missing.map(id => ({ mate: byId.get(id) ?? id, why: "missing" as const })),
     ...s.bad.filter(id => !s.missing.includes(id)).map(id => ({ mate: byId.get(id) ?? id, why: "conflict" as const })),
   ];
+  const placed = placePlanes(doc, geo);
   // Every instance: pattern copies added, sub-assemblies flattened.
-  const ex = expandPatterns(doc, ref => { const c = doc.components.find(x => x.id === ref.comp), g = c && geo(c.part, ref.face); return c && g ? placeGeo(g, c.tf) : null; });
+  const ex = expandPatterns(doc, ref => worldRef(doc, geo, ref, placed));
   const flat = flattenSubs(ex.doc);
   const bodies: MassBody[] = [];
   const unweighed = new Set<string>();

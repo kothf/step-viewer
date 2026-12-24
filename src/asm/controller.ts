@@ -50,7 +50,7 @@ import { cablePanelHtml, showCableCuts } from "../route/cablePanel";
 import { cableMetrics, cablePart, cableSketch, clipOf, clipPart, clipSize, clipTf, isClip, routePoints } from "../route/cable";
 import { draftFeature, draftPath, draftProblem, routeBom, syncRoute, type RouteDraft } from "../route/asmRoute";
 import { routePanelHtml, showRouteCuts, shownDesc } from "../route/panel";
-import { camOff, dirOf, mateDefaults, mechFits, typesFor, placeGeo, solve, type Geo, type SolveResult } from "./solver";
+import { camOff, dirOf, mateDefaults, mechFits, typesFor, placeGeo, type Geo, type SolveResult } from "./solver";
 import { pathNearestWorld } from "./pathCurve";
 import { matchingHoles, partHoles, swapRef, usedFaces, type HoleInfo } from "./similarHoles";
 import { camLoop, camRefOf, camGeoOf } from "./camProfile";
@@ -70,10 +70,14 @@ import { findMaterial, toRef, type MatRef } from "../tools/materials";
 import { FASTENERS, TOOLBOX_GROUPS, defaultLength, fastenerInfo, fastenerOfId, fastenerLengths, fastenerName, fastenerPart, fastenerSizes, lengthFor, lengthLabel, searchFasteners, sizeForHole, type FastenerKind, type ToolboxGroup } from "./fasteners";
 import { fastenerShape, shapeSvg, shapeVolume, type ToolShape } from "./toolboxShape";
 import { fanById, fanRatings } from "../flow/fans";
+import { ASM_HOME, planeIdOf, placePlanes, STD_PLANES, usersOf, withPlanes, worldRef, type StdPlane } from "./planes";
+import { onViewItems } from "../viewItems";
+import { componentPlanes, PlaneTool, rowRef } from "./planeTool";
+import { solveAsm } from "./solveAsm";
 import { applySolved, autoExplode, expandPatterns, explodeAt, explodeOffsets, flattenSubs, mirrorAxis, mirrorTf, patternSteps, solveView, topOf, type Expanded } from "./patterns";
 import { STOPPED, type AsmFeatureStatus } from "../model/kernelClient";
-import type { AsmComponentStatus, AsmDoc, AsmFeature, CompPattern, Component, ExplodeStep, ExplodeView, Mate, MateRef, MirrorHand, MateType, Tf } from "./types";
-import type { BodyProps, PartDoc, PlaneRef, RouteEnd, V3 } from "../model/types";
+import type { AsmComponentStatus, AsmDoc, AsmFeature, AsmPlane, CompPattern, Component, ExplodeStep, ExplodeView, Mate, MateRef, MirrorHand, MateType, Tf } from "./types";
+import type { BodyProps, Frame, PartDoc, PlaneRef, RouteEnd, V3 } from "../model/types";
 import { bodyMasses, combine, rotateSym, type MassBody, type OwnBody } from "../tools/inertia";
 import type { PartData, TreeNode } from "../topology";
 import type { Viewer } from "../viewer/Viewer";
@@ -132,6 +136,9 @@ export interface AsmHost {
   openLinked?(r: OpenRequest): void;
   /** The part open in the modeller, if any (Make assembly from part). */
   openPart?(): { doc: PartDoc; fileName: string } | null;
+  /** Looks square at a plane (again: from behind), and cuts the view there. */
+  normalTo?(n: V3): void;
+  sectionAt?(o: V3, n: V3): void;
   /** The Smart measure tool in use ("select" = the default); box selection only runs with it. */
   measureTool?(): string;
   /** A panel that picks in the view opened (true) or closed: the host clears a measurement and says what to pick. */
@@ -162,7 +169,7 @@ const MATE_ICON: Record<MateType, string> = iconSet<MateType>({
 /** Names of a component's origin references in the mate panel. */
 const ORIGIN_LABEL: Record<OriginRef, string> = { XY: "Origin plane XY", YZ: "Origin plane YZ", ZX: "Origin plane ZX", X: "Origin axis X", Y: "Origin axis Y", Z: "Origin axis Z", O: "Origin point" };
 /** Commands that need built parts (faces, exact values) and what the toast calls them, when a large assembly is open lightweight (FR-ASM-041). */
-const LIGHT_BUILDS: Record<string, string> = { mate: "mates", pattern: "the pattern", amirror: "the mirror", afeat: "the assembly feature", route: "the route", interfere: "interference detection", motion: "the motion study", bom: "the bill of materials", step: "the STEP export", fastener: "the Toolbox", newpart: "the new part", insert: "the new component" };
+const LIGHT_BUILDS: Record<string, string> = { mate: "mates", plane: "the plane", pattern: "the pattern", amirror: "the mirror", afeat: "the assembly feature", route: "the route", interfere: "interference detection", motion: "the motion study", bom: "the bill of materials", step: "the STEP export", fastener: "the Toolbox", newpart: "the new part", insert: "the new component" };
 const MORE_REFS: ReadonlySet<MateType> = new Set(["symmetric", "width", "hinge", "slot"]);
 const advFits = (a: Geo["k"], b: Geo["k"]): MateType[] => a === "point" || b === "point" ? [] : [...(a === b ? ["symmetric" as const] : []), ...(a === "plane" ? ["width" as const] : []), "limitdist", ...(a === b ? ["limitangle" as const] : [])];
 /** The mate being made or edited in the Mate panel. */
@@ -322,6 +329,15 @@ export class AsmController {
     this.bindDom();
     host.viewer.scene.add(this.overlay);
     host.viewer.scene.add(this.toolGhost);
+    this.planes = new PlaneTool({
+      viewer: host.viewer, doc: () => (document.getElementById("app")?.classList.contains("asm") ? this.doc : null), geo: this.partGeo, find: id => this.anyComp(id) ?? undefined,
+      change: fn => this.change(fn), selected: () => (this.picked.length > 1 ? null : this.selected), select: id => { this.selected = id; }, refText: r => this.refText(r),
+      // With parts on screen the tree is where the standard planes are picked (its rows light them up); three squares over the model hid it.
+      wantsPlane: () => !host.viewer.parts.length && (!!this.planes.draft || !!this.placing),
+      marks: () => this.planeMarks(), partAt: (x, y) => host.partAt(x, y), shown: comp => this.shownIds.flatMap((x, i) => (x === comp || x.startsWith(`${comp}/`) ? [i] : [])),
+      renderPanel: () => this.renderPanel(), close: () => this.closeTools(),
+    });
+    onViewItems(() => this.planes.draw());
     host.viewer.scene.add(this.explodeLines);
     host.viewer.onRender(() => this.placeMateValue());
     this.bindTabHide();
@@ -334,6 +350,7 @@ export class AsmController {
     window.addEventListener("pointermove", e => this.boxMove(e), true);
     window.addEventListener("pointerup", e => this.boxUp(e), true);
     this.bindToolbox();
+    this.bindPlaneRows();
     onLangChange(() => { delete $("#asm-pm").dataset.id; if (this.doc) this.renderAll(); });
     const apm = document.getElementById("asm-pm");
     if (apm) this.bindPanelOk(apm);
@@ -440,11 +457,16 @@ export class AsmController {
     };
   }
   /** Clicks in the view pick mate faces (Smart measure leaves them alone). */
-  get picking() { return !!this.mating || !!this.patterning || !!this.exploding || !!this.fastening || !!this.refing || !!this.featuring || !!this.placing || !!this.routing || !!this.cabling; }
+  get picking() { return !!this.mating || !!this.patterning || !!this.exploding || !!this.fastening || !!this.refing || !!this.featuring || !!this.placing || !!this.routing || !!this.cabling || !!this.planes.draft; }
+
+  /** A part's learnt geometry by reference name. */
+  private partGeo = (part: string, face: string): Geo | null => this.geo.get(part)?.get(face) ?? null;
+  /** Where a pattern's or mirror's reference stands in `doc`, the assembly's own planes included. */
+  private refsIn(doc: AsmDoc) { const placed = placePlanes(doc, this.partGeo); return (ref: { comp: string; face: string }) => worldRef(doc, this.partGeo, ref, placed); }
 
   /** The document with pattern instances added (what the kernel builds and the BOM counts). */
   private expand(doc: AsmDoc): Expanded {
-    const p = expandPatterns(doc, ref => { const c = doc.components.find(x => x.id === ref.comp), g = c && this.geo.get(c.part)?.get(ref.face); return c && g ? placeGeo(g, c.tf) : null; });
+    const p = expandPatterns(doc, this.refsIn(doc));
     // Sub-assemblies go in flattened (rigid): their parts are built like any other.
     const e: Expanded = { ...p, doc: flattenSubs(p.doc) };
     if (doc === this.doc) this.patterned = p.doc;
@@ -674,7 +696,7 @@ export class AsmController {
 
   /** A change a lightweight assembly can show without building: no part, mate, pattern or feature changes, and no mated component moves. */
   private lightSafe(a: AsmDoc, b: AsmDoc) {
-    const rest = (d: AsmDoc) => JSON.stringify({ ...d, components: 0, name: 0, props: 0, views: 0, explodes: 0, states: 0, activeState: 0, motions: 0, studies: 0 });
+    const rest = (d: AsmDoc) => JSON.stringify({ ...d, components: 0, name: 0, props: 0, views: 0, explodes: 0, states: 0, activeState: 0, motions: 0, studies: 0, stdShown: 0 });
     if (rest(a) !== rest(b)) return false;
     const mated = new Set<string>();
     for (const m of b.mates ?? []) if (!m.suppressed) for (const r of JSON.stringify(m).matchAll(/"comp":"([^"]*)"/g)) mated.add(r[1]);
@@ -800,6 +822,8 @@ export class AsmController {
   close() {
     this.mateLabel?.remove(); this.mateLabel = null;
     if (!this.doc) return;
+    this.planes.clear();
+    this.planes.hover = null;
     this.dropFill();
     this.fillFrom = null;
     this.hideCrumbs();
@@ -890,6 +914,7 @@ export class AsmController {
     if (!top || !this.doc) return t(redo ? "Redo (Ctrl+Y)" : "Undo (Ctrl+Z)");
     const other = restore<AsmDoc>(top);
     const n = redo ? stepName(this.doc, other) : stepName(other, this.doc);
+    if (n.params && STD_PLANES.some(([, , l]) => l === n.params!.name)) n.params = { ...n.params, name: t(String(n.params.name)) };
     return t(redo ? "Redo: {what} (Ctrl+Y)" : "Undo: {what} (Ctrl+Z)", { what: t(n.key, n.params) });
   }
 
@@ -2620,6 +2645,7 @@ export class AsmController {
     if (this.routing) { this.routing = null; this.clearOverlay(); }
     if (this.cabling) { this.cabling = null; this.clearOverlay(); }
     if (this.featuring) { this.featuring = null; this.clearOverlay(); }
+    if (this.planes.draft) { this.planes.draft = null; this.clearPicks(); }
     if (this.placing) { this.placing = null; this.clearPicks(); this.host.viewer.renderer.domElement.style.cursor = ""; }
     this.fastening = null;
     this.hideGhost();
@@ -2640,16 +2666,29 @@ export class AsmController {
 
   private pickPattern(x: number, y: number) {
     const p = this.patterning, hit = this.host.partAt(x, y);
-    if (!p || !hit) return;
+    if (!p) return;
+    if (!hit) { const pl = p.focus === "dir" ? this.planes.planeAt(x, y) : null; if (pl) this.takeDirRef(rowRef(this.doc!, pl)!); return; }
     const id = this.shownIds[hit.idx], c = this.comp(id), face = this.faceNames[hit.idx]?.[hit.face];
     if (!c) return;
     if (p.focus === "seeds") {
       p.seeds = p.seeds.includes(id) ? p.seeds.filter(s => s !== id) : [...p.seeds, id];
       if (p.seeds.length && !p.dir) p.focus = "dir";
     } else {
-      const g = face && this.geo.get(c.part)?.get(face);
+      if (!face) return;
+      this.takeDirRef({ comp: id, face });
+      return;
+    }
+    this.drawPicks();
+    this.drawPatternPreview();
+    this.renderPanel();
+  }
+
+  /** The pattern's direction, axis or mirror plane: a face clicked, or a plane or origin axis from the tree. */
+  private takeDirRef(ref: MateRef) {
+    const p = this.patterning!, g = this.worldGeo(ref);
+    {
       if (!g || g.k === "point" || (p.kind === "circular" && g.k !== "axis") || (p.kind === "mirror" && g.k !== "plane")) { toast(p.kind === "circular" ? t("Pick a cylindrical face for the axis.") : p.kind === "mirror" ? t("Pick a flat face for the mirror plane.") : t("Pick a flat or cylindrical face."), true); return; }
-      p.dir = { comp: id, face: face! };
+      p.dir = { comp: ref.comp, face: ref.face };
       if (p.kind === "mirror") delete p.hands;
       if (!p.seeds.length) p.focus = "seeds";
     }
@@ -2660,8 +2699,7 @@ export class AsmController {
 
   /** The mirror plane of the open mirror pattern in world coordinates, or null. */
   private mirrorPlane(): { p: V3; n: V3 } | null {
-    const p = this.patterning, c = p?.dir && this.comp(p.dir.comp), g0 = c && this.geo.get(c.part)?.get(p!.dir!.face);
-    const g = g0 && placeGeo(g0, c!.tf);
+    const p = this.patterning, g = p?.dir && this.worldGeo(p.dir);
     return g && g.k === "plane" ? { p: g.p, n: g.n } : null;
   }
 
@@ -2690,12 +2728,12 @@ export class AsmController {
     this.clearOverlay();
     const p = this.patterning, doc = this.doc;
     if (!p || !doc || !p.dir || !p.seeds.length) return;
-    const c = this.comp(p.dir.comp), g0 = c && this.geo.get(c.part)?.get(p.dir.face);
+    const g0 = this.worldGeo(p.dir);
     if (!g0) return;
     const pl = p.kind === "mirror" ? this.mirrorPlane() : null, hands = pl ? this.mirrorHands() : {};
     if (p.kind === "mirror" && !pl) return;
     // A mirror preview of the opposite hand is the seed's mesh mirrored (a matrix that mirrors; three.js turns the faces round).
-    const stepsOf = (sid: string): Tf[] => !pl ? patternSteps({ id: "", name: "", ...p }, placeGeo(g0, c!.tf))
+    const stepsOf = (sid: string): Tf[] => !pl ? patternSteps({ id: "", name: "", ...p }, g0)
       : hands[sid]?.hand === "opposite" ? [reflection(pl.p, pl.n)] : [compose(mirrorTf(pl, this.comp(sid)!.tf, hands[sid]), invert(this.comp(sid)!.tf))];
     for (const sid of p.seeds) {
       const i = this.shownIds.indexOf(sid), part = this.host.viewer.parts[i];
@@ -2744,7 +2782,6 @@ export class AsmController {
     pm.hidden = false;
     pm.dataset.id = "mirror";
     const seeds = p.seeds.map(id => this.comp(id)?.name ?? "?").join(", ") || t("Click components in the view");
-    const root = doc.components.find(c => c.fixed && !c.suppressed) ?? doc.components[0];
     const hands = this.mirrorHands();
     const rows = p.seeds.map(id => {
       const c = this.comp(id), sub = !!(c && doc.parts[c.part]?.asm), on = hands[id]?.hand === "opposite";
@@ -2752,8 +2789,8 @@ export class AsmController {
     }).join("");
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Mirror components"))}</h3><span class="pm-okc"><button class="pm-ok" data-a="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-a="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + `<fieldset class="pm-group"><legend>${esc(t("Mirror plane"))}</legend><div class="pm-field"><span>${esc(t("Reference"))}</span><button class="pm-box${p.focus === "dir" ? " focus" : ""}" data-focus="dir" translate="no">${esc(p.dir ? this.refText(p.dir) : t("Click a face"))}</button></div>`
-      + `<p class="pm-help muted">${esc(t("Click a flat face, or take an origin plane of {name}.", { name: root?.name ?? "" }))}</p>`
-      + (root ? `<div class="pm-field asm-morg"><span>${esc(t("Origin"))}</span><span class="pm-mates">${(["XY", "YZ", "ZX"] as const).map(k => `<button class="btn small${p.dir?.comp === root.id && p.dir.face === `@o:${k}` ? " on" : ""}" data-mporg="${k}" title="${esc(t(ORIGIN_LABEL[k]))}" aria-label="${esc(t(ORIGIN_LABEL[k]))}" translate="no">${k}</button>`).join("")}</span></div>` : "")
+      + `<p class="pm-help muted">${esc(t("Click a flat face, or a plane in the view or the tree."))}</p>`
+      + `<div class="pm-planes" role="group" aria-label="${esc(t("Planes of the assembly"))}">${STD_PLANES.map(([, f, label]) => `<button class="btn small${p.dir?.comp === ASM_HOME && p.dir.face === f ? " on" : ""}" data-mporg="${f}" aria-pressed="${p.dir?.comp === ASM_HOME && p.dir.face === f}">${esc(t(label))}</button>`).join("")}</div>`
       + `</fieldset>`
       + `<fieldset class="pm-group"><legend>${esc(t("Components to mirror"))}</legend><div class="pm-field"><span>${esc(t("Seeds"))}</span><button class="pm-box${p.focus === "seeds" ? " focus" : ""}" data-focus="seeds" translate="no">${esc(seeds)}</button></div></fieldset>`
       + (p.seeds.length ? `<fieldset class="pm-group"><legend>${esc(t("Opposite hand"))}</legend><ul class="pm-list asm-hands">${rows}</ul><p class="pm-help muted">${esc(t("Ticked: a mirrored version (left and right hand), made from the part and updated with it. Not ticked: the same part, turned round."))}</p></fieldset>` : "");
@@ -2762,11 +2799,7 @@ export class AsmController {
     pm.querySelectorAll<HTMLElement>("[data-focus]").forEach(b => b.addEventListener("click", () => { p.focus = b.dataset.focus as "seeds" | "dir"; this.renderPanel(); }));
     const redraw = () => { this.drawPicks(); this.drawPatternPreview(); this.renderPanel(); };
     pm.querySelectorAll<HTMLElement>("[data-mporg]").forEach(b => b.addEventListener("click", () => {
-      if (!root) return;
-      p.dir = { comp: root.id, face: `@o:${b.dataset.mporg}` };
-      delete p.hands;
-      if (!p.seeds.length) p.focus = "seeds";
-      redraw();
+      this.takeDirRef({ comp: ASM_HOME, face: b.dataset.mporg! });
     }));
     pm.querySelectorAll<HTMLInputElement>("[data-hand]").forEach(i => i.addEventListener("change", () => {
       const h = this.mirrorHands(), id = i.dataset.hand!;
@@ -2817,7 +2850,7 @@ export class AsmController {
       const k = b.dataset.pk as "linear" | "circular";
       if (k === p.kind) return;
       p.kind = k;
-      if (k === "circular") { p.spacing = 2 * Math.PI; p.equal = true; p.count = 4; const c = p.dir && this.comp(p.dir.comp); if (p.dir && this.geo.get(c?.part ?? "")?.get(p.dir.face)?.k !== "axis") p.dir = null; }
+      if (k === "circular") { p.spacing = 2 * Math.PI; p.equal = true; p.count = 4; if (p.dir && this.worldGeo(p.dir)?.k !== "axis") p.dir = null; }
       else { p.spacing = 20; delete p.equal; }
       this.drawPicks();
       this.drawPatternPreview();
@@ -2982,7 +3015,7 @@ export class AsmController {
   // ---------- mates (FR-MATE-003/008) ----------
 
   /** Records each part's face geometry in part coordinates from the first shown instance. */
-  private learn(doc: AsmDoc, parts: { id: string; data: PartData; faces: string[]; oldEdges?: CtxEdgeSeen[]; bodies?: OwnBody[] }[]) {
+  private learn(doc: AsmDoc, parts: { id: string; data: PartData; faces: string[]; oldEdges?: CtxEdgeSeen[]; planes?: Record<string, Frame>; bodies?: OwnBody[] }[]) {
     this.faceNames = parts.map(p => p.faces);
     this.ownBodies.clear();
     this.partBodies.clear();
@@ -3002,6 +3035,8 @@ export class AsmController {
       const inv = invert(c.tf), m = again ? this.geo.get(c.part) ?? new Map<string, Geo>() : new Map<string, Geo>();
       // Faces, edges, vertices and the part's origin (FR-MATE-001), in part coordinates.
       for (const [name, g] of partRefs(p.data, p.faces, q => applyPoint(inv, q), q => applyDir(inv, q))) if (!(again && m.has(name))) m.set(name, g);
+      // The part's reference planes (FR-ASM-044).
+      for (const [fid, f] of Object.entries(p.planes ?? {})) m.set(`@pl:${fid}`, { k: "plane", p: f.o, n: f.n });
       // Paths (FR-MMT-004) only for the mates that use them: built from the edges each time.
       for (const r of [...(doc.mates ?? []).flatMap(x => [x.a, x.b]), this.mating?.a, this.mating?.b]) {
         if (!r || refKind(r.face) !== "path" || m.has(r.face) || this.anyCompIn(doc, r.comp)?.part !== c.part) continue;
@@ -3073,7 +3108,7 @@ export class AsmController {
         for (const x of doc.components) if (x.id.startsWith(`${c.id}/`) && !start[x.id]) start[x.id] = compose(move, x.tf);
       }
     }
-    return solve({ doc, extra, start, geo: (part, face) => this.geo.get(part)?.get(face) ?? null, faces: part => [...(this.geo.get(part) ?? [])].filter(([k]) => refKind(k) === "face").map(([, g]) => g), centre: part => this.centres.get(part) ?? [0, 0, 0], size: this.size(), dof });
+    return solveAsm({ doc, extra, start, geo: this.partGeo, faces: part => [...(this.geo.get(part) ?? [])].filter(([k]) => refKind(k) === "face").map(([, g]) => g), centre: part => this.centres.get(part) ?? [0, 0, 0], size: this.size(), dof });
   }
 
   /** Solves a changed document's mates into its transforms; when they conflict nothing moves. */
@@ -3169,6 +3204,7 @@ export class AsmController {
       if (!part || !M) return;
       new THREE.Matrix4().set(M[0], M[1], M[2], M[3], M[4], M[5], M[6], M[7], M[8], M[9], M[10], M[11], 0, 0, 0, 1).decompose(part.group.position, part.group.quaternion, part.group.scale);
     });
+    if (this.doc?.planes?.length) this.planes.draw(tfs);
     v.invalidate();
   }
 
@@ -3249,8 +3285,20 @@ export class AsmController {
   }
 
   private worldGeo(ref: MateRef): Geo | null {
-    const c = this.anyComp(ref.comp), g = c && this.geo.get(c.part)?.get(ref.face);
-    return c && g ? placeGeo(g, c.tf) : null;
+    return this.planes.world(ref);
+  }
+
+  /** The assembly's planes: drawn, picked, and the Plane command (FR-ASM-044). */
+  readonly planes: PlaneTool;
+  /** The component a reference moves with; a plane of the assembly that stands on one component moves with that one. */
+  private refHome(ref: MateRef): string {
+    const id = ref.comp === ASM_HOME ? planeIdOf(ref.face) : null;
+    return id ? this.planes.placed().get(id)?.home ?? ASM_HOME : ref.comp;
+  }
+  /** That component, or the assembly itself standing at its origin. */
+  private refComp(ref: MateRef): Pick<Component, "id" | "name" | "tf" | "fixed"> | null {
+    const id = this.refHome(ref);
+    return id === ASM_HOME ? { id, name: t("Assembly"), tf: IDENTITY, fixed: true } : this.anyComp(id);
   }
 
   /** The world axis a dragged component may turn about: its side of a concentric, hinge or screw mate. */
@@ -3357,7 +3405,7 @@ export class AsmController {
     if (m.type === "angle") {
       if (old?.type === "angle" && old.about) mate.about = old.about;
       else {
-        const ga = this.worldGeo(m.a), gb = this.worldGeo(m.b), ca = this.anyComp(m.a.comp);
+        const ga = this.worldGeo(m.a), gb = this.worldGeo(m.b), ca = this.refComp(m.a);
         if (ga && gb && ca) {
           const da = dirOf(ga), db0 = dirOf(gb), sg = m.flip ? -1 : 1;
           const c = new THREE.Vector3(...da).cross(new THREE.Vector3(...db0).multiplyScalar(sg));
@@ -3365,7 +3413,7 @@ export class AsmController {
         }
       }
     }
-    if (m.type === "lock") { const a = this.anyComp(m.a.comp), b = this.anyComp(m.b.comp); if (a && b) mate.rel = compose(invert(a.tf), b.tf); }
+    if (m.type === "lock") { const a = this.refComp(m.a), b = this.refComp(m.b); if (a && b) mate.rel = compose(invert(a.tf), b.tf); }
     if (m.type === "limitdist" || m.type === "limitangle") { mate.min = m.min ?? 0; mate.max = Math.max(mate.min, m.max ?? mate.min); if (m.flip) mate.flip = true; }
     if (m.type === "symmetric" || m.type === "width" || m.type === "slot" || m.type === "hinge") {
       if (!m.c || (m.type === "width" && this.worldGeo(m.b)?.k === "plane" && !m.d) || (m.type === "hinge" && !m.d)) return null;
@@ -3376,7 +3424,7 @@ export class AsmController {
     if (m.type === "cam" && m.flip) mate.flip = true;
     if ((m.type === "concentric" || m.type === "pcentre") && m.lockRot) {
       mate.lockRot = true;
-      const a = this.anyComp(m.a.comp), b = this.anyComp(m.b.comp);
+      const a = this.refComp(m.a), b = this.refComp(m.b);
       const keep = old?.type === m.type && old.lockRot ? old.t0 : undefined;
       if (keep) mate.t0 = keep; else if (a && b) mate.t0 = [a.tf.slice(), b.tf.slice()];
     }
@@ -3387,7 +3435,7 @@ export class AsmController {
     }
     if (m.type === "ujoint" && m.flip) mate.flip = true;
     if (m.type === "gear" || m.type === "screw" || m.type === "rack" || m.type === "coupler" || m.type === "ujoint") {
-      const a = this.anyComp(m.a.comp), b = this.anyComp(m.b.comp);
+      const a = this.refComp(m.a), b = this.refComp(m.b);
       if (m.type !== "ujoint") mate.ratio = m.ratio ?? 1;
       if (m.flip) mate.flip = true;
       // Motion is measured from where the parts are when the mate is made (an edited mate keeps its start).
@@ -3442,7 +3490,7 @@ export class AsmController {
     if (!m.edit && !LIMIT_TYPES.has(mate.type) && !mate.suppressed) {
       const before = this.solveDoc(this.withoutEdited());
       if (before.ok && r.free === before.free) {
-        m.problem = t("This mate adds nothing: the other mates already hold {name} that way. Edit or delete one of them instead.", { name: this.comp(mate.b.comp)?.name ?? this.comp(mate.a.comp)?.name ?? "" });
+        m.problem = t("This mate adds nothing: the other mates already hold {name} that way. Edit or delete one of them instead.", { name: this.comp(this.refHome(mate.b))?.name ?? this.comp(this.refHome(mate.a))?.name ?? "" });
         this.renderPanel(); toast(m.problem, true); return;
       }
     }
@@ -3467,7 +3515,7 @@ export class AsmController {
       applySolved(d, r.tfs);
     });
     // Once the build is in, a part now held in a hole may be offered in the other holes that match.
-    if (!edit) this.fillFrom = [...new Set([topOf(mate.a.comp), topOf(mate.b.comp)])];
+    if (!edit) this.fillFrom = [...new Set([topOf(this.refHome(mate.a)), topOf(this.refHome(mate.b))])].filter(x => x !== ASM_HOME);
     if (edit) this.cancelMate();
   }
 
@@ -3476,6 +3524,8 @@ export class AsmController {
     const m = this.mating;
     if (!m) return;
     let hit: { idx: number; face: number } | null = this.host.partAt(x, y);
+    const pl = hit ? null : this.planes.planeAt(x, y);
+    if (pl) { this.takeMateRef(rowRef(this.doc!, pl)!); return; }
     // Select Other (Alt+click): the next face behind, cycling at the same spot; the face it replaces
     // is the one the previous Alt+click there picked (FR-SEL-004).
     if (other && this.host.facesAt) {
@@ -3508,11 +3558,16 @@ export class AsmController {
     const cam = !edgeName && !this.geo.get(c.part)?.get(face) ? this.camRefAt(idx, hit!.face) : null;
     if (cam) face = cam;
     if (!this.geo.get(c.part)?.get(face)) { toast(t("Pick a flat, cylindrical, conical or spherical face, a straight or round edge, or a vertex."), true); return; }
-    const ref = { comp: id, face };
+    this.takeMateRef({ comp: id, face });
+  }
+
+  /** A picked reference goes into the Mate panel: a face or edge clicked in the view, or a plane or origin from the tree. */
+  private takeMateRef(ref: MateRef) {
+    const m = this.mating!, id = this.refHome(ref);
     // Follow path: the axis of the moving component to keep along the path's tangent.
     if (m.a && m.b && m.type === "path" && m.follow) {
       const g = this.worldGeo(ref)!, mover = this.worldGeo(m.a)?.k === "curve" ? m.b : m.a;
-      if (id !== mover.comp || g.k !== "axis") { toast(t("Pick a straight edge, an axis or a cylinder on the component that runs along the path."), true); return; }
+      if (id !== this.refHome(mover) || g.k !== "axis") { toast(t("Pick a straight edge, an axis or a cylinder on the component that runs along the path."), true); return; }
       m.c = ref;
       m.follow = undefined;
       this.drawPicks();
@@ -3542,9 +3597,9 @@ export class AsmController {
     m.c = m.d = undefined;
     m.follow = m.pathMode = undefined;
     m.same = undefined;
-    if (m.a && !m.b && m.a.comp !== id) m.b = ref;
+    if (m.a && !m.b && this.refHome(m.a) !== id) m.b = ref;
     // Both faces on one component (tests list A10): the new face takes the first one's place and the panel says why.
-    else if (m.a && m.a.comp === id && !m.b) { m.a = ref; m.same = c.name; }
+    else if (m.a && !m.b) { m.a = ref; m.same = this.refComp(ref)?.name ?? ""; }
     else { m.a = ref; m.b = undefined; }
     m.type = undefined;
     if (m.a && m.b) {
@@ -3742,11 +3797,13 @@ export class AsmController {
       part.group.add(mesh);
     }
     const rf = this.refing, refAt = (i: number) => (rf?.faces[i] ? { comp: rf.comp, face: rf.faces[i] } : undefined);
-    const m = this.mating ?? (this.patterning?.dir ? { a: undefined, b: this.patterning.dir } : rf ? { a: refAt(0), b: refAt(1), c: refAt(2), d: undefined } : null);
+    const pr = this.planes.draft?.refs;
+    const m = this.mating ?? (pr ? { a: pr[0] ?? undefined, b: pr[1] ?? undefined, c: pr[2] ?? undefined, d: undefined } : this.patterning?.dir ? { a: undefined, b: this.patterning.dir } : rf ? { a: refAt(0), b: refAt(1), c: refAt(2), d: undefined } : null);
+    this.planes.draw();
     if (!m) { this.host.viewer.invalidate(); return; }
     const more = "c" in m ? [[m.c, 0x2fb344], [m.d, 0xf08c00]] : [];
     ([[m.a, 0x1f78ff], [m.b, 0xa23cff], ...more] as [MateRef | undefined, number][]).forEach(([ref, color]) => {
-      if (!ref) return;
+      if (!ref || this.isPlaneMark(ref)) return;
       const i = this.shownIds.indexOf(ref.comp), part = this.host.viewer.parts[i];
       if (part && refKind(ref.face) !== "face") { this.drawRefMark(part, ref, color); return; }
       const j = this.faceNames[i]?.indexOf(ref.face) ?? -1;
@@ -3762,6 +3819,14 @@ export class AsmController {
       part.group.add(mesh);
     });
     this.host.viewer.invalidate();
+  }
+
+  /** A plane or origin of the assembly, or a component's own plane: drawn by the plane tool. */
+  private isPlaneMark(ref: MateRef) { return ref.comp === ASM_HOME || refKind(ref.face) === "plane" || (refKind(ref.face) === "origin" && this.worldGeo(ref)?.k === "plane"); }
+  private planeMarks(): [MateRef, number][] {
+    const m = this.mating, pr = this.planes.draft?.refs, BLUE = 0x1f78ff, VIOLET = 0xa23cff;
+    const all: [MateRef | null | undefined, number][] = m ? [[m.a, BLUE], [m.b, VIOLET], [m.c, 0x2fb344], [m.d, 0xf08c00]] : pr ? [[pr[0], BLUE], [pr[1], VIOLET], [pr[2], 0x2fb344]] : this.patterning ? [[this.patterning.dir, VIOLET]] : [];
+    return all.filter((x): x is [MateRef, number] => !!x[0] && this.isPlaneMark(x[0]));
   }
 
   /** A picked edge, vertex or origin reference drawn on the part's group (shown mesh coordinates). */
@@ -3858,6 +3923,7 @@ export class AsmController {
     else if (d.patterns?.some(x => x.id === id)) this.deletePattern(id);
     else if (d.explodes?.some(x => x.id === id)) this.deleteExplode(id);
     else if (d.features?.some(x => x.id === id)) this.deleteFeature(id);
+    else if (d.planes?.some(x => x.id === id)) void this.deletePlane(id);
   }
 
   /** Where a new component goes: beside the middle of the view, so it is on screen to be mated (exam #68). */
@@ -4177,7 +4243,7 @@ export class AsmController {
     const row = $("#asm-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`), name = row?.querySelector<HTMLElement>(".ft-name");
     // Display states, configurations, (exam #80) mates, and every other named row: components, patterns, exploded views, assembly features.
     const named = (d: AsmDoc | null | undefined): { name: string } | undefined => d?.states?.find(s => s.id === id) ?? d?.configs?.find(s => s.id === id) ?? d?.mates?.find(s => s.id === id)
-      ?? d?.components.find(s => s.id === id) ?? d?.patterns?.find(s => s.id === id) ?? d?.explodes?.find(s => s.id === id) ?? d?.features?.find(s => s.id === id);
+      ?? d?.components.find(s => s.id === id) ?? d?.patterns?.find(s => s.id === id) ?? d?.explodes?.find(s => s.id === id) ?? d?.features?.find(s => s.id === id) ?? d?.planes?.find(s => s.id === id);
     const st = named(this.doc);
     if (!row || !name || !st) return;
     const inp = document.createElement("input");
@@ -4364,12 +4430,154 @@ export class AsmController {
   /** A click while placing: a flat face of a component takes the first sketch. */
   private pickPlaceFace(x: number, y: number) {
     const hit = this.host.partAt(x, y);
+    const pl = hit || !this.placing ? null : this.planes.planeAt(x, y);
+    if (pl) { this.placeOn(rowRef(this.doc!, pl)!); return; }
     if (!this.placing || !hit) return;
     const sid = this.shownIds[hit.idx], face = this.faceNames[hit.idx]?.[hit.face], c = this.anyComp(sid);
     const g = c && face ? this.geo.get(c.part)?.get(face) : undefined;
     if (!c || !face || g?.k !== "plane") { toast(t("Pick a flat face: the first sketch goes on it."), true); return; }
     const w = placeGeo(g, c.tf) as { p: V3; n: V3 };
     this.placePart({ comp: sid, face, label: c.name, p: w.p, n: unit(w.n) });
+  }
+
+  /** Insert part in place with its first sketch on a plane of the assembly or of a component. */
+  private placeOn(ref: MateRef) {
+    const s = ref.comp === ASM_HOME ? STD_PLANES.find(x => x[1] === ref.face) : null;
+    if (s) { this.placePart({ std: s[0] }); return; }
+    const f = this.planes.frame(ref);
+    if (!f) { toast(t("Pick a flat face: the first sketch goes on it."), true); return; }
+    this.placePart({ comp: ref.comp, face: ref.face, label: `${ref.comp === ASM_HOME ? t("Assembly") : this.anyComp(ref.comp)?.name ?? ""}: ${this.planes.name(ref)}`, p: f.o, n: f.n });
+  }
+
+  /** The Plane command: a click takes what is under the pointer, an edge or a vertex before the face, a plane where no component is. */
+  private pickForPlane(x: number, y: number) {
+    const eh = this.host.edgeAt?.(x, y) ?? null, hit = this.host.partAt(x, y), idx = eh?.idx ?? hit?.idx;
+    const name = eh ? this.edgeRefName(eh) : null;
+    const pl = hit || name ? null : this.planes.planeAt(x, y);
+    const ref = pl ? rowRef(this.doc!, pl) : idx === undefined ? null : name ? { comp: this.shownIds[idx], face: name } : hit && this.faceNames[hit.idx]?.[hit.face] ? { comp: this.shownIds[hit.idx], face: this.faceNames[hit.idx][hit.face] } : null;
+    if (ref) this.takePlaneRef(ref);
+  }
+  private takePlaneRef(ref: MateRef) { if (this.planes.take(ref)) { this.drawPicks(); this.renderPanel(); } }
+
+  /** A plane or origin row of the tree clicked while a command picks: it goes where a face would. */
+  private takeRow(ref: MateRef): boolean {
+    if (this.planes.draft) this.takePlaneRef(ref);
+    else if (this.mating) this.takeMateRef(ref);
+    else if (this.patterning) { if (this.patterning.focus !== "dir") this.patterning.focus = "dir"; this.takeDirRef(ref); }
+    else if (this.placing) this.placeOn(ref);
+    else return false;
+    return true;
+  }
+
+  startPlane(edit?: AsmPlane, first?: MateRef) {
+    if (!this.doc) return;
+    // A plane or origin selected before the command is its first reference, as elsewhere.
+    const sel = !edit && !first && this.selected ? rowRef(this.doc, this.selected) : null;
+    this.closeTools();
+    this.planes.start(edit, first ?? sel ?? undefined);
+    this.renderAll();
+    this.drawPicks();
+  }
+
+  /** Shows or hides a plane of the assembly in the view (one undo step). */
+  private togglePlane(id: string) {
+    this.change(d => {
+      if (id.startsWith("std:")) {
+        const k = id.slice(4) as StdPlane, l = (d.stdShown ?? []).filter(x => x !== k);
+        if (l.length === (d.stdShown ?? []).length) l.push(k);
+        if (l.length) d.stdShown = l; else delete d.stdShown;
+        return;
+      }
+      const p = d.planes?.find(x => x.id === id);
+      if (p) { if (p.hidden) delete p.hidden; else p.hidden = true; }
+    });
+  }
+  private planeHidden(id: string) { return id.startsWith("std:") ? !this.doc?.stdShown?.includes(id.slice(4) as StdPlane) : !!this.doc?.planes?.find(p => p.id === id)?.hidden; }
+
+  /** Deletes a plane with what cannot stand without it, after asking when there is something. */
+  private async deletePlane(id: string) {
+    const d0 = this.doc, p = d0?.planes?.find(x => x.id === id);
+    if (!d0 || !p) return;
+    const hit = (r: MateRef) => r.comp === ASM_HOME && planeIdOf(r.face) === id, u = usersOf(d0, hit);
+    const names = [...u.planes.map(x => x.name), ...(d0.mates ?? []).filter(m => u.mates.includes(m.id)).map(m => m.name), ...(d0.patterns ?? []).filter(x => u.patterns.includes(x.id)).map(x => x.name)];
+    if (names.length && !(await confirmModal(t("Delete {name}? What stands on it goes too: {names}.", { name: p.name, names: names.join(", ") })))) return;
+    this.change(d => {
+      const gone = new Set([id, ...u.planes.map(x => x.id)]);
+      d.planes = d.planes!.filter(x => !gone.has(x.id)); if (!d.planes.length) delete d.planes;
+      if (d.mates) { d.mates = d.mates.filter(m => !u.mates.includes(m.id)); if (!d.mates.length) delete d.mates; }
+      if (d.patterns) { d.patterns = d.patterns.filter(x => !u.patterns.includes(x.id)); if (!d.patterns.length) delete d.patterns; }
+    });
+    if (this.selected === id) this.selected = null;
+    this.renderAll();
+  }
+
+  /** The normal of the selected plane, for Normal to (N). */
+  selectedPlaneNormal(): V3 | null { const r = this.doc && this.selected ? rowRef(this.doc, this.selected) : null; return r ? this.planes.frame(r)?.n ?? null : null; }
+
+  /** What can be done with a plane row: icons for the toolbar, and the right-click menu's list. */
+  private planeItems(id: string): [string, () => void][] {
+    const doc = this.doc!, ref = rowRef(doc, id)!, own = doc.planes?.find(p => p.id === id), f = this.planes.frame(ref);
+    if (id === "origin" || id.endsWith("|@o:O")) return [];
+    return [
+      ...(own ? [[t("Edit plane"), () => this.startPlane(own)] as [string, () => void]] : []),
+      ...(ref.comp === ASM_HOME ? [[this.planeHidden(id) ? t("Show") : t("Hide"), () => this.togglePlane(id)] as [string, () => void]] : []),
+      ...(f ? [[t("Normal to"), () => this.host.normalTo?.(f.n)], [t("Offset plane…"), () => this.startPlane(undefined, ref)], [t("Section view here"), () => this.host.sectionAt?.(f.o, f.n)], [t("New part on this plane"), () => { this.startPlacing(); this.placeOn(ref); }]] as [string, () => void][] : []),
+      ...(own ? [[t("Rename"), () => this.renameState(id)], [t("Delete"), () => void this.deletePlane(id)]] as [string, () => void][] : []),
+    ];
+  }
+
+  /** The tree by keyboard, a plane's faint outline while its row is under the pointer, and clicks on planes in the view. */
+  private bindPlaneRows() {
+    const tree = $("#asm-tree"), canvas = this.host.viewer.renderer.domElement;
+    const hover = (id: string | null) => { if (this.planes.hover !== id) { this.planes.hover = id; this.planes.draw(); } };
+    tree.addEventListener("pointerover", e => { const id = (e.target as HTMLElement).closest<HTMLElement>(".ft-row")?.dataset.id ?? ""; hover(this.doc && rowRef(this.doc, id) ? id : null); });
+    tree.addEventListener("pointerleave", () => hover(null));
+    tree.addEventListener("keydown", e => {
+      const r = e.target as HTMLElement;
+      if (!r.classList.contains("ft-row") || e.ctrlKey || e.metaKey || e.altKey) return;
+      const rows = [...tree.querySelectorAll<HTMLElement>(".ft-row[data-id]")].filter(x => x.offsetParent), i = rows.indexOf(r);
+      const to = e.key === "ArrowDown" ? rows[i + 1] : e.key === "ArrowUp" ? rows[i - 1] : e.key === "Home" ? rows[0] : e.key === "End" ? rows[rows.length - 1] : undefined;
+      if (to) { e.preventDefault(); r.tabIndex = -1; to.tabIndex = 0; to.focus(); return; }
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        const tw = r.querySelector<HTMLElement>("[data-a=twist]");
+        if (tw && (tw.getAttribute("aria-expanded") === "true") !== (e.key === "ArrowRight")) { e.preventDefault(); tw.click(); }
+        return;
+      }
+      if (e.key !== "Enter" && e.key !== " ") return;
+      // While a command picks, Enter on a row it already took (or cannot take) is the command's ✓.
+      const id = r.dataset.id!, ref = this.doc && rowRef(this.doc, id);
+      if (this.picking && e.key === "Enter" && (!ref || this.planeMarks().some(([m]) => m.comp === ref.comp && m.face === ref.face))) return;
+      e.preventDefault(); e.stopPropagation(); r.click();
+    });
+    let d: { x: number; y: number; id: string } | null = null;
+    window.addEventListener("pointerdown", e => {
+      d = null;
+      if (e.button !== 0 || e.target !== canvas || !this.doc || this.picking || this.moving || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || this.simHook?.active() || (this.host.measureTool?.() ?? "select") !== "select") return;
+      const id = this.planes.planeAt(e.clientX, e.clientY);
+      if (id) d = { x: e.clientX, y: e.clientY, id };
+    }, true);
+    window.addEventListener("pointerup", e => {
+      const k = d;
+      d = null;
+      if (k && e.button === 0 && Math.hypot(e.clientX - k.x, e.clientY - k.y) < 4) setTimeout(() => { if (this.doc && !this.picking) this.selectPlane(k.id, k); }, 0);
+      // A click beside everything lets a selected plane go.
+      else if (e.button === 0 && e.target === canvas && this.doc && !this.picking && this.selected && rowRef(this.doc, this.selected) && !this.host.partAt(e.clientX, e.clientY) && this.lastDown && Math.hypot(e.clientX - this.lastDown.x, e.clientY - this.lastDown.y) < 4) { this.selected = null; this.renderTree(); this.renderBar(); }
+    }, true);
+    window.addEventListener("pointerdown", e => { this.lastDown = { x: e.clientX, y: e.clientY }; }, true);
+  }
+  private lastDown: { x: number; y: number } | null = null;
+
+  /** Selects a plane's row and shows its toolbar. */
+  private selectPlane(id: string, at?: { x: number; y: number }) {
+    this.boxed = false;
+    this.clearPicked();
+    this.selected = id;
+    this.renderTree();
+    this.renderBar();
+    const items = this.planeItems(id).filter(([l]) => l !== t("Rename") && l !== t("Delete")).map(([label, run]) => ({ label, run }));
+    if (at) { showCtxBar(items, at); return; }
+    const row = $("#asm-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`), box = $("#asm-tree").parentElement;
+    if (row && box && !this.moving) { const r = row.getBoundingClientRect(); showCtxBar(items, { x: box.getBoundingClientRect().right, y: r.top + r.height / 2 }, true); }
   }
 
   /** Makes the new part and opens it in context; `on` = the face its first sketch goes on (world mm). */
@@ -4431,7 +4639,8 @@ export class AsmController {
       }
       comps.push({ comp: sid, label: own?.name ?? sid, positions: pos, index: part.data.index.slice(), faces, edges });
     });
-    return { host: c.id, tf: c.tf.slice(), comps };
+    const planes = [...(this.doc?.planes ?? []).map(p => `${ASM_HOME}|@pl:${p.id}`), ...(this.doc?.components ?? []).flatMap(x => componentPlanes(this.doc!, x).map(p => `${x.id}|${p.face}`))];
+    return { host: c.id, tf: c.tf.slice(), comps, planes };
   }
 
   /**
@@ -4819,6 +5028,8 @@ export class AsmController {
 
   private viewMenu(x: number, y: number) {
     const hit = this.host.partAt(x, y), at = hit ? this.shownIds[hit.idx] ?? "" : "", id = topOf(at), c = this.comp(id);
+    const pl = hit ? null : this.planes.planeAt(x, y);
+    if (pl) { this.selectPlane(pl); this.popup(this.planeItems(pl), x, y); return; }
     if (!c) return;
     if (this.picked.length > 1 && this.picked.includes(id)) { this.multiMenu(this.selection(), x, y); return; }
     this.boxed = false;
@@ -5365,7 +5576,7 @@ export class AsmController {
       }
       // (a menu open over the panel keeps its own keys)
       if (this.doc && this.picking && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest("input, textarea, select, dialog[open], .mc-menu")) {
-        if (e.key === "Enter") { e.preventDefault(); if (this.mating) this.okMate(); else if (this.patterning) this.okPattern(); else if (this.exploding) this.okExplode(); else if (this.refing) this.okMateRef(); else if (this.featuring) this.okFeature(); else if (this.placing) this.placePart(); else if (this.routing) this.okRoute(); else if (this.cabling) this.okCable(); else this.closeTools(); return; }
+        if (e.key === "Enter") { e.preventDefault(); if (this.mating) this.okMate(); else if (this.patterning) this.okPattern(); else if (this.exploding) this.okExplode(); else if (this.refing) this.okMateRef(); else if (this.featuring) this.okFeature(); else if (this.planes.draft) { if (this.planes.ok()) this.closeTools(); } else if (this.placing) this.placePart(); else if (this.routing) this.okRoute(); else if (this.cabling) this.okCable(); else this.closeTools(); return; }
         if (e.key === "Escape") { e.preventDefault(); this.closeTools(); return; }
       }
       // Delete removes the item selected in the tree (a mate, component, pattern, exploded view or feature) (exam #67).
@@ -5588,6 +5799,7 @@ export class AsmController {
         else if (this.placing) this.pickPlaceFace(e.clientX, e.clientY);
         else if (this.routing) this.pickRouteEnd(e.clientX, e.clientY);
         else if (this.cabling) this.pickCable(e.clientX, e.clientY);
+        else if (this.planes.draft) this.pickForPlane(e.clientX, e.clientY);
         return;
       }
       const d = this.drag;
@@ -5619,6 +5831,7 @@ export class AsmController {
       if (!m.b) return t("Mate") + ": " + t("click a face, edge or vertex on a second component");
       return t("Mate") + ": " + t("pick the mate type above the model, then press Enter or ✓");
     }
+    if (this.planes.draft) return t("Plane") + ": " + t("click a face, edge, vertex or plane in the view or the tree, then press Enter or ✓");
     const r = this.routing;
     if (r) return t("Route") + ": " + (!r.ends[0] ? t("click the hole, boss, round edge or vertex the route starts on") : !r.ends[1] ? t("click the connection point the route ends on") : t("check the size and bends, then press Enter or ✓"));
     const cb = this.cabling;
@@ -5663,6 +5876,7 @@ export class AsmController {
         + b("fix", sel?.fixed ? t("Float") : t("Fix"), t("Fix or float the selected component"), !sel)) + sep
       + g(t("Features"), b("pattern", t("Pattern"), t("Component pattern: linear or circular copies of components"), !n0, !!this.patterning && this.patterning.kind !== "mirror")
         + b("amirror", t("Mirror"), t("Mirror components: copies on the other side of a flat face, or mirrored versions of the parts (left and right hand)"), !n0, this.patterning?.kind === "mirror")
+        + b("plane", t("Plane"), t("Reference plane: offset from, at an angle to or between faces, edges, points and planes"), false, !!this.planes.draft)
         + b("afeat", t("Assembly cut"), t("Assembly feature: a hole or cut extrude through several components, kept in the assembly only"), !n0, !!this.featuring)
         + b("route", t("Route"), t("Route: a pipe, tube or cable from one hole, boss or point to another, with bends, lengths and a cut list"), !n0, !!this.routing || !!this.cabling).replace("<button ", '<button aria-haspopup="menu" ')) + sep
       + g(t("Presentation"), b("explode", t("Explode"), t("Exploded view: move components apart in steps"), !n0, !!this.exploding)
@@ -5710,6 +5924,7 @@ export class AsmController {
     const sel = this.comp(this.selected);
     if (c === "insert") this.insertComponent();
     else if (c === "newpart") { if (this.placing) this.closeTools(); else this.startPlacing(); }
+    else if (c === "plane") { if (this.planes.draft) this.closeTools(); else this.startPlane(); }
     else if (c === "afeat") { if (this.featuring) this.closeTools(); else this.startFeature(); }
     else if (c === "fastener") { if (this.fastening) this.closeTools(); else this.startFasteners(); }
     else if (c === "mcmaster") this.openMcMaster();
@@ -5734,8 +5949,12 @@ export class AsmController {
   }
 
   private renderTree() {
+    const box = $("#asm-tree"), at = document.activeElement instanceof HTMLElement && box.contains(document.activeElement) ? document.activeElement.closest<HTMLElement>(".ft-row")?.dataset.id : undefined;
     this.renderTree0();
+    // A redraw while the keyboard is in the tree leaves it on the same row.
+    if (at) box.querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(at)}"]`)?.focus();
     this.syncMateValue();
+    this.planes.draw();
   }
 
   /** Shows only the rows whose name holds the filter text, with the folder or component they sit under, like the part's Features filter. */
@@ -5762,6 +5981,9 @@ export class AsmController {
     if (!any) box.insertAdjacentHTML("beforeend", `<p class="pm-help muted pad" role="status">${esc(t("No component or mate matches “{q}”.", { q: text.trim() }))}</p>`);
   }
 
+  /** Components whose own planes are listed under them (view only). */
+  private openPlanes = new Set<string>();
+
   private renderTree0() {
     const box = $("#asm-tree"), search = $<HTMLInputElement>("#asm-search");
     search.hidden = !this.doc?.components.length;
@@ -5769,11 +5991,22 @@ export class AsmController {
     const st = new Map(this.statuses.map(s => [s.id, s]));
     const doc = this.doc;
     const isSel = (id: string) => this.selected === id || this.picked.includes(id);
-    const row = (id: string, icon: string, label: string, cls = "", extra = "") =>
-      `<div class="ft-row${cls}${isSel(id) ? " sel" : ""}" role="treeitem" aria-selected="${isSel(id)}" tabindex="${this.selected === id ? 0 : -1}" data-id="${esc(id)}"><span class="ft-ico" aria-hidden="true">${icon}</span><span class="ft-name" translate="no">${esc(label)}</span>${extra}</div>`;
+    // One row is always reachable with Tab: the selected one, else the first (the arrows go on from there).
+    const top = this.selected ?? "asm";
+    const row = (id: string, icon: string, label: string, cls = "", extra = "", pre = "") =>
+      `<div class="ft-row${cls}${isSel(id) ? " sel" : ""}" role="treeitem" aria-selected="${isSel(id)}" tabindex="${top === id ? 0 : -1}" data-id="${esc(id)}">${pre}<span class="ft-ico" aria-hidden="true">${icon}</span><span class="ft-name" translate="no">${esc(label)}</span>${extra}</div>`;
     const lt = t("Lightweight: shown from the saved display meshes. Parts are built when a command needs them.");
     let html = row("asm", icon("assembly"), this.doc.name, " ft-root", this.light ? `<span class="ft-flex muted" data-v="light" title="${esc(lt)}">${esc(t("lightweight"))}</span>` : "");
-    html += `<div class="ft-group" role="group">${row("origin", icon("origin"), t("Origin"), " ft-plane")}</div>`;
+    // The assembly's own planes above its components, as in other CAD apps (FR-ASM-044); a hidden one is greyed.
+    const eye = (id: string) => { const off = this.planeHidden(id), l = off ? t("Show") : t("Hide"); return `<button class="icon${off ? " off" : ""}" tabindex="-1" data-a="peye" title="${esc(l)}" aria-label="${esc(l)}">${icon(off ? "hide" : "show", 16)}</button>`; };
+    const pls = this.planes.placed();
+    html += `<div class="ft-group" role="group">${STD_PLANES.map(([k, , label]) => row(`std:${k}`, icon("plane"), t(label), ` ft-plane${this.planeHidden(`std:${k}`) ? " off" : ""}`, `<span class="ft-tools">${eye(`std:${k}`)}</span>`)).join("")}${row("origin", icon("origin"), t("Origin"), " ft-plane")}</div>`;
+    for (const p of doc.planes ?? []) {
+      // While the parts are not built yet a face has no place: that is no error.
+      const e = this.light || (this.building && !this.geo.size) ? undefined : pls.get(p.id)?.error, msg = e ? t(e.message) : "";
+      const warn = e ? `<span class="ft-err" title="${esc(msg)}" role="img" aria-label="${esc(t("Error"))}: ${esc(msg)}">⚠</span>` : "";
+      html += row(p.id, icon("plane"), p.name, ` ft-plane ft-rplane${p.hidden ? " off" : ""}${e ? " bad" : ""}`, `${warn}<span class="ft-tools">${eye(p.id)}<button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`);
+    }
     for (const c of this.doc.components) {
       const s = st.get(c.id);
       // A CAD app marks: (f) fixed, (-) under defined, (+) over defined, none when fully defined.
@@ -5781,7 +6014,8 @@ export class AsmController {
       const mark = c.fixed ? "(f) " : over ? "(+) " : sv && sv.dof[c.id] === 0 ? "" : "(-) ";
       const err = s && !s.ok ? `<span class="ft-err" title="${esc(s.message ?? "")}" role="img" aria-label="${esc(t("Error"))}: ${esc(s.message ?? "")}">⚠</span>` : "";
       const tools = `<span class="ft-tools"><button class="icon${c.hidden ? " off" : ""}" tabindex="-1" data-a="hide" title="${esc(c.hidden ? t("Show component") : t("Hide component"))}" aria-label="${esc(c.hidden ? t("Show component") : t("Hide component"))}">${icon(c.hidden ? "hide" : "show", 16)}</button><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`;
-      const sub = !!doc.parts[c.part]?.asm;
+      const sub = !!doc.parts[c.part]?.asm, open = this.openPlanes.has(c.id), tw = open ? t("Hide its planes") : t("Show its planes");
+      const twist = `<button class="ft-twist icon" tabindex="-1" data-a="twist" aria-expanded="${open}" title="${esc(tw)}" aria-label="${esc(tw)}">${open ? "▾" : "▸"}</button>`;
       const lk = doc.parts[c.part]?.link, gone = this.missingLinks.has(c.part), why = this.refWhy.get(c.part);
       const ltxt = lk ? (!gone ? t("Linked to {file}", { file: lk.path })
         : why === "foreign" ? t("{file} now holds another part. The last loaded copy is shown.", { file: lk.path })
@@ -5793,10 +6027,11 @@ export class AsmController {
       const flex = sub && c.flexible ? `<span class="ft-flex muted" title="${esc(t("Flexible: its own mates solve in this assembly"))}">${esc(t("flexible"))}</span>` : "";
       const pcfg = !sub && (doc.parts[c.part]?.doc.configs?.length ?? 0) > 1 ? ` (${doc.parts[c.part].doc.config})` : "";
       // Made in context (FR-ASM-031): -> in context, ->* locked, ->? out of context, as in the part's own tree.
-      const xm = !sub && doc.parts[c.part] ? asmCtxMark(doc.parts[c.part].doc, c.id, id => this.anyComp(id)?.name) : null;
+      const xm = !sub && doc.parts[c.part] ? asmCtxMark(doc.parts[c.part].doc, c.id, id => (id === ASM_HOME ? t("Assembly") : this.anyComp(id)?.name)) : null;
       const xt = !xm ? "" : xm.kind === "out" ? t("External references out of context") : xm.kind === "locked" ? t("External references (locked) to {names}", { names: xm.names.join(", ") }) : t("External references to {names}", { names: xm.names.join(", ") });
       const ext = xm ? `<span class="ft-ext" title="${esc(xt)}" role="img" aria-label="${esc(xt)}" translate="no">${xm.kind === "out" ? "->?" : xm.kind === "locked" ? "->*" : "->"}</span>` : "";
-      html += row(c.id, icon(sub ? "subasm" : "part"), mark + c.name + pcfg, `${c.hidden || c.suppressed ? " sup" : ""}${this.light ? " ft-light" : ""} ft-comp${sub ? " ft-sub" : ""}${sub && c.flexible ? " ft-flexible" : ""}`, ext + link + flex + rlost + err + tools);
+      html += row(c.id, icon(sub ? "subasm" : "part"), mark + c.name + pcfg, `${c.hidden || c.suppressed ? " sup" : ""}${this.light ? " ft-light" : ""} ft-comp${sub ? " ft-sub" : ""}${sub && c.flexible ? " ft-flexible" : ""}`, ext + link + flex + rlost + err + tools, twist);
+      if (open) html += `<div class="ft-group" role="group">${componentPlanes(doc, c).map(p => row(`cp:${c.id}|${p.face}`, icon(p.face === "@o:O" ? "origin" : "plane"), p.std ? t(p.label) : p.label, " ft-plane ft-cplane")).join("")}</div>`;
       if (sub) {
         const kids = (this.expanded?.doc.components ?? []).filter(k => k.id.startsWith(`${c.id}/`) && !k.id.slice(c.id.length + 1).includes("/"));
         if (kids.length) html += `<div class="ft-group" role="group">${kids.map(k => row(k.id, icon("part"), k.name, " ft-inst")).join("")}</div>`;
@@ -5812,7 +6047,7 @@ export class AsmController {
       if (of && !shown.length) html += `<div class="ft-row ft-empty muted" role="treeitem" aria-selected="false">${esc(t("No mates on this component."))}</div>`;
       for (const m of shown) {
         const sv = this.solved, bad = !!sv && (sv.bad.includes(m.id) || sv.missing.includes(m.id));
-        const names = `${this.anyComp(m.a.comp)?.name ?? "?"}, ${this.anyComp(m.b.comp)?.name ?? "?"}`;
+        const nm = (r: MateRef) => (r.comp === ASM_HOME ? this.planes.name(r) : this.anyComp(r.comp)?.name ?? "?"), names = `${nm(m.a)}, ${nm(m.b)}`;
         const msg = sv?.missing.includes(m.id) ? t("A face of this mate is missing.") : t("This mate cannot be solved with the others: the assembly would be over-defined.");
         const err = bad ? `<span class="ft-err" title="${esc(msg)}" role="img" aria-label="${esc(t("Error"))}: ${esc(msg)}">⚠</span>` : "";
         const tools = `<span class="ft-tools"><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`;
@@ -5862,6 +6097,14 @@ export class AsmController {
       r.addEventListener("click", e => {
         const a = (e.target as HTMLElement).closest<HTMLElement>("[data-a]")?.dataset.a;
         if (a === "vmclear") { this.showMatesOf(null); return; }
+        if (a === "twist") { if (!this.openPlanes.delete(id)) this.openPlanes.add(id); this.renderTree(); return; }
+        const ref = this.doc && rowRef(this.doc, id);
+        if (ref) {
+          if (a === "peye") this.togglePlane(id);
+          else if (a === "del") void this.deletePlane(id);
+          else if (!this.picking || !this.takeRow(ref)) this.selectPlane(id);
+          return;
+        }
         const c = this.comp(id), mt = this.doc?.mates?.find(x => x.id === id), pt = this.doc?.patterns?.find(x => x.id === id), xv = this.doc?.explodes?.find(x => x.id === id);
         // Ctrl+click adds a component to the selection, or takes it out (FR-SEL-007).
         if (c && !a && (e.ctrlKey || e.metaKey)) { this.togglePick(id); return; }
@@ -5889,11 +6132,15 @@ export class AsmController {
         const c = this.comp(id), mt = this.doc?.mates?.find(x => x.id === id), pt = this.doc?.patterns?.find(x => x.id === id), xv = this.doc?.explodes?.find(x => x.id === id);
         const af = this.doc?.features?.find(x => x.id === id);
         if (af) { this.startFeature(af); return; }
+        const pl = this.doc?.planes?.find(x => x.id === id);
+        if (pl && !this.picking) { hideCtxBar(); this.startPlane(pl); return; }
         if (mt) this.startMate(mt); else if (pt) this.startPattern(pt); else if (xv) this.toggleExplode(id); else if (c && !c.fixed) this.moveComponent(id);
       });
       r.addEventListener("contextmenu", e => {
         e.preventDefault();
         const c = this.comp(id), mt = this.doc?.mates?.find(x => x.id === id);
+        const items = this.doc && rowRef(this.doc, id) ? this.planeItems(id) : [];
+        if (items.length) { if (!this.picking) { this.selectPlane(id); hideCtxBar(); } this.popup(items, e.clientX, e.clientY); return; }
         if (c && this.picked.length > 1 && this.picked.includes(id)) { this.multiMenu(this.selection(), e.clientX, e.clientY); return; }
         if (c) this.menu(c, e.clientX, e.clientY);
         // a component of a sub-assembly or a pattern copy: its document opens too
@@ -6089,6 +6336,7 @@ export class AsmController {
     if (this.refing) { this.renderRefPanel(); return; }
     if (this.featuring) { this.renderFeaturePanel(); return; }
     if (this.placing) { this.renderPlacePanel(); return; }
+    if (this.planes.draft) { this.planes.renderPanel($("#asm-pm")); return; }
     if (this.routing) { this.renderRoutePanel(); return; }
     if (this.cabling) { this.renderCablePanel(); return; }
     const pm = $("#asm-pm");
@@ -6162,8 +6410,10 @@ export class AsmController {
 
   private refText(ref?: MateRef) {
     if (!ref) return t("Click a face");
-    const c = this.anyComp(ref.comp), g = c && this.geo.get(c.part)?.get(ref.face);
+    if (ref.comp === ASM_HOME && (refKind(ref.face) === "plane" || ref.face === "@o:O" || this.worldGeo(ref)?.k === "plane")) return `${t("Assembly")}: ${this.planes.name(ref)}`;
+    const c = this.anyComp(ref.comp) ?? (ref.comp === ASM_HOME ? { name: t("Assembly"), part: ASM_HOME } : null), g = c && this.geo.get(c.part)?.get(ref.face);
     const kind = refKind(ref.face), o = originOf(ref.face);
+    if (kind === "plane") return `${c?.name ?? "?"}: ${this.planes.name(ref)}`;
     const what = o ? t(ORIGIN_LABEL[o])
       : kind === "vertex" ? t("Vertex")
         : kind === "cam" ? (g?.k === "cam" ? t("Cam profile, {n} mm high", { n: String(Math.round((g.cam.h1 - g.cam.h0) * 100) / 100) }) : t("Cam profile"))
@@ -6414,7 +6664,7 @@ export class AsmController {
   }
 
   /** A mate reference's face geometry in its component's own coordinates. */
-  localGeo(ref: MateRef): Geo | null { const c = this.anyComp(ref.comp); return (c && this.geo.get(c.part)?.get(ref.face)) ?? null; }
+  localGeo(ref: MateRef): Geo | null { if (ref.comp === ASM_HOME) return this.worldGeo(ref); const c = this.anyComp(ref.comp); return (c && withPlanes(this.doc!, this.partGeo, new Map())(c.part, ref.face)) ?? null; }
 
   /** Every solved component's transform at rest (flexible sub-assembly children included), as the solver sees them. */
   restTfs(): Record<string, Tf> {
@@ -6507,8 +6757,7 @@ export class AsmController {
     let inst: Map<string, Tf> | null = null;
     if (doc.patterns?.length) {
       const moved: AsmDoc = { ...doc, components: doc.components.map(c => (tfs[c.id] ? { ...c, tf: tfs[c.id] } : c)) };
-      const byId = new Map(moved.components.map(c => [c.id, c]));
-      const ex = expandPatterns(moved, ref => { const c = byId.get(ref.comp), g = c && this.geo.get(c.part)?.get(ref.face); return c && g ? placeGeo(g, c.tf) : null; });
+      const ex = expandPatterns(moved, this.refsIn(moved));
       inst = new Map(ex.doc.components.map(c => [c.id, c.tf]));
     }
     const off = new Map<string, V3>();
@@ -6732,7 +6981,7 @@ function needsSolve(d: AsmDoc) {
 export const TOOLBOX_MIME = "application/x-mcad-toolbox";
 
 const ASM_ICONS: Record<string, string> = iconSet({
-  insert: "insert", newpart: "newpart", fastener: "fastener", route: "pipe", mate: "mate", move: "move", fix: "lock",
+  plane: "plane", insert: "insert", newpart: "newpart", fastener: "fastener", route: "pipe", mate: "mate", move: "move", fix: "lock",
   pattern: "pattern", amirror: "mirror", afeat: "afeat", explode: "explode", motion: "motion",
   interfere: "interfere", bom: "bom", undo: "undo", redo: "redo", save: "save", step: "export", mcmaster: "buy",
 });

@@ -1,5 +1,6 @@
 // Names for assembly undo steps (exam #73): what changed between two states of the document, for the Undo/Redo tips.
 import type { AsmDoc } from "./types";
+import { STD_PLANES } from "./planes";
 
 /** An English message key and its parameters (translated by the caller with `t`). */
 export type StepName = { key: string; params?: Record<string, string | number> };
@@ -35,6 +36,19 @@ export function stepName(before: AsmDoc, after: AsmDoc): StepName {
     if (diff("flexible")) return { key: other.flexible ? "Make {name} flexible" : "Make {name} rigid", params: { name } };
     return { key: "Change {name}", params: { name } };
   }
+  // Planes of the assembly (FR-ASM-044): made, deleted, renamed, shown, hidden or edited.
+  const p0 = new Map((before.planes ?? []).map(p => [p.id, p])), p1 = new Map((after.planes ?? []).map(p => [p.id, p]));
+  const newP = [...p1.values()].filter(p => !p0.has(p.id)), oldP = [...p0.values()].filter(p => !p1.has(p.id));
+  if (newP.length) return { key: "Add {name}", params: { name: newP.map(p => p.name).join(", ") } };
+  if (oldP.length) return { key: "Delete {name}", params: { name: oldP.map(p => p.name).join(", ") } };
+  const ch = [...p1.values()].find(p => !same(p, p0.get(p.id)));
+  if (ch) {
+    const o = p0.get(ch.id)!;
+    if (ch.name !== o.name) return { key: "Rename {old} to {name}", params: { old: o.name, name: ch.name } };
+    return { key: !!ch.hidden !== !!o.hidden ? (ch.hidden ? "Hide {name}" : "Show {name}") : "Edit {name}", params: { name: ch.name } };
+  }
+  const s0 = before.stdShown ?? [], s1 = after.stdShown ?? [], on = STD_PLANES.find(([k]) => s0.includes(k) !== s1.includes(k));
+  if (on) return { key: s1.includes(on[0]) ? "Show {name}" : "Hide {name}", params: { name: on[2] } };
   if (!same(before.props, after.props)) return { key: "Assembly properties" };
   return { key: "Change the assembly" };
 }

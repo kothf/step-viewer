@@ -4,16 +4,22 @@
 import { errorText } from "./kernelError";
 import { Modeller, type ModelMesh, type Named } from "./model";
 import type { AsmComponentStatus, AsmDoc, AsmFeature, Tf } from "../asm/types";
-import type { BodyProps, PartDoc, V3 } from "../model/types";
+import type { BodyProps, Frame, PartDoc, V3 } from "../model/types";
 import type { OwnBody } from "../tools/inertia";
 import { areaOf, massOf } from "./memo";
 import type { CtxEdgeSeen } from "../model/context";
 import { faceLooks, hasBodyColors, hasLooks } from "../model/looks";
 
-interface Source { json: string; modeller: Modeller; body: Named | null; error?: string; mesh?: ModelMesh; quality?: number; own?: OwnBody[] | null; bodyOf?: string[]; oldEdges?: CtxEdgeSeen[] }
+interface Source { json: string; modeller: Modeller; body: Named | null; error?: string; mesh?: ModelMesh; quality?: number; own?: OwnBody[] | null; bodyOf?: string[]; oldEdges?: CtxEdgeSeen[]; planes?: Record<string, Frame> }
 
 /** `src` is the evaluated source (same object while the part is unchanged), so callers can share work between its instances. */
 export interface Placed { id: string; name: string; part: string; tf: Tf; body: Named; src: object; mesh: () => ModelMesh }
+
+/** Where a part's reference planes lie, by feature id; undefined when it has none. */
+export function planesOf(doc: PartDoc, frames: Record<string, Frame>): Record<string, Frame> | undefined {
+  const out = Object.fromEntries(doc.features.filter(f => f.type === "plane" && frames[f.id]).map(f => [f.id, frames[f.id]]));
+  return Object.keys(out).length ? out : undefined;
+}
 
 export class Assembler {
   private sources = new Map<string, Source>();
@@ -32,6 +38,7 @@ export class Assembler {
       const bad = r.statuses.find(x => !x.ok && x.code !== "suppressed");
       s.body = r.body;
       if (r.oldEdges.length) s.oldEdges = r.oldEdges;
+      s.planes = planesOf(p.doc, r.frames);
       if (!r.body) s.error = bad?.message ?? "The part has no body.";
     } catch (err) { s.error = errorText(this.oc, err); }
     this.sources.set(key, s);
@@ -54,12 +61,13 @@ export class Assembler {
    * Takes a part source another kernel worker evaluated (FR-ARC-016, parallel builds): the body
    * comes as BREP text with its face order, so no feature is evaluated here. Returns the source.
    */
-  adopt(key: string, doc: AsmDoc, pre: { brep?: string; order?: number[]; names?: string[]; oldEdges?: CtxEdgeSeen[]; error?: string }): object {
+  adopt(key: string, doc: AsmDoc, pre: { brep?: string; order?: number[]; names?: string[]; oldEdges?: CtxEdgeSeen[]; planes?: Record<string, Frame>; error?: string }): object {
     const json = JSON.stringify(doc.parts[key].doc);
     const s: Source = { json, modeller: this.sources.get(key)?.modeller ?? new Modeller(this.oc), body: null };
     if (pre.brep && pre.order && pre.names) s.body = s.modeller.fromTransport(pre.brep, pre.order, pre.names);
     else s.error = pre.error ?? "The part has no body.";
     if (pre.oldEdges) s.oldEdges = pre.oldEdges;
+    if (pre.planes) s.planes = pre.planes;
     this.sources.set(key, s);
     return s;
   }
@@ -128,6 +136,9 @@ export class Assembler {
 
   /** Edges of an older part's joined faces as they were before (`PartDoc.joinAfter`), in part coordinates. */
   oldEdges(key: string): CtxEdgeSeen[] | undefined { return this.sources.get(key)?.oldEdges; }
+
+  /** A part's reference planes by feature id, in part coordinates (mates, mirrors and planes of the assembly use them). */
+  planes(key: string): Record<string, Frame> | undefined { return this.sources.get(key)?.planes; }
 
   /** A part's evaluated body in its own coordinates (null when it has none). */
   sourceBody(key: string, doc: AsmDoc): Named | null { return this.source(key, doc).body; }

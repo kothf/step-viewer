@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1039.0] - 2026-12-24
+
+### Added
+
+- Planes in assemblies. Front, Top, Right and the Origin stand at the top of the assembly tree. A click on a plane shows it in the view with its name, and its eye keeps it there.
+- Plane on the Assembly tab makes reference planes from up to three faces, edges, vertices, cylinders or other planes: at a distance, at an angle, midway, parallel, perpendicular, tangent or through what you pick. The plane shows while you set it up, the arrow drags the distance, and several planes at equal steps are one command.
+- A plane moves with the component it stands on. Mates, mirrors, patterns and other planes take it with a click on its row in the tree or on the plane in the view, and follow when it changes.
+- The ▸ before a component lists its own Front, Top and Right planes, its origin and its reference planes, to mate to or build on.
+- Right-click a plane for Normal to, Offset plane, Section view here and New part on this plane. F2 renames it, a double-click edits it, and Delete says which mates go with it.
+
+### Changed
+
+- Mirror components takes the assembly's own Front, Top or Right plane, no longer the origin planes of the first component.
+- The assembly tree works from the keyboard: arrows walk the rows, Enter selects, ← and → fold a component.
+
 ## [1.1038.0] - 2026-12-24
 
 ### Added
@@ -7539,7 +7554,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1038.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1039.0...HEAD
+[1.1039.0]: https://github.com/kothf/step-viewer/compare/v1.1038.0...v1.1039.0
 [1.1038.0]: https://github.com/kothf/step-viewer/compare/v1.1037.0...v1.1038.0
 [1.1037.0]: https://github.com/kothf/step-viewer/compare/v1.1036.0...v1.1037.0
 [1.1036.0]: https://github.com/kothf/step-viewer/compare/v1.1035.0...v1.1036.0
