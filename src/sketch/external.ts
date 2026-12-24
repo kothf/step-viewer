@@ -7,11 +7,23 @@ import type { Frame, SkEnt, SketchFeature, V2, V3 } from "../model/types";
 /** A model edge in world millimetres (the viewer's EdgeInfo, or one built from an OCCT edge). */
 export interface ModelEdge { type: string; start: V3; end: V3; mid: V3; closed: boolean; center?: V3; axis?: V3; radius?: number; pts?: number[];
   /** Ranking handicap in screen pixels: an edge of another component, more when this part hides it. */
-  away?: number }
+  away?: number;
+  /** Something stands in front of it: Select takes the edge only within this many pixels (0 = never), else the face in front. */
+  behind?: number }
 
 /** An edge projected into sketch coordinates. */
 export type ExtGeo = { t: "line"; a: V2; b: V2 } | { t: "circle"; c: V2; r: number } | { t: "arc"; c: V2; a: V2; b: V2 }
   | { t: "spline"; pts: V2[]; closed: boolean };
+
+/** One key for curves that lie on one place (to 1e-4 mm), whichever way round their ends come. */
+export function geoKey(g: ExtGeo): string {
+  const k = (p: V2) => `${Math.round(p[0] * 1e4) + 0},${Math.round(p[1] * 1e4) + 0}`;
+  if (g.t === "line") return `l|${[k(g.a), k(g.b)].sort().join("|")}`;
+  if (g.t === "circle") return `c|${k(g.c)}|${Math.round(g.r * 1e4)}`;
+  if (g.t === "arc") return `a|${k(g.c)}|${k(g.a)}|${k(g.b)}`; // counter-clockwise from a to b: the order counts
+  const f = g.pts.map(k).join("|"), r = [...g.pts].reverse().map(k).join("|");
+  return `s|${f < r ? f : r}`;
+}
 
 /** `n` points evenly spaced along a polyline (closed: round the loop, the first not repeated). */
 export function resample(line: V2[], n: number, closed: boolean): V2[] {
