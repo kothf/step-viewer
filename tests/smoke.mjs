@@ -3580,6 +3580,9 @@ try {
       await mp.mouse.click(vb.x, vb.y);
       await mp.waitForSelector("#mc-crumbs", { timeout: 5000 }).catch(() => {});
       const crumbs = await mp.evaluate(() => [...document.querySelectorAll("#mc-crumbs .mc-crumb")].map(b => b.dataset.id ?? "·" + b.textContent));
+      // 1.1042: every crumb has its picture, never the picture's code as text (each click on a part covered the view with it)
+      const bad = await mp.evaluate(() => [...document.querySelectorAll("#mc-crumbs .mc-crumb")].filter(b => !b.querySelector("svg.i3") || b.textContent.includes("<svg")).map(b => b.textContent.slice(0, 40)));
+      check(crumbs.length > 2 && !bad.length, `model 1.1042: the breadcrumbs of a pick show pictures, no code (${JSON.stringify(bad)})`);
       const feat = crumbs.find(c => c !== "part" && !c.startsWith("·") && !c.startsWith("body:"));
       let hov = null, picked = null;
       if (feat) {
@@ -8890,14 +8893,15 @@ try {
       const comp = el.querySelector(".mc-crumb[data-id]:not([data-id=asm])");
       window.__sv.asm.selected = null;
       comp?.click();
-      return { ids, n: el.querySelectorAll(".mc-crumb").length, sel: window.__sv.asm.selected, cid: comp?.dataset.id, row: !!document.querySelector(`#asm-tree .ft-row.sel[data-id="${comp?.dataset.id}"]`) };
+      const bad = [...el.querySelectorAll(".mc-crumb")].filter(b => !b.querySelector("svg.i3") || b.textContent.includes("<svg")).length;
+      return { bad, ids, n: el.querySelectorAll(".mc-crumb").length, sel: window.__sv.asm.selected, cid: comp?.dataset.id, row: !!document.querySelector(`#asm-tree .ft-row.sel[data-id="${comp?.dataset.id}"]`) };
     });
     await mp.mouse.move(tabAt.x + 2, tabAt.y);
     await mp.keyboard.press("Shift+D");
     const crumbAt = await mp.evaluate(() => { const el = document.getElementById("asm-crumbs"); return el ? { c: el.classList.contains("at-cursor"), x: el.getBoundingClientRect().left } : null; });
     await mp.keyboard.press("Escape");
     const crumbGone = await mp.evaluate(() => !document.getElementById("asm-crumbs"));
-    check(!!crumbs && crumbs.n >= 3 && crumbs.ids[0] === "" && crumbs.ids.at(-1) === "asm" && crumbs.sel === crumbs.cid && crumbs.row && crumbAt?.c && crumbGone,
+    check(!!crumbs && crumbs.bad === 0 && crumbs.n >= 3 && crumbs.ids[0] === "" && crumbs.ids.at(-1) === "asm" && crumbs.sel === crumbs.cid && crumbs.row && crumbAt?.c && crumbGone,
       `asm 1.371: selection breadcrumbs from a click on a component, a crumb selects its tree row, Shift+D, Esc (${JSON.stringify({ crumbs, crumbAt, crumbGone })})`);
     // 1.541 (FR-SEL-007/008): Ctrl+click rows picks several components; their menu hides them all as one step;
     // a window box over the whole view takes every component, a crossing box the ones it touches; the view stays put.

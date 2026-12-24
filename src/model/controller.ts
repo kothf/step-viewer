@@ -8969,7 +8969,7 @@ export class ModelController {
     if (this.mode.kind === "none" && this.store && this.last && pick) {
       const fid = pick.edge ? pick.edge.faces[0] : pick.faceId;
       if (fid != null) {
-        list.push({ id: "", icon: pick.edge ? "╱" : "▱", label: pick.edge ? t("Edge") : t("Face") });
+        list.push({ id: "", icon: icon(pick.edge ? "edge" : "face"), label: pick.edge ? t("Edge") : t("Face") });
         const f = this.store.feature(this.last.faceNames[fid]?.split(":")[0] ?? "");
         if (f) {
           list.push({ id: f.id, icon: f.type === "extrude" && f.op === "cut" ? ICONS.cut : ICONS[f.type] ?? icon("body"), label: featureLabel(f.name) });
@@ -8979,7 +8979,7 @@ export class ModelController {
         let at = 0;
         for (const b of this.last.bodies ?? []) {
           const n = b.faces ?? 0;
-          if (fid >= at && fid < at + n) { list.push({ id: `body:${b.key}`, icon: "▣", label: this.bodyName(b.key) }); break; }
+          if (fid >= at && fid < at + n) { list.push({ id: `body:${b.key}`, icon: icon("body"), label: this.bodyName(b.key) }); break; }
           at += n;
         }
       } else if (pick.plane && ("std" in pick.plane || "plane" in pick.plane)) {
@@ -8997,7 +8997,7 @@ export class ModelController {
       $("#mc-bar").append(el);
     }
     el.innerHTML = list.map((c, i) => (i ? `<span class="mc-crumb-sep" aria-hidden="true">›</span>` : "")
-      + `<button class="mc-crumb${c.id ? "" : " here"}"${c.id ? ` data-id="${esc(c.id)}"` : ` aria-current="true"`} translate="no"><span aria-hidden="true">${esc(c.icon)}</span>${esc(c.label)}</button>`).join("");
+      + `<button class="mc-crumb${c.id ? "" : " here"}"${c.id ? ` data-id="${esc(c.id)}"` : ` aria-current="true"`} translate="no">${c.icon}${esc(c.label)}</button>`).join("");
     this.placeCrumbs();
     el.querySelectorAll<HTMLElement>(".mc-crumb[data-id]").forEach(b => {
       const id = b.dataset.id!;
@@ -9350,7 +9350,7 @@ export class ModelController {
       const rel = par.has(f.id) ? " ft-parent" : kids.has(f.id) ? " ft-child" : "";
       const relTip = par.has(f.id) ? t("Used by the selected feature") : kids.has(f.id) ? t("Uses the selected feature") : "";
       const editing = (m.kind === "sketch" && m.id === f.id) || (m.kind === "feature" && !m.isNew && m.index === i);
-      const glyph = f.type === "extrude" && f.op === "cut" ? ICONS.cut : f.type === "custom" && f.icon ? f.icon : ICONS[f.type] ?? icon("body");
+      const glyph = f.type === "extrude" && f.op === "cut" ? ICONS.cut : f.type === "custom" && f.icon ? esc(f.icon) : ICONS[f.type] ?? icon("body");
       const badge = s && !s.ok ? `<span class="ft-err" title="${esc(statusText(s))}" role="img" aria-label="${esc(t("Error"))}: ${esc(statusText(s))}">⚠</span>`
         : s?.code === "warning" ? `<span class="ft-warn" title="${esc(statusText(s))}" role="img" aria-label="${esc(t("Warning"))}: ${esc(statusText(s))}">⚠</span>` : "";
       const hid = this.isHidden(f);

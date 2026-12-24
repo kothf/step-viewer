@@ -4705,16 +4705,16 @@ export class AsmController {
     const sid = hit ? this.shownIds[hit.idx] : undefined;
     if (this.doc && sid && hit) {
       const src = this.expanded?.doc ?? this.doc, own = this.anyComp(sid) ?? src.components.find(x => x.id === sid);
-      list.push({ id: "", icon: "▱", label: t("Face") });
+      list.push({ id: "", icon: icon("face"), label: t("Face") });
       const part = own ? src.parts[own.part]?.doc : undefined, fid = this.faceNames[hit.idx]?.[hit.face]?.split(":")[0];
       const f = fid ? part?.features.find(x => x.id === fid) : undefined;
-      if (f) list.push({ id: "", icon: "⬚", label: featureLabel(f.name), info: true });
+      if (f) list.push({ id: "", icon: icon("afeat"), label: featureLabel(f.name), info: true });
       const parts = sid.split("/");
       for (let k = parts.length; k >= 1; k--) {
         const id = parts.slice(0, k).join("/"), c = this.anyComp(id) ?? src.components.find(x => x.id === id);
-        if (c) list.push({ id, icon: k === parts.length && !src.parts[c.part]?.asm ? "◧" : "◆", label: c.name });
+        if (c) list.push({ id, icon: k === parts.length && !src.parts[c.part]?.asm ? icon("part") : icon("subasm"), label: c.name });
       }
-      list.push({ id: "asm", icon: "◆", label: this.doc.name });
+      list.push({ id: "asm", icon: icon("assembly"), label: this.doc.name });
     }
     let el = document.getElementById("asm-crumbs");
     if (list.length < 3) { el?.remove(); this.crumbAt = null; return; }
@@ -4727,7 +4727,7 @@ export class AsmController {
     }
     el.innerHTML = list.map((c, i) => (i ? `<span class="mc-crumb-sep" aria-hidden="true">›</span>` : "")
       + (c.id ? `<button class="mc-crumb" data-id="${esc(c.id)}" translate="no">` : `<span class="mc-crumb here"${i ? "" : ` aria-current="true"`} translate="no">`)
-      + `<span aria-hidden="true">${esc(c.icon)}</span>${esc(c.label)}${c.id ? "</button>" : "</span>"}`).join("");
+      + `${c.icon}${esc(c.label)}${c.id ? "</button>" : "</span>"}`).join("");
     this.placeCrumbs();
     el.querySelectorAll<HTMLElement>(".mc-crumb[data-id]").forEach(b => {
       const id = b.dataset.id!;
