@@ -91,7 +91,7 @@ h4 { margin: 10px 0 6px; font-size: 12px; text-transform: uppercase; letter-spac
 #app.no-left { grid-template-columns: 0 1fr var(--right-w, 300px); }
 #app.no-right { grid-template-columns: var(--left-w, 270px) 1fr 0; }
 #app.no-left.no-right { grid-template-columns: 0 1fr 0; }
-#app.no-left .left, #app.no-right .right { display: none; }
+#app.no-left > .left, #app.no-right > .right { display: none; }
 /* Text that names a colour the two themes draw differently. */
 :root:not([data-theme="dark"]) .on-dark, :root[data-theme="dark"] .on-light { display: none; }
 /* Folded, the 3D view's right panel keeps its page buttons as a strip, so a page stays one click away. */

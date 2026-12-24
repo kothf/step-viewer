@@ -3369,17 +3369,17 @@ try {
     // 1.350: tree housekeeping (FR-HIS-013): the eye button hides the Top plane (outlined icon), Shift+C folds absorbed sketches, ▸ unfolds.
     await mp.hover('#mc-tree .ft-row[data-id="std:XY"]');
     await mp.click('#mc-tree .ft-row[data-id="std:XY"] [data-a="eye"]');
-    const hkEye = await mp.evaluate(() => ({ hidden: window.__sv.model.store.doc.stdHidden, hid: document.querySelector('#mc-tree .ft-row[data-id="std:XY"]').classList.contains("hid"), fade: Number(getComputedStyle(document.querySelector('#mc-tree .ft-row[data-id="std:XY"] .ft-ico')).opacity), sketchEye: !!document.querySelector('#mc-tree .ft-row[data-id="cps"] [data-a="eye"]'), extrudeEye: !!document.querySelector('#mc-tree .ft-row[data-id="cpe"] [data-a="eye"]') }));
+    const hkEye = await mp.evaluate(() => ({ shown: window.__sv.model.store.doc.stdShown, hid: document.querySelector('#mc-tree .ft-row[data-id="std:XY"]').classList.contains("hid"), fade: Number(getComputedStyle(document.querySelector('#mc-tree .ft-row[data-id="std:XY"] .ft-ico')).opacity), sketchEye: !!document.querySelector('#mc-tree .ft-row[data-id="cps"] [data-a="eye"]'), extrudeEye: !!document.querySelector('#mc-tree .ft-row[data-id="cpe"] [data-a="eye"]') }));
     await mp.hover('#mc-tree .ft-row[data-id="std:XY"]');
     await mp.click('#mc-tree .ft-row[data-id="std:XY"] [data-a="eye"]');
-    const hkShown = await mp.evaluate(() => window.__sv.model.store.doc.stdHidden ?? null);
+    const hkShown = await mp.evaluate(() => ({ shown: window.__sv.model.store.doc.stdShown ?? null, hid: document.querySelector('#mc-tree .ft-row[data-id="std:XY"]').classList.contains("hid"), fade: Number(getComputedStyle(document.querySelector('#mc-tree .ft-row[data-id="std:XY"] .ft-ico')).opacity) }));
     await mp.click('#mc-tree .ft-row[data-id="cpe"]');
     await mp.keyboard.press("Shift+C");
     const hkFold = await mp.evaluate(() => ({ cps: !!document.querySelector('#mc-tree .ft-row[data-id="cps"]'), exp: document.querySelector('#mc-tree .ft-row[data-id="cpe"]')?.getAttribute("aria-expanded") }));
     await mp.click('#mc-tree .ft-row[data-id="cpe"] [data-a="twist"]');
     const hkOpen = await mp.evaluate(() => !!document.querySelector('#mc-tree .ft-row[data-id="cps"]'));
-    check(hkEye.hidden?.join() === "XY" && hkEye.hid && hkEye.fade < 0.6 && hkEye.sketchEye && !hkEye.extrudeEye && hkShown === null && !hkFold.cps && hkFold.exp === "false" && hkOpen,
-      `model 1.350: the eye button hides and shows the Top plane (greyed icon while hidden), Shift+C folds the extrude's sketch and ▸ unfolds it (${JSON.stringify([hkEye, hkShown, hkFold, hkOpen])})`);
+    check(hkEye.shown?.join() === "XY" && !hkEye.hid && hkEye.sketchEye && !hkEye.extrudeEye && hkShown.shown === null && hkShown.hid && hkShown.fade < 0.6 && !hkFold.cps && hkFold.exp === "false" && hkOpen,
+      `model 1.350: the eye button shows the Top plane over a body and hides it again (greyed icon while hidden), Shift+C folds the extrude's sketch and ▸ unfolds it (${JSON.stringify([hkEye, hkShown, hkFold, hkOpen])})`);
     // FR-HIS-012 / AT-UX-14: Roll back to here from the tree menu, reopen rolled back with the notice, Roll to end, Roll to previous.
     const rbN = await mp.evaluate(() => window.__sv.model.store.doc.features.length);
     const rbAt = await mp.evaluate(() => window.__sv.model.store.doc.features.at(-2).id);
@@ -3543,10 +3543,10 @@ try {
     // 1.354 (FR-SEL-010): G opens the magnifying glass at the cursor; the wheel inside changes its factor, pointer events inside
     // reach the view at the magnified point, G or Esc closes it.
     {
-      // The lens goes over the body's middle (shown sketches count in the framing, so it need not be the view's centre).
+      // The lens goes over a point on the body (the middle of several bodies may lie between them).
       const vb = await mp.evaluate(() => {
         const v = window.__sv.viewer, r = v.renderer.domElement.getBoundingClientRect();
-        const c = new (v.camera.position.constructor)(); new (window.__sv.viewer.bounds.constructor)().setFromObject(v.parts[0].mesh).getCenter(c);
+        const c = new (v.camera.position.constructor)(210, 210, 10);
         const q = c.project(v.camera);
         return { x: r.left + ((q.x + 1) / 2) * r.width, y: r.top + ((1 - q.y) / 2) * r.height };
       });
@@ -3751,9 +3751,9 @@ try {
     const pv0 = await pvScreen();
     const cvBox = await mp.evaluate(() => { const r = window.__sv.viewer.renderer.domElement.getBoundingClientRect(); return [r.left + r.width * 0.3, r.top + r.height * 0.7]; });
     await mp.mouse.move(cvBox[0], cvBox[1]);
-    await mp.mouse.down();
+    await mp.mouse.down({ button: "middle" });
     for (let k = 1; k <= 8; k++) await mp.mouse.move(cvBox[0] + k * 15, cvBox[1] - k * 6);
-    await mp.mouse.up();
+    await mp.mouse.up({ button: "middle" });
     await mp.waitForTimeout(800);
     const pv1 = await pvScreen();
     const pvTurned = await mp.evaluate(q => { const a = window.__sv.viewer.camera.quaternion.toArray(); return Math.abs(a.reduce((s, x, i) => s + x * q[i], 0)) < 0.9999; }, pvSet?.q ?? [0, 0, 0, 1]);
@@ -5463,6 +5463,8 @@ try {
     await idle();
     const after = await skLines(), skHidden = await mp.evaluate(() => window.__sv.model.store.doc.features[0].hidden);
     // The three main planes are drawn (faintly) and a click on one, off the model, offers Sketch and Normal to.
+    await mp.evaluate(() => window.__sv.model.store.change("Show planes", d => { d.stdShown = ["XY", "XZ", "YZ"]; }));
+    await idle();
     const nPlanes = await mp.evaluate(() => window.__sv.modeller.planeMeshes.length);
     await mp.evaluate(() => { const v = window.__sv.viewer; v.viewFrom(new (v.camera.position.constructor)(0, -1, 0), false); v.fit(false); });
     await settle();
@@ -11181,7 +11183,7 @@ try {
     await mp.click('.hud-items [data-vi-all="1"]');
     const p2 = await planes();
     await mp.keyboard.press("Escape");
-    check(p0 === 3 && p1 === 0 && lit && p2 === 3, `model 1.591: Hide/Show items turns every plane off and back on (gap list M4) (${JSON.stringify({ p0, p1, lit, p2 })})`);
+    check(p0 === 0 && p1 === 0 && lit && p2 === 3, `model 1.591: Hide/Show items shows every plane over a body when Planes goes off and on (gap list M4) (${JSON.stringify({ p0, p1, lit, p2 })})`);
     // M2: a feature colour on every face of Extrude1, then a face colour on the top beating it.
     const colours = () => mp.evaluate(() => { const v = window.__sv.viewer, n = window.__sv.model.last().faceNames, fs = v.parts[0].data.faces; return { top: fs[n.indexOf("f1:end")]?.color, side: fs[n.findIndex(x => x.startsWith("f1:side"))]?.color }; });
     await mp.evaluate(() => window.__sv.modeller.setAppearance("feature", "f1", [1, 0, 0]));
@@ -17137,6 +17139,7 @@ try {
       `sim 1.608: the cantilever solves in two passes: deflection, stress and reaction match beam theory, the plot and results show (${JSON.stringify({ err: r1.error, maxU: r1.maxU, maxVm: r1.maxVm, reaction, passes: r1.passes, plot: r1.plot, shown })})`);
     // Safety factor: yield 235 MPa over the highest stress at the low end, capped at 10; the planes stay off a plot.
     const planes = () => mp.evaluate(() => { let n = 0; window.__sv.viewer.scene.traverse(o => { if (o.isMesh && o.userData.ref?.std && o.visible) n++; }); return n; });
+    await mp.evaluate(() => window.__sv.model.store.amendQuiet(d => { d.stdShown = ["XY", "XZ", "YZ"]; }));
     await mp.selectOption('#sim-legend [data-k="kind"]', "sf");
     await mp.waitForTimeout(150);
     const rs = await sim();
@@ -24759,7 +24762,7 @@ return res.maxDisplacement;`);
     await dp.waitForFunction(() => window.__sv.modeller.planeMeshes.length === 3, null, { timeout: 60000 });
     await dp.evaluate(() => window.__sv.modeller.store.change("Block", d => d.features.push(
       { id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, ents: [{ id: "a", t: "point", x: 0, y: 0 }, { id: "b", t: "point", x: 40, y: 0 }, { id: "c", t: "point", x: 40, y: 30 }, { id: "d", t: "point", x: 0, y: 30 }, { id: "l1", t: "line", a: "a", b: "b" }, { id: "l2", t: "line", a: "b", b: "c" }, { id: "l3", t: "line", a: "c", b: "d" }, { id: "l4", t: "line", a: "d", b: "a" }], rels: [], dims: [] },
-      { id: "e1", type: "extrude", name: "Extrude1", sketch: "s1", op: "add", depth: { v: 10 }, end: "blind" })));
+      { id: "e1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", depth: { v: 10 }, end: "blind" })));
     await dp.waitForFunction(() => window.__sv.modeller.last?.faceNames.length === 6 && window.__sv.modeller.planeMeshes.length === 0, null, { timeout: 60000 }).catch(() => {});
     const std = () => dp.evaluate(() => window.__sv.modeller.planeMeshes.map(m => m.userData.ref.std).join());
     const gone = await std(), dim = await dp.$$eval("#mc-tree .ft-row.hid[data-id^='std:']", r => r.length);
