@@ -39,3 +39,9 @@ export function lookColors(d: Pick<PartData, "positions" | "index" | "faces">, l
   });
   return out;
 }
+
+/** Paints a part's mesh with `looks`: the vertex colours and each face's own colour. */
+export function paintLooks(d: PartData, looks: (V3 | null)[], base: V3) {
+  d.colors = lookColors(d, looks, base);
+  d.faces.forEach((f, i) => { f.color = looks[i] ?? null; });
+}
