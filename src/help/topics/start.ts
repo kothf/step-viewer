@@ -59,6 +59,7 @@ ${fig("screen-parts","The parts of the screen, numbered as in the list below")}
 <li><b>Panel sizes</b>: drag the inner edge of a side panel (or the top of the motion timeline) to resize it; double-click the edge for the default size. Dialogs resize from their corner. Sizes are remembered.</li>
 </ul>
 <p>The numbers in the picture: <b>1</b> File menu, <b>2</b> command bar, <b>3</b> left panel with the model tree, <b>4</b> view cube, <b>5</b> 3D view, <b>6</b> right panel, <b>7</b> status bar, <b>8</b> Help.</p>
+<p>The right panel starts folded to a strip of icons, so the model gets the room. Click an icon to open its page; the button at the top right or <kbd>Ctrl+]</kbd> folds it again.</p>
 ${also("See also",[["navigate","Moving the view"],["tree-props","Model tree and properties"],["settings-lang","Settings and language"]])}
 `,
     ru: `
@@ -74,6 +75,7 @@ ${fig("screen-parts","Части экрана с номерами, как в с�
 <li><b>Размеры панелей</b>: перетащите внутренний край боковой панели (или верх шкалы исследования движения), чтобы изменить её размер; двойной щелчок по краю возвращает размер по умолчанию. Диалоги меняют размер за угол. Размеры запоминаются.</li>
 </ul>
 <p>Номера на рисунке: <b>1</b> меню «Файл», <b>2</b> панель команд, <b>3</b> левая панель с деревом модели, <b>4</b> куб видов, <b>5</b> 3D-вид, <b>6</b> правая панель, <b>7</b> строка состояния, <b>8</b> справка.</p>
+<p>Правая панель сначала свёрнута в полосу значков, чтобы модели было больше места. Щёлкните значок, чтобы открыть его страницу; кнопка справа вверху или <kbd>Ctrl+]</kbd> сворачивает её снова.</p>
 ${also("См. также",[["navigate","Управление видом"],["tree-props","Дерево модели и свойства"],["settings-lang","Настройки и язык"]])}
 `,
   },

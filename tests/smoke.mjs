@@ -24746,6 +24746,38 @@ return res.maxDisplacement;`);
     await ctx.close();
   }
 
+  // ---------- calm view 1.1043: planes leave once there is a body, the right panel is a strip, one prompt per command ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    const errs = [];
+    dp.on("pageerror", e => errs.push(e.message));
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    const strip = await dp.evaluate(() => ({ w: document.querySelector("#right").offsetWidth, tabs: [...document.querySelectorAll("#rp-tabs button")].filter(b => b.offsetWidth).length, page: !!document.querySelector(".rp.on").offsetWidth }));
+    await dp.evaluate(() => void window.__sv.modeller.newPart("Calm"));
+    await dp.waitForFunction(() => window.__sv.modeller.planeMeshes.length === 3, null, { timeout: 60000 });
+    await dp.evaluate(() => window.__sv.modeller.store.change("Block", d => d.features.push(
+      { id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, ents: [{ id: "a", t: "point", x: 0, y: 0 }, { id: "b", t: "point", x: 40, y: 0 }, { id: "c", t: "point", x: 40, y: 30 }, { id: "d", t: "point", x: 0, y: 30 }, { id: "l1", t: "line", a: "a", b: "b" }, { id: "l2", t: "line", a: "b", b: "c" }, { id: "l3", t: "line", a: "c", b: "d" }, { id: "l4", t: "line", a: "d", b: "a" }], rels: [], dims: [] },
+      { id: "e1", type: "extrude", name: "Extrude1", sketch: "s1", op: "add", depth: { v: 10 }, end: "blind" })));
+    await dp.waitForFunction(() => window.__sv.modeller.last?.faceNames.length === 6 && window.__sv.modeller.planeMeshes.length === 0, null, { timeout: 60000 }).catch(() => {});
+    const std = () => dp.evaluate(() => window.__sv.modeller.planeMeshes.map(m => m.userData.ref.std).join());
+    const gone = await std(), dim = await dp.$$eval("#mc-tree .ft-row.hid[data-id^='std:']", r => r.length);
+    await dp.click("#cm-t-features");
+    await dp.click('#mc-tools [data-c="fillet"]');
+    await dp.waitForSelector("#mc-pm .pm-step", { timeout: 10000 });
+    const fil = await dp.evaluate(() => ({ step: document.querySelector("#mc-pm .pm-step").textContent, over: document.querySelector("#mc-status").offsetWidth, tip: !!document.querySelector("#cm-tip") }));
+    const filStd = await std();
+    await dp.click("#mc-pm .pm-cancel");
+    await dp.click('#mc-tools [data-c="draft"]');
+    await dp.waitForFunction(() => window.__sv.modeller.planeMeshes.length === 3, null, { timeout: 10000 }).catch(() => {});
+    const drStd = await std();
+    await dp.click("#mc-pm .pm-cancel");
+    check(strip.w === 40 && strip.tabs >= 5 && !strip.page && gone === "" && dim === 3 && /^Click edges/.test(fil.step) && fil.over <= 1 && !fil.tip && filStd === "" && drStd.split(",").length === 3 && !errs.length,
+      `calm view 1.1043: the right panel is a strip, planes leave a part with a body and come back for a command that takes one, Fillet says what to click once (${JSON.stringify({ strip, gone, dim, fil, filStd, drStd, errs })})`);
+    await ctx.close();
+  }
+
   // ---------- insert open documents: a STEP file, a part and an assembly open in other tabs go into an assembly ----------
   if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

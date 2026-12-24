@@ -279,12 +279,14 @@ export function bindTabs(list: HTMLElement, onSelect: (tab: string) => void) {
     if (focus) b.focus();
     onSelect(b.dataset.tab!);
   };
+  /** A strip of tabs one above the other (the folded right panel) is walked with ↑ and ↓ too. */
+  const upright = () => getComputedStyle(list).flexDirection === "column";
   tabs.forEach(b => {
     b.addEventListener("click", () => select(b));
     b.addEventListener("keydown", e => {
       // Arrows walk the tabs on offer: a hidden tab (Features with no part open) is skipped.
       const shown = tabs.filter(t => !t.hidden), k = shown.indexOf(b);
-      const j = e.key === "ArrowRight" ? k + 1 : e.key === "ArrowLeft" ? k - 1 : e.key === "Home" ? 0 : e.key === "End" ? shown.length - 1 : null;
+      const j = e.key === "ArrowRight" || (e.key === "ArrowDown" && upright()) ? k + 1 : e.key === "ArrowLeft" || (e.key === "ArrowUp" && upright()) ? k - 1 : e.key === "Home" ? 0 : e.key === "End" ? shown.length - 1 : null;
       if (j === null || !shown.length) return;
       e.preventDefault();
       select(shown[(j + shown.length) % shown.length], true);
@@ -352,6 +354,8 @@ export function initPanels(app: HTMLElement) {
   const isOpen = (side: "left" | "right") => {
     const v = storage.get(key(side));
     if (v) return v === "open";
+    // The 3D view starts with its right panel folded to the strip of page buttons: the model gets the room.
+    if (side === "right" && !app.classList.contains("gerber") && innerWidth > 900) return false;
     return !(side === "left" && breakpoint() === "tablet" && app.classList.contains("gerber"));
   };
   const apply = () => {

@@ -5951,6 +5951,8 @@ export class AsmController {
   /** A CAD app's status: fully defined, under defined or over defined. */
   private renderStatus() {
     if (!this.doc) return;
+    // The numbers of the part shown before do not belong to this assembly.
+    $("#st-stats").textContent = "";
     const n = this.doc.components.length;
     const k = this.picked.filter(id => this.comp(id)).length;
     $("#asm-status").textContent = n ? `${t("{n} component|{n} components", { n })} · ${this.defText()}${k > 1 ? ` · ${t("Selected: {n}", { n: k })}` : ""}` : t("Insert a part or a STEP model to start.");

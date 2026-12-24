@@ -14,6 +14,9 @@ const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;
  * screen. Disabled buttons get no pointer events, so the button is found from the pointer position.
  */
 export function bindCommandTips(root: HTMLElement, selector = ".mc-b, .mc-caret") {
+  /** The command that was just clicked: its tooltip stays away until the pointer goes to another one. */
+  let done = "";
+  const idOf = (b: HTMLElement) => b.id || JSON.stringify({ ...b.dataset, tipTitle: "" });
   let tip: HTMLElement | null = null, cur: HTMLElement | null = null, held: HTMLElement | null = null, timer = 0;
   /** Takes the title off `b` (kept in `data-tip-title`), putting back the one taken off another button. */
   const hold = (b: HTMLElement | null) => {
@@ -67,15 +70,18 @@ export function bindCommandTips(root: HTMLElement, selector = ".mc-b, .mc-caret"
     hold(b);
     if (b === cur || (!b && !cur)) return;
     hide();
+    // A click redraws the bar, so the pointer finds a new button for the same command: no tooltip for that one.
+    if (b && idOf(b) === done) { cur = b; return; }
+    done = "";
     if (!b) return;
     cur = b;
     timer = window.setTimeout(() => { if (cur === b && b.isConnected) show(b); }, 450);
   };
   root.addEventListener("pointerover", enter);
   root.addEventListener("pointermove", enter);
-  root.addEventListener("pointerleave", () => { hide(); hold(null); });
+  root.addEventListener("pointerleave", () => { hide(); hold(null); done = ""; });
   // A click hides ours but keeps the title off while the pointer stays, else the engine's own would come up.
-  root.addEventListener("pointerdown", () => { const b = cur; hide(); cur = b; }, true);
+  root.addEventListener("pointerdown", e => { const b = under(e) ?? cur; hide(); cur = b; done = b ? idOf(b) : ""; }, true);
   // Keyboard users get it too: focus shows it at once, blur and Esc hide it.
   root.addEventListener("focusin", e => { const b = (e.target as HTMLElement).closest<HTMLElement>(selector); if (b && b.matches(":focus-visible")) { hide(); cur = b; show(b); } });
   root.addEventListener("focusout", e => { hide(); if (held && held === e.target && !held.matches(":hover")) hold(null); });

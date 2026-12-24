@@ -638,7 +638,7 @@ bindGerberPanel(gerber, {
 // Tutorial "Bracket in 10 steps" (FR-HLP-003): a new part with a self-ticking step list in the right panel.
 const tutorial = initTutorial({
   doc: () => (modeller.active ? modeller.store?.doc ?? null : null),
-  start: name => modeller.newPart(name),
+  start: name => { panels.show("right"); return modeller.newPart(name); },
 });
 
 // Drawings (FRS section 11): sheets of the open part or STEP model, in their own workspace.
@@ -2702,7 +2702,8 @@ function pickMark(p: THREE.Vector3) {
 function selStatusOf(ents: Entity[]) {
   const edges = ents.flatMap(e => e.kind === "edge" && e.edge ? [e.edge] : []);
   const faces = ents.flatMap(e => e.kind === "face" && e.face ? [e.face] : []);
-  showSelStatus(edges, faces);
+  // The card and the label on the model already say it; the status bar sums up only what has no card.
+  if (state.live) showSelStatus([], []); else showSelStatus(edges, faces);
 }
 
 function handlePick(snap: Snap | null) {

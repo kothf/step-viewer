@@ -92,6 +92,19 @@ h4 { margin: 10px 0 6px; font-size: 12px; text-transform: uppercase; letter-spac
 #app.no-right { grid-template-columns: var(--left-w, 270px) 1fr 0; }
 #app.no-left.no-right { grid-template-columns: 0 1fr 0; }
 #app.no-left .left, #app.no-right .right { display: none; }
+/* Text that names a colour the two themes draw differently. */
+:root:not([data-theme="dark"]) .on-dark, :root[data-theme="dark"] .on-light { display: none; }
+/* Folded, the 3D view's right panel keeps its page buttons as a strip, so a page stays one click away. */
+@media (min-width: 901px) {
+  #app.no-right:not(.gerber) { grid-template-columns: var(--left-w, 270px) 1fr 40px; }
+  #app.no-left.no-right:not(.gerber) { grid-template-columns: 0 1fr 40px; }
+  #app.no-right:not(.gerber) .right.step-only { display: block; overflow: hidden; }
+  #app.no-right:not(.gerber) .right.step-only > :not(.rp-tabs) { display: none; }
+  #app.no-right:not(.gerber) .right .rp-tabs { flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px; border-bottom: 0; }
+  #app.no-right:not(.gerber) .right .rp-tabs button { width: 32px; height: 32px; padding: 0; justify-content: center; border-color: transparent; background: none; }
+  #app.no-right:not(.gerber) .right .rp-tabs button:hover { background: var(--accent-soft); }
+  #app.no-right:not(.gerber) .right .rp-tabs button .tb-lbl { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+}
 /* Panel grips (FR-UI-002): drag a side panel's inner edge to resize it; double-click for the default. */
 .grip { touch-action: none; z-index: 20; background: transparent; outline-offset: -2px; }
 .grip-x { width: 7px; cursor: col-resize; }
@@ -772,6 +785,7 @@ svg.i3 { flex: none; display: inline-block; vertical-align: middle; }
 .mc-l { font-size: 11px; white-space: nowrap; }
 .mc-line { display: flex; gap: 8px; align-items: center; }
 .mc-status:not(:empty), .mc-busy { pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 3px 9px; font-size: 12px; box-shadow: var(--shadow); }
+#mc-status.sr-only { padding: 0; border: 0; box-shadow: none; }
 .mc-busy { color: var(--muted); position: relative; overflow: hidden; font-variant-numeric: tabular-nums; }
 .mc-busy[style*="--p"]::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: var(--p); background: var(--accent); transition: width .2s; }
 canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; }
