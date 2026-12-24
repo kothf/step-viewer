@@ -24454,7 +24454,7 @@ return res.maxDisplacement;`);
       await cp.mouse.move(q[0] - 2, q[1]); await cp.mouse.click(q[0], q[1]); await cp.waitForTimeout(250);
       const labels = await cp.evaluate(() => window.__sv.modeller.mode.editor.modelPicks.map(i => i.label));
       const listed = await cp.locator("#mc-pm [data-pick]").count(), says = await cp.locator("#mc-status").innerText();
-      await cp.click('#mc-tools [data-c="sk:convert"]'); await cp.waitForTimeout(400);
+      await runCmd(cp, "Convert entities"); await cp.waitForTimeout(400);
       const made = await cp.evaluate(() => { const e = window.__sv.modeller.mode.editor; return { tool: e.tool, curves: e.sk.ents.filter(x => x.t !== "point" && !x.ref).length, ctx: e.sk.rels.filter(r => r.ext?.ctx).length }; });
       await cp.mouse.move(400, 600); await cp.keyboard.press("Control+z"); await cp.waitForTimeout(300);
       return { labels, listed, says, ...made, after: await cp.evaluate(() => window.__sv.modeller.mode.editor.sk.ents.filter(x => x.t !== "point" && !x.ref).length) };
