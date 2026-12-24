@@ -9064,7 +9064,7 @@ try {
     check(Math.abs(turn.ang) > 0.05 && Math.abs(turn.z - 1) < 1e-6, `asm 1.317: dragging a pin with only its turn free turns it about its axis (${JSON.stringify(turn)})`);
     // 1.771: View mates from a component's menu filters the Mates folder; ✕ shows them all again (C7).
     await mp.click("#asm-tree .ft-comp >> nth=1", { button: "right" });
-    await mp.click('#asm-menu button:text-is("View mates")');
+    await mp.click('#asm-menu button[title="View mates"]');
     const vmates = await mp.evaluate(() => ({ head: document.querySelector('#asm-tree [data-id="folder:mates"] .ft-name')?.textContent, rows: document.querySelectorAll("#asm-tree .ft-mate").length, all: window.__sv.asm.doc.mates.length }));
     await mp.click('#asm-tree [data-a="vmclear"]');
     const vmBack = await mp.evaluate(() => document.querySelectorAll("#asm-tree .ft-mate").length);
@@ -10778,7 +10778,7 @@ try {
     await mp.evaluate(() => window.__sv.asm.undo());
     await shown(2);
     await mp.waitForFunction(id => { const a = window.__sv.asm, i = a.shownIds.indexOf(id), d = window.__sv.viewer.parts[i]?.data; return d && Math.abs(d.bboxMax[2] - d.bboxMin[2] - 10) < 1e-3; }, boxId, { timeout: 60000 });
-    // 1.1033: the part has a tab of its own beside the assembly's, and the assembly's Undo reaches it.
+    // 1.1034: the part has a tab of its own beside the assembly's, and the assembly's Undo reaches it.
     const sep = await mp.evaluate(() => [...document.querySelectorAll("#doc-tabs [data-dt]")].map(b => b.title));
     await mp.locator('#doc-tabs .dt:not(.on) [data-dt][title*="opened from"]').first().click();
     await mp.waitForFunction(() => document.querySelector("#app").classList.contains("model") && document.querySelector("#mc-ret"));
@@ -10788,7 +10788,7 @@ try {
     await shown(2);
     const redo = await mp.evaluate(() => window.__sv.asm.redoStack.length);
     check(sep.length === own.tabs && sep.some(x => /^Assembly: /.test(x)) && sep.some(x => /^Part: .*opened from /.test(x)) && own.depth === 10 && redo === 1,
-      `asm 1.1033: Open part keeps the assembly's tab and gives the part its own; Undo in the assembly shows in the part's tab (FR-ASM-007, FR-DOC-003) (${JSON.stringify({ sep, own, redo })})`);
+      `asm 1.1034: Open part keeps the assembly's tab and gives the part its own; Undo in the assembly shows in the part's tab (FR-ASM-007, FR-DOC-003) (${JSON.stringify({ sep, own, redo })})`);
     check(lim.adv && lim.max === "25" && lim.sym === false && /^LimitDistance1 /.test(mated.row) && Math.abs(mated.z - 13) < 1e-3
       && st2.rows.join() === "Default,Display State 2" && st2.on === "Display State 2" && st2.op === 0.35 && st2.tr === true
       && !st1.hid && st1.op === 1 && st1.vop === 1 && st1.on === "Default"
