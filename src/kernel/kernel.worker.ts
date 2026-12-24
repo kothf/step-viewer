@@ -24,10 +24,13 @@ import { simGeometry, asmSimGeometry } from "./simgeo";
 import { meshSolid } from "./meshSolid";
 import type { PartData } from "../topology";
 import type { PartDoc } from "../model/types";
+import { joinOlder } from "../model/joined";
+import type { CtxEdgeSeen } from "../model/context";
+import type { Rebuild } from "../model/kernelClient";
 import xtWasm from "../sld/xt.wasm?url";
 
 /** A part another worker evaluated for a parallel assembly build: BREP + face order + analysed mesh, or why it has no body. */
-export interface Prebuilt { brep?: string; order?: number[]; names?: string[]; data?: PartData; error?: string }
+export interface Prebuilt { brep?: string; order?: number[]; names?: string[]; data?: PartData; oldEdges?: CtxEdgeSeen[]; error?: string }
 
 export type KernelRequest =
   | { id: number; type: "init"; base: string; module: WebAssembly.Module }
@@ -40,6 +43,7 @@ export type KernelRequest =
   | { id: number; type: "sld"; files: { name: string; buffer: ArrayBuffer }[]; main: string }
   /** Modelling: evaluate a part document and return its body (FRS 6.3). */
   | { id: number; type: "partBody"; doc: PartDoc }
+  | { id: number; type: "joinOlder"; doc: PartDoc; late?: boolean }
   | { id: number; type: "bodyBreps" }
   /** Sheet metal (FR-FT-120): the part's flat pattern state with the outline of every cut (`flatEdges`). */
   | { id: number; type: "flatState"; doc: PartDoc }
@@ -247,7 +251,7 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
         const t = res.body && m.toTransport(res.body);
         if (!res.body) out = { error: bad?.message ?? "The part has no body." };
         else if (!t) throw new Error("The part body could not be sent.");
-        else out = { ...t, names: res.body.names, data: analysePart(res.body, m.mesh(res.body, r.doc.name, [0.72, 0.74, 0.78], r.quality), r.doc.name) };
+        else out = { ...t, names: res.body.names, data: analysePart(res.body, m.mesh(res.body, r.doc.name, [0.72, 0.74, 0.78], r.quality), r.doc.name), ...(res.oldEdges.length ? { oldEdges: res.oldEdges } : {}) };
       } catch (err) {
         out = { error: errorText(kernel?.module, err) };
       }
@@ -263,7 +267,8 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
       if (r.out && p.body) {
         const t = assembler.transport(r.key);
         const data = shared.get(p.src)?.data;
-        if (t && data) pre = { ...t, names: p.body.names, data };
+        const oldEdges = assembler.oldEdges(r.key);
+        if (t && data) pre = { ...t, names: p.body.names, data, ...(oldEdges ? { oldEdges } : {}) };
       }
       post({ id: r.id, ok: true, pre });
     } else if (r.type === "asm") {
@@ -310,8 +315,8 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
         const plain = (pd.color ?? [0.72, 0.74, 0.78]) as [number, number, number];
         const partColors = looks && comp.color ? lookColors(data, looks, plain) : null;
         if (looks && !comp.color) paintLooks(data, looks, plain);
-        const own = assembler.ownBodies(p.part, r.doc, p.src);
-        parts.push({ id: p.id, data, faces: p.body.names, ...(partColors ? { partColors } : {}), ...(own ? { bodies: moveBodies(own, p.tf) } : {}) });
+        const own = assembler.ownBodies(p.part, r.doc, p.src), oldEdges = assembler.oldEdges(p.part);
+        parts.push({ id: p.id, data, faces: p.body.names, ...(oldEdges ? { oldEdges } : {}), ...(partColors ? { partColors } : {}), ...(own ? { bodies: moveBodies(own, p.tf) } : {}) });
       }
       const t3 = performance.now(), props = assembler.props(placed), t4 = performance.now();
       const steps = { adopt: Math.round(t1 - t0), evaluate: Math.round(t2 - t1), parts: Math.round(t3 - t2), props: Math.round(t4 - t3) };
@@ -358,6 +363,14 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
       const other = new Modeller(kernel.module).evaluate(r.doc);
       if (!other.body) throw new Error("The part has no body.");
       post({ id: r.id, ok: true, ...(modeller ??= new Modeller(kernel.module)).brepText(other.body) });
+    } else if (r.type === "joinOlder") {
+      // An older part's flush faces (src/model/joined.ts), tried on a modeller of its own; the open part's cached features answer for it as it is.
+      const own = modeller, trial = new Modeller(kernel.module);
+      const build = (md: Modeller, d: PartDoc) => {
+        const q = md.evaluate(d);
+        return { ...q, props: q.body ? md.props(q.body) : null, bodies: q.body ? md.bodyInfo(q.body, d).map(b => ({ key: b.key, ref: b.ref, volume: b.volume, faces: 0 })) : [] } as unknown as Rebuild;
+      };
+      post({ id: r.id, ok: true, doc: joinOlder(r.doc, d => build(d === r.doc && own ? own : trial, d), r.late) });
     } else if (r.type === "bodyBreps") {
       // Save bodies (FR-BODY-008): each solid of the last rebuild as BREP text, by its Bodies folder key.
       const md = (modeller ??= new Modeller(kernel.module));

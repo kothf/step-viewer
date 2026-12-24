@@ -24447,7 +24447,7 @@ return res.maxDisplacement;`);
     const tilted = await state();
     check(tilted.free.length === 1 && Math.hypot(tilted.free[0][0] - 20, tilted.free[0][1] + 58) < 1e-4 && tilted.ctx === 1 && tilted.dof === 0 && /Centre point · Lug/.test(tilted.says),
       `sketch in context: the centre of a hole tilted to the sketch plane is caught (${JSON.stringify(tilted)})`);
-    // 1.1037.0: a face picked first, then the command: this part's face, then the Lug's
+    // 1.1038.0: a face picked first, then the command: this part's face, then the Lug's
     await cp.keyboard.press("Escape"); await cp.keyboard.press("Control+z"); await cp.waitForTimeout(300);
     const pick = async at => {
       const q = await scr(at);
@@ -24538,7 +24538,7 @@ return res.maxDisplacement;`);
     await ctx.close();
   }
   if (inShard(7)) {
-    // model 1.1029: Merge result joins the faces a boss leaves flush with the body; older parts join them when opened, if nothing else changes.
+    // model 1.1029: Merge result joins the faces a boss leaves flush with the body; older parts join them when opened, if nothing else changes (1.1037: a part with a sketch on a seam joins after its last feature).
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const jp = await ctx.newPage();
     jp.on("pageerror", e => errors.push(e.message));
@@ -24561,9 +24561,11 @@ return res.maxDisplacement;`);
     const joined = await facts();
     // The same part as an older version saved it: opened, it comes up joined, saved as it was opened; with a face
     // colour on the bar alone it keeps its seams.
-    const file = async tint => {
+    const file = async (tint, seam) => {
       const d = JSON.parse(await jp.evaluate(() => JSON.stringify(window.__sv.model.store.doc)));
-      d.id = tint ? "oldtint" : "oldplain"; d.name = tint ? "Tinted" : "Old"; d.naming = 3; delete d.joinFaces; delete d.faceColors;
+      d.id = tint ? "oldtint" : seam ? "oldseam" : "oldplain"; d.name = tint ? "Tinted" : seam ? "Seam" : "Old"; d.naming = 3; delete d.joinFaces; delete d.joinAfter; d.features = d.features.filter(f => f.id !== "s3"); delete d.faceColors;
+      if (seam) d.features.push({ id: "s3", type: "sketch", name: "Sketch3", plane: { face: { name: "f1:end" } }, dims: [], ents: [{ id: "a", t: "point", x: 100, y: 0 }, { id: "b", t: "point", x: 100, y: 60 }, { id: "l", t: "line", a: "a", b: "b" }],
+        rels: [{ id: "k", t: "fix", e: ["l"], ext: { faces: ["f1:end", "f2:end"], hint: [100, 30, 20] } }] });
       if (tint) d.faceColors = { "f2:end": "#ff0000" };
       const manifest = { format: "mobiuscad", schema: 1, kind: "part", app: "smoke", modified: "2026-12-01T00:00:00Z" };
       await jp.setInputFiles("#file-input", { name: `${d.name}.mcadprt`, mimeType: "application/zip", buffer: zip(Object.entries({ "manifest.json": JSON.stringify(manifest), "document.json": JSON.stringify(d) })) });
@@ -24572,12 +24574,15 @@ return res.maxDisplacement;`);
     await file(false);
     await jp.waitForFunction(() => window.__sv.model.store.doc.joinFaces && window.__sv.model.last().faceNames.length === 6, null, { timeout: 60000 }).catch(() => {});
     const after = { ...(await facts()), end: await jp.evaluate(() => window.__sv.model.store.doc.joinFaces?.["f2:end"]), dirty: await jp.evaluate(() => window.__sv.model.store.dirty), toasts: await jp.evaluate(() => [...document.querySelectorAll(".toast")].map(x => x.textContent).filter(x => /found again/.test(x)).length) };
+    await file(false, true);
+    await jp.waitForFunction(() => window.__sv.model.store.doc.joinAfter && window.__sv.model.last().faceNames.length === 6, null, { timeout: 60000 }).catch(() => {});
+    const seam = { ...(await facts()), after: await jp.evaluate(() => window.__sv.model.store.doc.joinAfter?.length), dirty: await jp.evaluate(() => window.__sv.model.store.dirty) };
     await file(true);
     await jp.waitForTimeout(1500); await settle();
     const tinted = { ...(await facts()), flag: await jp.evaluate(() => window.__sv.model.store.doc.joinFaces ?? null) };
     check(joined.ok && joined.n === 6 && !joined.end && Math.abs(joined.v - 144000) < 0.5 && after.ok && after.n === 6 && after.end === "f1:end" && !after.dirty && !after.toasts && Math.abs(after.v - 144000) < 0.5
-      && tinted.ok && tinted.n === 10 && tinted.flag === null,
-      `model 1.1029: a boss flush with the body leaves one face per side; an older part opens joined, one with a colour on the boss's face keeps its seams (${JSON.stringify({ joined, after, tinted })})`);
+      && seam.ok && seam.n === 6 && seam.after === 5 && !seam.dirty && Math.abs(seam.v - 144000) < 0.5 && tinted.ok && tinted.n === 10 && tinted.flag === null,
+      `model 1.1029: a boss flush with the body leaves one face per side; an older part opens joined, also with a sketch on the seam, one with a colour on the boss's face keeps its seams (${JSON.stringify({ joined, after, seam, tinted })})`);
     await ctx.close();
   }
 

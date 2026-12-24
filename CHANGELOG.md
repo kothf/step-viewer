@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1037.0] - 2026-12-24
+## [1.1038.0] - 2026-12-24
 
 ### Added
 
@@ -16,6 +16,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - A click on a face in a sketch picks that face. Before, Select took no faces, and in a part edited in its assembly an edge hidden behind the face, or one several pixels away, took the click instead.
 - Convert entities makes one curve where two edges of a picked face land on the same place, not two on top of each other.
+
+## [1.1037.0] - 2026-12-24
+
+### Fixed
+
+- Parts drawn before 1.1029.0 also lose the seams between flush faces when their own sketches rest on edges beside a seam, or when another part of the assembly follows one of those edges. Before, such a part kept all its seams. Its features stay exactly as they were, and features added later see one face.
+- An assembly joins the flush faces of its older parts when it opens, without opening each part.
 
 ## [1.1036.0] - 2026-12-24
 
@@ -7532,7 +7539,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1037.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1038.0...HEAD
+[1.1038.0]: https://github.com/kothf/step-viewer/compare/v1.1037.0...v1.1038.0
 [1.1037.0]: https://github.com/kothf/step-viewer/compare/v1.1036.0...v1.1037.0
 [1.1036.0]: https://github.com/kothf/step-viewer/compare/v1.1035.0...v1.1036.0
 [1.1035.0]: https://github.com/kothf/step-viewer/compare/v1.1034.0...v1.1035.0

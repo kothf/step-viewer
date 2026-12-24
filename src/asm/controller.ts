@@ -3,7 +3,7 @@
 // components (src/kernel/assembly.ts) and the viewer shows one part per component, so the measuring
 // tools work across components as for an imported assembly.
 import { icon, iconSet } from "../icons";
-import { settleJoins } from "../model/joined";
+import { canJoin, settleJoins } from "../model/joined";
 import { menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
 import { wireClearBox } from "../boxClearUi";
@@ -55,7 +55,7 @@ import { pathNearestWorld } from "./pathCurve";
 import { matchingHoles, partHoles, swapRef, usedFaces, type HoleInfo } from "./similarHoles";
 import { camLoop, camRefOf, camGeoOf } from "./camProfile";
 import { folderPath, hashBytes, planLinks, type LinkFile } from "./links";
-import { baseFrom, joinPath, liftLinks, fileIn, folderIn, fsaDir, hasRefs, resolveRefs, findMoved, writeRefs, type RefBase, type ResolveResult } from "./refs";
+import { baseFrom, joinPath, liftLinks, fileIn, folderIn, fsaDir, hasRefs, resolveRefs, findMoved, writeRefs, rebase, type RefBase, type ResolveResult } from "./refs";
 import { asmFolder, folderAccess, foldersOk, pickFolder, rememberAsmFolder } from "./folders";
 import { folderOf } from "../desktop";
 import { docRowHtml, docRows, type DocRow, type OpenDoc } from "../openDocs";
@@ -1022,7 +1022,66 @@ export class AsmController {
       this.motionLooks.clear();
       this.motion?.rebuilt();
       if (this.fillFrom) this.offerFill(); else if (this.fillOffer) this.drawFill();
+      void this.joinOlderParts();
     })();
+  }
+
+  /** Older parts looked at for flush faces, by how ("early" | "late") and their JSON: with them joined, or null when they keep their seams. */
+  private joinedParts = new Map<string, PartDoc | null>();
+
+  /**
+   * Parts made before face naming 4 get their flush faces joined here as when they are opened on their own (src/model/joined.ts):
+   * no undo step, a saved assembly stays saved. Mates and external references follow. A part one of them would lose an
+   * edge of is joined after its last feature instead, and one that needs a seam even then keeps them.
+   */
+  private async joinOlderParts() {
+    const doc = this.doc, gen = this.gen;
+    if (!doc) return;
+    const older = (a: AsmDoc): PartDoc[] => Object.values(a.parts).flatMap(e => (e.asm ? older(e.asm) : e.doc && canJoin(e.doc) ? [e.doc] : []));
+    const parts = [...new Set(older(doc).map(p => JSON.stringify(p)))];
+    if (!parts.length) return;
+    const how = new Map(parts.map(p => [p, "early" as "early" | "late" | "no"]));
+    const was = restore<AsmDoc>(snap(doc));
+    let next = doc;
+    for (;;) {
+      for (const [json, h] of how) {
+        const key = `${h}|${json}`;
+        if (h === "no" || this.joinedParts.has(key)) continue;
+        let got: PartDoc | null = null;
+        try { got = await this.kernel.joinOlder(JSON.parse(json) as PartDoc, h === "late"); } catch (err) { if ((err as Error).message === STOPPED) return; }
+        // Changed or closed meanwhile: the build that follows looks again.
+        if (gen !== this.gen || this.doc !== doc || this.building) return;
+        this.joinedParts.set(key, got);
+      }
+      next = restore<AsmDoc>(snap(doc));
+      const put = (a: AsmDoc) => {
+        for (const e of Object.values(a.parts)) {
+          if (e.asm) { put(e.asm); continue; }
+          const json = e.doc && canJoin(e.doc) ? JSON.stringify(e.doc) : "", h = how.get(json);
+          if (h === "no") e.doc.joinFaces = false;
+          const got = h && this.joinedParts.get(`${h}|${json}`);
+          if (got) e.doc = structuredClone(got);
+        }
+      };
+      put(next);
+      settleJoins(was, next);
+      let again = false;
+      const look = (a: AsmDoc, b: AsmDoc) => {
+        for (const [k, e] of Object.entries(a.parts)) {
+          const o = b.parts[k], json = o?.doc && canJoin(o.doc) ? JSON.stringify(o.doc) : "", h = how.get(json);
+          if (e.asm && o?.asm) look(e.asm, o.asm);
+          else if (e.doc?.joinFaces === false && h && h !== "no") { how.set(json, h === "early" ? "late" : "no"); again = true; }
+        }
+      };
+      look(next, was);
+      if (!again) break;
+    }
+    if (JSON.stringify(next.parts) === JSON.stringify(doc.parts)) return;
+    const clean = !this.dirty;
+    this.doc = next;
+    rebase(this.refBase, was, next);
+    if (clean) this.savedAt = snap(next);
+    this.rebuild();
   }
 
   // ---------- interference, BOM, STEP (FR-ASM-020/024, AT-P4-4..6) ----------
@@ -2923,7 +2982,7 @@ export class AsmController {
   // ---------- mates (FR-MATE-003/008) ----------
 
   /** Records each part's face geometry in part coordinates from the first shown instance. */
-  private learn(doc: AsmDoc, parts: { id: string; data: PartData; faces: string[]; bodies?: OwnBody[] }[]) {
+  private learn(doc: AsmDoc, parts: { id: string; data: PartData; faces: string[]; oldEdges?: CtxEdgeSeen[]; bodies?: OwnBody[] }[]) {
     this.faceNames = parts.map(p => p.faces);
     this.ownBodies.clear();
     this.partBodies.clear();
@@ -2962,6 +3021,8 @@ export class AsmController {
           if (!a || !b) continue;
           list.push({ faces: [a, b], geo: moveEdgeGeo(e, q => applyPoint(inv, q), q => applyDir(inv, q)) });
         }
+        // Edges of an older part's faces from before they were joined: what was converted from one still follows it.
+        if (p.oldEdges) list.push(...p.oldEdges);
         this.edgeGeo.set(c.part, list);
       }
       if (!again) this.followRefs(c.part, this.geo.get(c.part), m, p.data);

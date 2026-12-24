@@ -1401,6 +1401,11 @@ export interface PartDoc {
    * needs its seams, so it is never joined.
    */
   joinFaces?: Record<string, string> | false;
+  /**
+   * With `joinFaces`: the features the part had when joining after each of them would have changed one (a sketch on an
+   * edge that would run on, say). They are built with their seams, which are joined after the last of them.
+   */
+  joinAfter?: string[];
   /** Global variables (Equations). */
   vars?: GlobalVar[];
   /** Configurations; absent: only the default one. */

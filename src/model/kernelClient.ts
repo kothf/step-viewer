@@ -6,6 +6,7 @@
 import type { ExportMesh } from "../kernel/occ";
 import { giveBack, takeWorker } from "../kernel/spare";
 import type { SimBody } from "../sim/run";
+import type { CtxEdgeSeen } from "./context";
 import type { Prebuilt } from "../kernel/kernel.worker";
 import { kernelPool, type KernelPool } from "../kernel/pool";
 import { cacheDelete, cacheGet, cacheKey, cacheOn, cachePut } from "../buildCache";
@@ -84,7 +85,7 @@ export class ModelKernel {
   private seq = 0;
   private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   private running = false;
-  private queued: { doc: PartDoc; color: V3; quality: number; previewAt?: number; verify?: boolean; trial?: boolean; resolve: (r: Rebuild | null) => void } | null = null;
+  private queued: { doc: PartDoc; color: V3; quality: number; previewAt?: number; verify?: boolean; resolve: (r: Rebuild | null) => void } | null = null;
   heap = 0;
   onCrash: ((msg: string) => void) | null = null;
   /**
@@ -164,11 +165,11 @@ export class ModelKernel {
   /** Warms the worker up before the first feature. */
   warm() { this.start().catch(() => {}); }
 
-  /** Evaluates the document. Resolves null when a newer request replaced this one. `trial`: never written to the disk cache. */
-  rebuild(doc: PartDoc, color: V3, quality = 1, previewAt?: number, verify = false, trial = false): Promise<Rebuild | null> {
+  /** Evaluates the document. Resolves null when a newer request replaced this one. */
+  rebuild(doc: PartDoc, color: V3, quality = 1, previewAt?: number, verify = false): Promise<Rebuild | null> {
     return new Promise(resolve => {
       this.queued?.resolve(null);
-      this.queued = { doc, color, quality, previewAt, verify, trial, resolve };
+      this.queued = { doc, color, quality, previewAt, verify, resolve };
       if (!this.running) void this.pump();
     });
   }
@@ -180,7 +181,7 @@ export class ModelKernel {
       this.queued = null;
       try {
         if (this.heap > RECYCLE_HEAP) this.stop(false);
-        const plain = job.previewAt == null && !job.trial && cacheOn();
+        const plain = job.previewAt == null && cacheOn();
         const key = plain ? await cacheKey("part", job.doc, job.color, job.quality, !!job.verify) : null;
         // The first build of a document: the disk cache answers at once, and the worker still builds it behind,
         // so the edits, picks and exports that follow find it ready (they queue behind it, as before).
@@ -269,6 +270,20 @@ export class ModelKernel {
     return this.call<{ brep: string; solids: number; faces: number }>({ type: "partBody", doc });
   }
 
+  /**
+   * An older part with its flush faces joined (src/model/joined.ts), null when it keeps its seams. The answer is kept
+   * on disk, so it is worked out once per part and version of the kernel. `late`: only joined after its last feature.
+   */
+  async joinOlder(doc: PartDoc, late = false): Promise<PartDoc | null> {
+    const key = cacheOn() ? await cacheKey("part", doc, late ? "joinedlate" : "joined") : null;
+    const known = key ? await cacheGet<{ doc: PartDoc | null }>(key) : undefined;
+    if (known) return known.doc;
+    await this.start();
+    const out = (await this.call<{ doc: PartDoc | null }>({ type: "joinOlder", doc, late })).doc;
+    if (key) void cachePut(key, { doc: out });
+    return out;
+  }
+
   /** Sheet metal (FR-FT-120): the state of `doc` (a part with its flat pattern on), cut outlines included. */
   async flatState(doc: PartDoc): Promise<SheetState | null> {
     await this.start();
@@ -300,7 +315,7 @@ export class ModelKernel {
   }
 
   /** Evaluates an assembly: one mesh per shown component, placed (FRS 10). */
-  async assembly(doc: AsmDoc): Promise<{ parts: { id: string; data: PartData; faces: string[]; partColors?: Float32Array; bodies?: OwnBody[] }[]; statuses: AsmComponentStatus[]; features?: AsmFeatureStatus[]; props: BodyProps | null }> {
+  async assembly(doc: AsmDoc): Promise<{ parts: { id: string; data: PartData; faces: string[]; oldEdges?: CtxEdgeSeen[]; partColors?: Float32Array; bodies?: OwnBody[] }[]; statuses: AsmComponentStatus[]; features?: AsmFeatureStatus[]; props: BodyProps | null }> {
     let t = performance.now();
     const all = this.unbuilt(doc);
     // Parts built before (this session or an earlier one) come from the disk cache as BREP + analysed mesh.
@@ -332,7 +347,7 @@ export class ModelKernel {
     }
     if (Object.keys(cached).length) pre = { ...pre, ...cached };
     const pb = lap();
-    const r = await this.call<{ parts: { id: string; data: PartData; faces: string[]; partColors?: Float32Array; bodies?: OwnBody[] }[]; statuses: AsmComponentStatus[]; features?: AsmFeatureStatus[]; props: BodyProps | null }>({ type: "asm", doc, quality: 1, pre });
+    const r = await this.call<{ parts: { id: string; data: PartData; faces: string[]; oldEdges?: CtxEdgeSeen[]; partColors?: Float32Array; bodies?: OwnBody[] }[]; statuses: AsmComponentStatus[]; features?: AsmFeatureStatus[]; props: BodyProps | null }>({ type: "asm", doc, quality: 1, pre });
     // The worker now holds these part sources; a new worker (after a crash) knows none.
     this.timing = { cache: cacheMs, start, prebuild: pb, asm: lap(), worker: Math.round((r as any).ms), ...((r as any).steps ?? {}) };
     if (this.worker === worker) this.known = new Map(Object.entries(doc.parts).map(([k, p]) => [k, JSON.stringify(p.doc)]));

@@ -333,5 +333,16 @@ export function baseFrom(base: RefBase, p: string): RefBase {
   return new Map([...base].filter(([k]) => k.startsWith(`${dir}/`)).map(([k, v]) => [k.slice(dir.length + 1), v]));
 }
 
+/** Documents in `next` that only this app changed since `was` (an older part's faces joined on opening): they still count as what their files hold. */
+export function rebase(base: RefBase, was: AsmDoc, next: AsmDoc, at = "") {
+  for (const [key, e] of Object.entries(next.parts)) {
+    const o = was.parts[key];
+    if (!o) continue;
+    const path = e.link ? joinPath(at, e.link.path) : "", k = keyOf(path);
+    if (e.link && base.get(k) === jsonOf(o)) base.set(k, jsonOf(e));
+    if (e.asm && o.asm) rebase(base, o.asm, e.asm, e.link ? dirOf(path) : at);
+  }
+}
+
 /** Does the document reference any file (or have parts that would get one on Save)? */
 export function hasRefs(doc: AsmDoc): boolean { return Object.values(doc.parts).some(e => !!e.link); }
