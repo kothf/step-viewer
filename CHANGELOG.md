@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - In the dark theme the sketch legend names white for fully defined lines, as they are drawn. It said black.
 - The status bar over an assembly no longer shows the numbers of the part opened before.
 - A command's tooltip goes away when the command is clicked. It came back over the view.
+- A right-click menu opens over the messages at the bottom right, which covered its last rows.
 
 ## [1.1042.0] - 2026-12-24
 

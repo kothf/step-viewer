@@ -14055,7 +14055,7 @@ try {
     await cp.waitForTimeout(200);
     const rep = await mode();
     // Right-click without a drag while the command runs: OK and Cancel first.
-    const vb = await cp.evaluate(() => { const r = window.__sv.viewer.renderer.domElement.getBoundingClientRect(); return { x: r.left + r.width * 0.8, y: r.top + r.height * 0.8 }; });
+    const vb = await cp.evaluate(() => { const r = window.__sv.viewer.renderer.domElement.getBoundingClientRect(); return { x: r.left + r.width * 0.2, y: r.top + r.height * 0.8 }; }); // left: messages stack up at the bottom right
     await cp.mouse.click(vb.x, vb.y, { button: "right" });
     await cp.waitForTimeout(100);
     const menu = await cp.evaluate(() => [...document.querySelectorAll("#mc-menu:not([hidden]) button")].map(b => b.textContent.trim()));
@@ -24775,6 +24775,18 @@ return res.maxDisplacement;`);
     await dp.waitForFunction(() => window.__sv.modeller.planeMeshes.length === 3, null, { timeout: 10000 }).catch(() => {});
     const drStd = await std();
     await dp.click("#mc-pm .pm-cancel");
+    // A right-click menu opens over the messages at the bottom right, so all of it can be read and clicked.
+    await dp.keyboard.press("Enter");
+    await dp.waitForSelector(".toast", { timeout: 10000 });
+    const over = await dp.evaluate(() => {
+      const t = document.querySelector(".toast").getBoundingClientRect(), v = window.__sv.viewer.renderer.domElement;
+      const at = { bubbles: true, button: 2, clientX: t.left + 10, clientY: t.top - 40, pointerId: 1, pointerType: "mouse" };
+      v.dispatchEvent(new PointerEvent("pointerdown", { ...at, buttons: 2 })); v.dispatchEvent(new PointerEvent("pointerup", at));
+      const last = [...document.querySelectorAll("#mc-menu:not([hidden]) button")].at(-1)?.getBoundingClientRect();
+      return !!last && last.bottom > t.top && !!document.elementFromPoint(last.left + 20, last.top + last.height / 2)?.closest("#mc-menu");
+    });
+    await dp.keyboard.press("Escape");
+    check(over, "calm view 1.1043: a right-click menu lies over the messages at the bottom right");
     check(strip.w === 40 && strip.tabs >= 5 && !strip.page && gone === "" && dim === 3 && /^Click edges/.test(fil.step) && fil.over <= 1 && !fil.tip && filStd === "" && drStd.split(",").length === 3 && !errs.length,
       `calm view 1.1043: the right panel is a strip, planes leave a part with a body and come back for a command that takes one, Fillet says what to click once (${JSON.stringify({ strip, gone, dim, fil, filStd, drStd, errs })})`);
     await ctx.close();
