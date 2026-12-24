@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1040.0] - 2026-12-24
+## [1.1041.0] - 2026-12-24
 
 ### Added
 
@@ -13,11 +13,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - An arrow drags a plane's distance, in the panel or with the plane selected, and Number of planes makes several at equal steps.
 - Planes show their names when they are selected, under the pointer in the tree or while a command picks a plane.
 - Drag a corner of the selected plane to resize it. Size to the model in its menu puts it back. In assemblies too.
-- Ctrl+drag a plane to pull an offset copy off it. In assemblies too.
+- Ctrl+drag a plane in an assembly to pull an offset copy off it, as in parts.
 
 ### Changed
 
 - The part tree lists Front, Top, Right, in the same order as the assembly tree.
+
+## [1.1040.0] - 2026-12-24
+
+### Added
+
+- Sketch tools draw by press, drag and release as well as by clicks: lines, rectangles, circles, polygons, slots, arcs and ellipses. A dragged line stands alone; clicks still draw a chain.
+- Mirror, Dynamic mirror, sketch patterns, Move, Rotate, Scale and Stretch in sketches start with nothing selected: the panel shows what is picked, plain clicks add an item or take it back, and Enter goes on. Selecting first works as before.
+- Dimension takes the one or two items selected before it: the dimension follows the cursor at once.
+- Ctrl+drag on a component in an assembly drops a copy of it (of all the selected ones when it is one of them).
+- Ctrl+click and Shift+click pick several features in the tree; the right-click menu suppresses them, puts them in a folder or deletes them, and Delete works too. Each is one undo step.
+- Right-click an edge: Select tangency and Select loop, for Fillet, Chamfer and the like.
+- A number typed right after a command opens goes into its first value: edge, Fillet, 4, Enter. A first click in a value field selects the whole value.
+- Ctrl+drag a plane makes a plane offset from it.
+- Two slow clicks on a feature's name in the tree rename it; a double-click still edits it.
+- Mirror takes a plane selected in the tree before it.
+
+### Changed
+
+- The middle button rotates the view, as in other CAD apps; with Ctrl it pans and with Shift it zooms. The right button still pans. Settings ▸ Mouse ▸ Middle drag brings the old panning back.
+- Ctrl+B in a sketch keeps it and leaves it.
+
+### Fixed
+
+- Enter in the panel of a sketch pattern, Move, Rotate or Scale applies it; it closed the whole sketch before.
+- ✕ leaves a new sketch with nothing drawn in it without asking about changes, and no empty sketch stays in the tree.
+- Esc in a changed sketch says how to leave it once, not at every press.
+- The status bar no longer talks about measuring while a sketch is open.
 
 ## [1.1039.0] - 2026-12-24
 
@@ -7568,7 +7595,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1040.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1041.0...HEAD
+[1.1041.0]: https://github.com/kothf/step-viewer/compare/v1.1040.0...v1.1041.0
 [1.1040.0]: https://github.com/kothf/step-viewer/compare/v1.1039.0...v1.1040.0
 [1.1039.0]: https://github.com/kothf/step-viewer/compare/v1.1038.0...v1.1039.0
 [1.1038.0]: https://github.com/kothf/step-viewer/compare/v1.1037.0...v1.1038.0

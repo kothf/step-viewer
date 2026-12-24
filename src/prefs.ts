@@ -122,7 +122,7 @@ export function snapsText(on: Iterable<string>) {
 }
 
 export const DEFAULT_PREFS: Prefs = {
-  rotateToSketch: true, projectFace: false, quality: "normal", verify: false, autosave: 1, lenStep: 1, angStep: 5, middle: "pan", wheel: "normal",
+  rotateToSketch: true, projectFace: false, quality: "normal", verify: false, autosave: 1, lenStep: 1, angStep: 5, middle: "rotate", wheel: "normal",
   autoRels: true, showRels: true, modelSnap: true,
   // Off: new curves stay under defined (blue) until the user dimensions them; Add dimensions turns it on.
   slotDims: false, addDims: false,

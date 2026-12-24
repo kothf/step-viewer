@@ -68,7 +68,13 @@ export type SketchPattern =
   | { kind: "rotate"; c: V2; centre: string | null; angle: number; copy: boolean; keep: boolean }
   | { kind: "scale"; c: V2; centre: string | null; k: number; copy: boolean; keep: boolean }
   /** Stretch entities (FR-SK-039): the selected points (and the points of selected curves) move, curves ending on them stretch. */
-  | { kind: "stretch"; dx: number; dy: number };
+  | { kind: "stretch"; dx: number; dy: number }
+  /** Mirror entities started before anything was selected: clicks fill the box in `focus`. `dyn` = the line for Dynamic mirror. */
+  | { kind: "mirror"; axis: string | null; focus: "items" | "axis"; dyn?: boolean };
+
+/** Tools whose second point a drag's release can place, and how far the pointer must go for it to be a drag. */
+const DRAG_TOOLS = new Set<string>(["line", "cline", "mline", "rect", "crect", "rect3", "crect3", "pgram", "circle", "polygon", "arc", "slot", "cslot", "ellipse"]);
+const DRAG_PX = 10;
 
 /** Tools whose new entities get dimensions and the Modify box when Add dimensions is on (slots have their own switch). */
 const AUTO_DIM_TOOLS = new Set<string>(["line", "cline", "mline", "tarc", "rect", "crect", "rect3", "crect3", "pgram", "circle", "circle3", "pcircle", "arc", "arc3", "polygon"]);
@@ -205,7 +211,7 @@ export class SketchEditor {
     /** Line tool (FR-SK-011): the next click makes a tangent arc; `prev` = the chain's last curve; `back` = 0 just clicked, 1 moved away, 2 came back to the end point. */
     arc?: boolean; prev?: string; back?: 0 | 1 | 2 } = { pts: [], ids: [], cursor: null, snap: null };
   /** `side`: where a circle/arc was Shift+clicked, so the distance takes its near or far side (FR-SK-060). */
-  private dimDraft: { picks: Hit[]; dim: SkDim | null; lock?: boolean; side?: Map<string, V2> } = { picks: [], dim: null };
+  private dimDraft: { picks: Hit[]; dim: SkDim | null; lock?: boolean; pre?: boolean; side?: Map<string, V2> } = { picks: [], dim: null };
   /** Dimension drag (FR-SK-067): the round handle on a selected driving dimension and its drag. */
   private grip: HTMLButtonElement | null = null;
   /** The arrow flip dot of the selected dimension (FR-SK-068). */
@@ -359,6 +365,17 @@ export class SketchEditor {
       this.offsetSeed = null;
       if (c.length === 1 && sel.length === 1) { const id = c[0].id; this.setTool(tool, true); this.offsetSeed = id; this.render(); this.host.toast(t("Move the cursor to the side to offset to, then click.")); return true; }
       return false;
+    }
+    if (tool === "dim") {
+      // One or two items selected: they are what the dimension measures, and the next click places it.
+      const pick = [...this.selection].map(id => ({ id, e: this.ent(id) })).filter(x => x.id === ORIGIN || (x.e && (x.e.t === "point" || x.e.t === "line" || x.e.t === "circle" || x.e.t === "arc")));
+      if (!pick.length || pick.length > 2 || pick.length !== this.selection.size || (pick.length === 1 && (pick[0].id === ORIGIN || pick[0].e!.t === "point"))) return false;
+      this.setTool(tool, true);
+      this.dimDraft.picks = pick.map(x => ({ id: x.id, kind: (x.id === ORIGIN ? "origin" : x.e!.t) as Hit["kind"], d: 0 }));
+      this.dimDraft.pre = true;
+      this.dimFromPicks((this.lastEv && this.uv(this.lastEv)) || this.centreOf(pick[0].id));
+      this.statusHint();
+      return true;
     }
     if (tool === "convert") {
       const refs = sel.filter(e => e.t !== "point" && (e as { ref?: boolean }).ref);
@@ -533,8 +550,10 @@ export class SketchEditor {
     this.syncDraft();
     if (this.tool === "select") {
       const h = this.hits(p)[0] ?? null;
+      // With a Mirror, pattern or Move panel open, a click adds an item or takes it back, with no Ctrl.
+      if (this.pattern && h && h.kind !== "origin" && !(e.ctrlKey || e.metaKey) && this.pickForPattern(h.id)) return true;
       if (!h || h.kind === "origin") {
-        if (!e.ctrlKey && !e.shiftKey) this.selection.clear();
+        if (!e.ctrlKey && !e.shiftKey && !this.pattern) this.selection.clear();
         // The sketch origin can be selected (for Midpoint, Coincident or a dimension to it, exam bug 45); a drag from it still box-selects.
         if (h) { if ((e.ctrlKey || e.shiftKey) && this.selection.has(ORIGIN)) this.selection.delete(ORIGIN); else this.selection.add(ORIGIN); }
         // Box selection from empty space (FR-SEL-002): left to right takes what is fully inside, right to left what it crosses.
@@ -592,6 +611,8 @@ export class SketchEditor {
     if (this.tool === "offset") { this.offsetAt(p, true); this.offsetSeed = null; return true; }
     if (this.tool === "convert") { this.convertAt(e); return true; }
     if (this.tool === "intersect") { this.intersectAt(e); return true; }
+    // Press, drag and release draws as well as two clicks do: the release places the other end.
+    this.pressed = !this.draft.pts.length && DRAG_TOOLS.has(this.tool) ? { x: e.clientX, y: e.clientY } : null;
     this.drawClick(p, e);
     return true;
   }
@@ -695,8 +716,24 @@ export class SketchEditor {
     return null;
   }
 
+  /** Where the button went down on a drawing's first point. */
+  private pressed: { x: number; y: number } | null = null;
+
   pointerUp(e: PointerEvent): boolean {
     if (e.button !== 0) return false;
+    const from = this.pressed;
+    this.pressed = null;
+    if (from && this.draft.pts.length === 1 && Math.hypot(e.clientX - from.x, e.clientY - from.y) > DRAG_PX) {
+      this.lastEv = e;
+      const p = this.uv(e);
+      if (p) {
+        this.closeInput(true);
+        this.drawClick(p, e);
+        // A line drawn by dragging stands alone: the next press starts a new one, with no chain to end.
+        if (this.lineTool && this.draft.pts.length) { this.draft = { pts: [], ids: [], cursor: null, snap: null }; this.statusHint(); this.render(); }
+      }
+      return true;
+    }
     if (this.box) {
       const b = this.box;
       this.box = null;
@@ -704,6 +741,7 @@ export class SketchEditor {
       // relations such as parallel, tangent or coincident can be added against the model directly.
       const p = this.uv(e);
       if (p && Math.abs(e.clientX - b.x0) <= 4 && Math.hypot(p[0] - b.a[0], p[1] - b.a[1]) <= this.px(p) * 4) {
+        if (this.pattern) { this.render(); this.emitSel(); return true; }
         const add = e.ctrlKey || e.metaKey || e.shiftKey;
         const ms = this.modelSnapAt(p, false);
         if (ms) {
@@ -2183,6 +2221,8 @@ export class SketchEditor {
 
   private dimClick(p: V2, e: PointerEvent) {
     const dd = this.dimDraft;
+    // Selected before the command and clicked again now: that is the pick, not the place for the value.
+    if (dd.pre) { dd.pre = false; const h0 = this.hits(p)[0]; if (dd.dim && h0 && dd.picks.some(x => x.id === h0.id)) { this.placeDimDraft(p); this.render(); return; } }
     // With one item picked, a click on another item (in the sketch or on the model) dimensions the pair.
     // Smart Dimension takes a model edge whole, as a CAD app does: its midpoint is not offered.
     const modelPick = () => { const ms = this.modelSnapAt(p, false); return ms?.at === "mid" ? { ...ms, p, at: "on" as const } : ms; };
@@ -2212,6 +2252,12 @@ export class SketchEditor {
     if (!h) { this.selection.clear(); dd.picks = []; this.render(); return; }
     if (!dd.picks.some(x => x.id === h!.id)) dd.picks.push(h);
     if (e.shiftKey && (h.kind === "circle" || h.kind === "arc")) (dd.side ??= new Map()).set(h.id, p);
+    this.dimFromPicks(p);
+  }
+
+  /** The dimension the picked items make, following the cursor from p until a click places it. */
+  private dimFromPicks(p: V2) {
+    const dd = this.dimDraft, h = dd.picks.at(-1)!;
     this.selection = new Set(dd.picks.map(x => x.id));
     const kinds = dd.picks.map(x => (x.kind === "origin" ? "point" : x.kind));
     const ids = dd.picks.map(x => x.id);
@@ -2232,7 +2278,6 @@ export class SketchEditor {
     if (dim) { dd.dim = dim; this.placeDimDraft(p); }
     else if (ids.length > 2) { dd.picks = [h]; this.selection = new Set([h.id]); }
     this.render();
-    void e;
   }
 
   /**
@@ -3729,7 +3774,15 @@ export class SketchEditor {
     const lines = sel.filter((x): x is Extract<SkEnt, { t: "line" }> => x.t === "line");
     const axis = lines.find(l => l.cons) ?? lines.at(-1);
     const items = sel.filter(x => x !== axis);
-    if (!axis || !items.length) { this.host.toast(t("Select the entities to mirror and the line to mirror about (Ctrl+click), then click Mirror.")); return false; }
+    if (!axis || !items.length) {
+      // Command first: the panel takes the entities, then the line. One construction line selected alone is the line.
+      if (this.tool !== "select") this.setTool("select");
+      const alone = axis?.cons ? axis.id : null;
+      this.selection = new Set(alone ? [] : sel.map(e => e.id));
+      this.pattern = { kind: "mirror", axis: alone, focus: "items" };
+      this.render(); this.statusHint(); this.emitSel();
+      return false;
+    }
     const made = this.mirrorItems(axis, items, new Map());
     if (!made) return false;
     this.selection = new Set(made);
@@ -3748,7 +3801,13 @@ export class SketchEditor {
     if (this.dynMirror) { this.dynMirror = null; this.dynMap.clear(); this.statusHint(); this.render(); return true; }
     const lines = [...this.selection].map(id => this.ent(id)).filter((x): x is Extract<SkEnt, { t: "line" }> => x?.t === "line");
     const axis = lines.find(l => l.cons) ?? lines[0];
-    if (!axis || lines.length !== 1) { this.host.toast(t("Select one line to mirror about, then click Dynamic mirror.")); return false; }
+    if (!axis || lines.length !== 1) {
+      if (this.tool !== "select") this.setTool("select");
+      this.selection.clear();
+      this.pattern = { kind: "mirror", axis: null, focus: "axis", dyn: true };
+      this.render(); this.statusHint(); this.emitSel();
+      return false;
+    }
     this.dynMirror = axis.id; this.dynMap.clear();
     this.selection.clear(); this.emitSel();
     if (this.tool === "select") this.setTool("line");
@@ -3822,15 +3881,13 @@ export class SketchEditor {
 
   /** Starts a pattern of the selection (Linear or Circular), with the panel's defaults. */
   startPattern(kind: SketchPattern["kind"]): boolean {
-    const { items, centre } = this.patternSeed();
+    const { centre } = this.patternSeed();
     if (kind === "stretch") {
-      if (!this.stretchPoints().size) { this.host.toast(t("Select the points or entities to stretch first (a box over one end of the shape), then click Stretch.")); return false; }
       if (this.tool !== "select") this.setTool("select");
       this.pattern = { kind, dx: 10, dy: 0 };
-      this.render();
+      this.render(); this.statusHint();
       return true;
     }
-    if (!items.length) { this.host.toast(t("Select the entities to pattern first, then click the pattern tool.")); return false; }
     if (this.tool !== "select") this.setTool("select");
     const c: V2 = centre ? this.pt(centre) : [0, 0];
     this.pattern = kind === "linear" ? { kind, n: 3, d: 20, angle: 0, n2: 1, d2: 20, angle2: Math.PI / 2 }
@@ -3838,11 +3895,61 @@ export class SketchEditor {
       : kind === "move" ? { kind, dx: 10, dy: 0, copy: false, keep: true }
       : kind === "rotate" ? { kind, c, centre, angle: Math.PI / 2, copy: false, keep: true }
       : { kind: "scale", c, centre, k: 2, copy: false, keep: true };
-    this.render();
+    this.render(); this.statusHint();
     return true;
   }
 
-  cancelPattern() { this.pattern = null; this.render(); }
+  cancelPattern() { this.pattern = null; this.render(); this.statusHint(); }
+
+  /** How many entities the open Mirror, pattern, Move, Rotate, Scale or Stretch panel holds. */
+  patternCount(): number { return this.pattern?.kind === "stretch" ? this.stretchPoints().size : this.patternSeed().items.length; }
+
+  /** A click on an entity while one of those panels is open. False = the click is an ordinary one. */
+  private pickForPattern(id: string): boolean {
+    const p = this.pattern, ent = this.ent(id);
+    if (!p || !ent) return false;
+    if (p.kind === "mirror" && p.focus === "axis") {
+      if (ent.t !== "line") { this.host.toast(t("Click a line to mirror about."), "warn"); return true; }
+      if (p.dyn) { this.pattern = null; this.selection = new Set([id]); this.toggleDynMirror(); this.emitSel(); return true; }
+      p.axis = id;
+      this.selection.delete(id);
+      if (!this.selection.size) p.focus = "items";
+    } else {
+      const ids = [id, ...(this.lockedInsert(id) ? insertEnts(this.sk, this.lockedInsert(id)!.id) : [])];
+      const was = this.selection.has(id);
+      for (const x of ids) if (was) this.selection.delete(x); else this.selection.add(x);
+      if (p.kind === "mirror" && p.axis === id) p.axis = null;
+      // A point picked by itself beside the entities is the centre, as when it was selected before the command.
+      if ("centre" in p) { const c = this.patternSeed().centre; if (c && c !== p.centre) { p.centre = c; p.c = this.pt(c); } }
+    }
+    this.render(); this.statusHint(); this.emitSel();
+    return true;
+  }
+
+  /** ✓ of the panel. False = something is missing: said so, and the panel stays. */
+  patternOk(): boolean {
+    const p = this.pattern;
+    if (!p) return false;
+    if (p.kind === "mirror") {
+      if (p.dyn) { this.host.toast(t("Click a line to mirror about."), "warn"); return false; }
+      const items = this.patternSeed().items.filter(e => e.id !== p.axis);
+      if (!items.length) { p.focus = "items"; this.statusHint(); this.host.toast(t("Click the entities to mirror."), "warn"); return false; }
+      const axis = p.axis ? this.ent(p.axis) : undefined;
+      // Enter after the entities goes on to the line.
+      if (axis?.t !== "line") { const asked = p.focus === "axis"; p.focus = "axis"; this.statusHint(); if (asked) this.host.toast(t("Click a line to mirror about."), "warn"); return false; }
+      const made = this.mirrorItems(axis, items, new Map());
+      if (!made) return false;
+      this.pattern = null;
+      this.selection = new Set(made);
+      this.commit("Mirror entities");
+      this.render(); this.emitSel();
+      return true;
+    }
+    if (!this.patternCount()) { this.host.toast(t("Click the entities first."), "warn"); return false; }
+    this.applyPattern();
+    this.statusHint();
+    return true;
+  }
 
   /** Transforms of the instances (the seed itself left out); k scales radii. */
   private patternMoves(): { f: (q: V2) => V2; k: number }[] {
@@ -3864,7 +3971,7 @@ export class SketchEditor {
     } else if (p.kind === "move") out.push({ f: q => [q[0] + p.dx, q[1] + p.dy], k: 1 });
     else if (p.kind === "rotate") out.push({ f: rot(p.c, p.angle), k: 1 });
     else if (p.kind === "stretch") out.push({ f: q => [q[0] + p.dx, q[1] + p.dy], k: 1 });
-    else { const c = p.c, k = p.k; out.push({ f: q => [c[0] + (q[0] - c[0]) * k, c[1] + (q[1] - c[1]) * k], k: Math.abs(k) }); }
+    else if (p.kind === "scale") { const c = p.c, k = p.k; out.push({ f: q => [c[0] + (q[0] - c[0]) * k, c[1] + (q[1] - c[1]) * k], k: Math.abs(k) }); }
     return out;
   }
 
@@ -3902,6 +4009,14 @@ export class SketchEditor {
     const out: V2[][] = [];
     if (this.pattern?.kind === "stretch") return this.stretchPreview(this.patternMoves()[0].f);
     const { items } = this.patternSeed();
+    if (this.pattern?.kind === "mirror") {
+      const ax = this.pattern.axis ? this.ent(this.pattern.axis) : undefined;
+      if (ax?.t !== "line") return out;
+      const A = this.pt(ax.a), B = this.pt(ax.b), L2 = (B[0] - A[0]) ** 2 + (B[1] - A[1]) ** 2;
+      if (!(L2 > 1e-18)) return out;
+      const image = (q: V2): V2 => { const k = ((q[0] - A[0]) * (B[0] - A[0]) + (q[1] - A[1]) * (B[1] - A[1])) / L2; return [2 * (A[0] + (B[0] - A[0]) * k) - q[0], 2 * (A[1] + (B[1] - A[1]) * k) - q[1]]; };
+      return [[A, B], ...this.entPolys(items, q => q, 1).map(l => l.map(image))];
+    }
     for (const { f: mv, k } of this.patternMoves()) out.push(...this.entPolys(items, mv, k));
     return out;
   }
@@ -4798,7 +4913,11 @@ export class SketchEditor {
     const picked = this.tool === "select" && this.modelPicks.length
       ? t(this.modelPicks.length === 1 ? "{what} picked: press Convert entities or Intersection curve" : "{n} picked: press Convert entities or Intersection curve", { what: this.modelPicks[0].label, n: this.modelPicks.length })
       : null;
-    const what = c0 ? `${t(c0.at === "c" ? "Centre point" : c0.at === "mid" ? "Midpoint" : c0.at === "on" ? "Edge" : "End point")}${lab ? ` · ${lab}` : ""}` : picked ?? t(hint);
+    const pt = this.pattern;
+    const gather = !pt ? null : pt.kind === "mirror"
+      ? t(pt.focus === "axis" ? "Click a line to mirror about" : pt.axis && this.patternCount() ? "Click more entities to mirror, or press Enter" : this.patternCount() ? "Click more entities to mirror; Enter goes on to the line" : "Click the entities to mirror")
+      : this.patternCount() ? t("Click more entities to add them, or press Enter") : t("Click the entities, or draw a box round them");
+    const what = gather ? gather : c0 ? `${t(c0.at === "c" ? "Centre point" : c0.at === "mid" ? "Midpoint" : c0.at === "on" ? "Edge" : "End point")}${lab ? ` · ${lab}` : ""}` : picked ?? t(hint);
     this.host.status(`${def} · ${what}${dm}${qs}${at}`);
   }
   /** A hidden copy of a model edge: the component it belongs to ("" = this part); null for the sketch's own entities. */

@@ -4839,7 +4839,12 @@ export class AsmController {
     const clip = compClip;
     if (!this.doc || !clip?.comps.length) return;
     const at = this.host.viewer.parts.length ? this.insertPoint() : [0, 0, 0];
-    const o = clip.comps[0].tf, d = [at[0] - o[3], at[1] - o[7], at[2] - o[11]];
+    const o = clip.comps[0].tf;
+    this.addCopies(clip, [at[0] - o[3], at[1] - o[7], at[2] - o[11]]);
+  }
+
+  /** New free instances of components, moved by d, as one undo step; they end up selected. */
+  private addCopies(clip: NonNullable<typeof compClip>, d: number[]) {
     const made: string[] = [];
     this.change(doc => {
       for (const c of clip.comps) {
@@ -4881,6 +4886,56 @@ export class AsmController {
     this.boxed = false;
     const cur = this.selection();
     this.setPicked(cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]);
+  }
+
+  /**
+   * Ctrl+press on a component: a click picks it with the others (or takes it out), a drag makes a copy, as in other CAD
+   * apps. All the picked components are copied when the pressed one is among them.
+   */
+  private ctrlDown(e: PointerEvent, id: string, start: THREE.Vector3, ray: (e: PointerEvent) => THREE.Ray) {
+    const v = this.host.viewer, x0 = e.clientX, y0 = e.clientY, sel = this.selection();
+    const ids = (sel.includes(id) ? sel : [id]).filter(x => this.comp(x));
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(v.camera.getWorldDirection(new THREE.Vector3()), start);
+    const d = new THREE.Vector3();
+    let ghost: THREE.Group | null = null;
+    const move = (m: PointerEvent) => {
+      if (!ghost) {
+        if (Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return;
+        ghost = new THREE.Group();
+        ghost.userData.copyDrag = ids.length;
+        const mat = new THREE.MeshLambertMaterial({ color: 0x4dabf7, transparent: true, opacity: 0.55 });
+        this.shownIds.forEach((s, i) => {
+          const part = v.parts[i];
+          if (!part || !ids.includes(topOf(s)) || !part.group.visible) return;
+          const g = new THREE.Mesh(part.mesh.geometry, mat);
+          part.mesh.updateWorldMatrix(true, false);
+          g.matrixAutoUpdate = false;
+          g.matrix.copy(part.mesh.matrixWorld);
+          ghost!.add(g);
+        });
+        v.scene.add(ghost);
+      }
+      m.stopPropagation();
+      const q = ray(m).intersectPlane(plane, new THREE.Vector3());
+      if (q) { d.copy(q).sub(start); ghost.position.copy(d); }
+      v.invalidate();
+    };
+    const end = (drop: boolean) => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("keydown", esc, true);
+      const was = ghost;
+      if (ghost) { v.scene.remove(ghost); (ghost.children[0] as THREE.Mesh | undefined)?.material && ((ghost.children[0] as THREE.Mesh).material as THREE.Material).dispose(); ghost = null; v.invalidate(); }
+      if (!drop || !this.doc) return;
+      if (!was) { this.togglePick(id); return; }
+      const comps = ids.map(x => this.comp(x)!).filter(Boolean);
+      this.addCopies({ comps: JSON.parse(JSON.stringify(comps)) as Component[], parts: {} }, [d.x, d.y, d.z]);
+    };
+    const up = (m: PointerEvent) => { if (m.button !== 0) return; m.stopPropagation(); end(true); };
+    const esc = (k: KeyboardEvent) => { if (k.key !== "Escape") return; k.stopPropagation(); k.preventDefault(); end(false); };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("keydown", esc, true);
   }
 
   private clearPicked() {
@@ -5643,7 +5698,7 @@ export class AsmController {
       const id = topOf(this.shownIds[hit.idx]), c = this.comp(id);
       if (!c) return;
       // Ctrl+click adds the component to the selection, or takes it out (FR-SEL-007); it never drags.
-      if ((e.ctrlKey || e.metaKey) && !e.altKey) { e.stopPropagation(); e.preventDefault(); this.togglePick(id); return; }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) { e.stopPropagation(); e.preventDefault(); this.ctrlDown(e, id, new THREE.Vector3(...hit.point), ray); return; }
       this.boxed = false;
       this.clearPicked();
       this.selected = id;

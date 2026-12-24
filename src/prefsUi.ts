@@ -147,7 +147,7 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
         + row("Pick distance", "How close the pointer must come to a point or an edge to snap to it.", num("pickRadius", "px", String(PICK_RADIUS[0]), "", String(PICK_RADIUS[1])))),
     mouse: group("Buttons and wheel",
       `<ul class="set-note">${["Left drag: rotate the view (in a sketch: draw or select).", "Right drag: pan, or a mouse gesture when gestures are on.", "Wheel: zoom about the pointer."].map(s => `<li>${esc(t(s))}</li>`).join("")}</ul>`
-      + row("Middle drag", "In a sketch the middle button always rotates, since the left one draws.", sel(`data-p="middle"`, opt("pan", "Pan", p.middle) + opt("rotate", "Rotate (CAD app style)", p.middle)))
+      + row("Middle drag", "With Ctrl it pans and with Shift it zooms. In a sketch it always rotates, since the left button draws.", sel(`data-p="middle"`, opt("pan", "Pan", p.middle) + opt("rotate", "Rotate (CAD app style)", p.middle)))
       + row("Wheel zoom", "", sel(`data-p="wheel"`, opt("normal", "Away from you zooms in", p.wheel) + opt("reverse", "Away from you zooms out", p.wheel))))
       + group("Mouse gestures",
         `<div class="set-row" data-find="${find("Mouse gestures", "Right-drag in a part or a sketch runs a command")}"><span class="set-l"><span class="set-t">${esc(t("Mouse gestures"))}</span>${help("Right-drag in a part or a sketch runs a command")}</span><span class="set-c"><button type="button" class="btn" data-a="gestures">${esc(t("Set up…"))}</button></span></div>`),

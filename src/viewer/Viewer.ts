@@ -527,6 +527,26 @@ export class Viewer {
     this.animateTo(tgt, pos, animate, end.h * factor);
   }
 
+  /** Zooms while the button that went down at y0 is held: up = closer, about 2 × per 140 px, as other CAD apps do with Shift + middle button. */
+  dragZoom(y0: number, button: number) {
+    this.pushView();
+    let y = y0;
+    const move = (e: PointerEvent) => {
+      e.stopPropagation();
+      if (e.clientY !== y) this.zoomView(Math.exp((e.clientY - y) * 0.005), false);
+      y = e.clientY;
+    };
+    const up = (e: PointerEvent) => {
+      if (e.type === "pointerup" && e.button !== button) return;
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+  }
+
   /** Frames a screen rectangle (canvas pixels): Zoom to area. */
   zoomToRect(x0: number, y0: number, x1: number, y1: number) {
     const w = Math.abs(x1 - x0), hh = Math.abs(y1 - y0);
