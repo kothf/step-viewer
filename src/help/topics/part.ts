@@ -200,7 +200,12 @@ ${tryIt("cmd:lpattern", "Открыть линейный массив")}
     id: "refgeom", group: "part", title: ["Planes, axes and coordinate systems", "Плоскости, оси и системы координат"],
     en: `
 <ul>
-<li><b>Plane</b> makes a reference plane offset from a plane or flat face, or at an angle about a straight edge, a standard axis (X, Y, Z through the origin) or a reference axis (pick it under Axis). Sketch on it like on the standard planes.</li>
+<li><b>Plane</b> makes a reference plane from up to three things: faces, straight or round edges, vertices, cylinders, axes and other planes, clicked in the view or the tree. Each gets a condition you can change:<ul class="hp-sub">
+<li><b>Offset distance</b> from a face or plane: type it or drag the arrow. <b>Number of planes</b> makes several at equal steps.</li>
+<li><b>At angle</b> to a face, about an edge or an axis (<b>Or an axis</b> has X, Y and Z).</li>
+<li><b>Midway</b> between two faces or planes; <b>Tangent</b> to a cylinder; <b>Parallel</b>, <b>Perpendicular</b> and <b>Coincident</b> with what you pick.</li>
+</ul></li>
+<li><b>Work with planes</b>: drag a corner of the selected plane to resize it (<b>Size to the model</b> in its menu puts it back), and Ctrl+drag a plane in the view to pull an offset copy off it. Its row in the tree lights it up under the pointer. Sketch on it like on the standard planes.</li>
 <li><b>Plane ▾</b> also holds <b>Axis</b> (along a straight edge, the axis of a cylinder or cone, or where two planes meet) and <b>Point</b> (a vertex, an arc centre, the centre of a face or the midpoint of an edge). They follow the model when it changes; hide them from the row menu.</li>
 <li><b>Coordinate system</b> (also under Plane ▾) takes an origin (a vertex or a reference point; the part origin if none), a Z direction and an X direction (edges, faces or axes; Y follows). Right-click it in the tree and choose <b>Use for measurements and export</b>: coordinates, ΔX/ΔY/ΔZ, the centre of mass and STL/OBJ/glTF exports are then given in it, and it follows the model when it changes.</li>
 <li><b>Planes and sketch visibility</b>: the Top, Front and Right planes are drawn faintly in the view; click one (off the model) to select it and get Sketch and Normal to. Hide or show them, and any sketch, from the tree's right-click menu: a sketch used by a feature is hidden until you show it. <kbd>N</kbd> (or Normal to under the views) looks square at the selected flat face, plane or the open sketch; press it again for the other side. In the hole command, clicks snap to the origin and to model vertices, arc centres and midpoints on the face. Hovering a circle edge shows its centre, and a straight edge its midpoint, as a faint marker you can then pick. Cosmetic threads and tapped holes are shaded with a thread texture; tick Modelled (helical) thread in the thread's panel to cut the real thread into the part (for 3D printing). Measurements pinned in a part you are modelling are measured again after every change; one whose face or edge is gone is marked out of date.</li>
@@ -209,7 +214,12 @@ ${tryIt("cmd:plane", "Open Plane")}
 `,
     ru: `
 <ul>
-<li><b>Плоскость</b> создаёт справочную плоскость со смещением от плоскости или плоской грани либо под углом вокруг прямого ребра, стандартной оси (X, Y, Z через начало координат) или справочной оси (выбирается в поле «Ось»). На ней можно рисовать эскиз, как на стандартных плоскостях.</li>
+<li><b>Плоскость</b> создаёт справочную плоскость по одной, двум или трём опорам: это грани, прямые или круглые рёбра, вершины, цилиндры, оси и другие плоскости, щёлкнутые в окне или в дереве. У каждой своё условие, его можно сменить:<ul class="hp-sub">
+<li><b>Смещение на расстояние</b> от грани или плоскости: введите его или потяните стрелку. <b>Число плоскостей</b> создаёт несколько с равным шагом.</li>
+<li><b>Под углом</b> к грани, вокруг ребра или оси (в поле <b>Или ось</b> есть X, Y и Z).</li>
+<li><b>Посередине</b> между двумя гранями или плоскостями; <b>Касательность</b> к цилиндру; <b>Параллельность</b>, <b>Перпендикулярность</b> и <b>Совпадение</b> с тем, что вы укажете.</li>
+</ul></li>
+<li><b>Работа с плоскостями</b>: потяните угол выбранной плоскости, чтобы изменить её размер (<b>По размеру модели</b> в её меню возвращает прежний), а перетаскивание плоскости с Ctrl в окне снимает с неё смещённую копию. Строка в дереве подсвечивает плоскость под указателем. На ней можно рисовать эскиз, как на стандартных плоскостях.</li>
 <li>В меню <b>Плоскость ▾</b> есть также <b>Ось</b> (вдоль прямого ребра, по оси цилиндра или конуса или на пересечении двух плоскостей) и <b>Точка</b> (вершина, центр дуги, центр грани или середина ребра). Они следуют за моделью при изменениях; скрыть их можно из меню строки.</li>
 <li><b>Плоскость ▾</b> содержит также <b>Ось</b> (вдоль прямого ребра, ось цилиндра или конуса либо линия пересечения двух плоскостей) и <b>Точку</b> (вершина, центр дуги, центр грани или середина ребра). Они следуют за моделью при её изменении; скрыть их можно из меню строки.</li>
 <li><b>Система координат</b> (тоже в Плоскость ▾) задаётся началом (вершина или справочная точка; без него начало координат детали), направлением Z и направлением X (рёбра, грани или оси; Y следует из них). Щёлкните её правой кнопкой в дереве и выберите <b>Использовать для измерений и экспорта</b>: координаты, ΔX/ΔY/ΔZ, центр масс и экспорт STL/OBJ/glTF будут даны в ней, и она следует за моделью при изменениях.</li>

@@ -156,6 +156,26 @@ await esc();
 await pg.keyboard.press("n"); await pg.waitForTimeout(900);
 const look = await pg.evaluate(() => { const v = window.__sv.viewer.getView(); const d = v.p.map((x, i) => x - v.t[i]), l = Math.hypot(...d); return d.map(x => Math.round(x / l * 1e3) / 1e3); });
 check("A-normal", Math.abs(look[2]) > 0.999, "N looks square at the selected plane", look);
+// ---- resize by a corner and Ctrl+drag, as in parts
+await pg.keyboard.press("0"); await pg.waitForTimeout(900); await pg.keyboard.press("f"); await pg.waitForTimeout(900);
+await row("Lid level").click(); await esc(); await pg.waitForTimeout(200);
+const Z = () => pg.evaluate(() => { const z = window.__sv.asm.planes.sized; return z && { half: z.half, c: z.centre.toArray(), x: z.frame.x, y: z.frame.y }; });
+const at = (z, k, l = k) => screenOf(pg, z.c.map((v, i) => v + z.x[i] * z.half * k + z.y[i] * z.half * l));
+let z = await Z();
+// a corner that is over the model view, clear of the bars
+const seen = await pg.evaluate(() => { const r = document.querySelector("#viewport").getBoundingClientRect(); return [r.left + 20, r.top + 90, r.right - 20, r.bottom - 20]; });
+let sg = [1, 1]; for (const q of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { const p = await at(z, q[0], q[1]); if (p[0] > seen[0] && p[1] > seen[1] && p[0] < seen[2] && p[1] < seen[3]) { sg = q; break; } }
+const c0 = await at(z, sg[0], sg[1]), c1 = await at(z, sg[0] * 0.6, sg[1] * 0.6);
+await pg.mouse.move(...c0); await pg.mouse.down(); await pg.mouse.move((c0[0] + c1[0]) / 2, (c0[1] + c1[1]) / 2); await pg.mouse.move(...c1); await pg.mouse.up(); await settle();
+const half = await pg.evaluate(() => window.__sv.asm.doc.planes[1].size);
+check("P3-asm", Math.abs(half / z.half - 0.6) < 0.03, "a corner resizes a plane of the assembly", { was: z.half, half }, await snap(pg, "asm-resized"));
+await pg.keyboard.press("Control+z"); await settle();
+await row("Lid level").click(); await esc(); z = await Z(); s = await S(); const np = s.planes.length;
+const g0 = await at(z, sg[0] * 0.9, sg[1] * 0.9), g1 = await screenOf(pg, z.c.map((v, i) => v + z.x[i] * z.half * 0.9 * sg[0] + z.y[i] * z.half * 0.9 * sg[1] + (i === 2 ? 20 : 0)));
+await pg.keyboard.down("Control"); await pg.mouse.move(...g0); await pg.mouse.down(); for (let k = 1; k <= 8; k++) await pg.mouse.move(g0[0] + (g1[0] - g0[0]) * k / 8, g0[1] + (g1[1] - g0[1]) * k / 8); await pg.mouse.up(); await pg.keyboard.up("Control"); await pg.waitForTimeout(200);
+s = await S(); img = await snap(pg, "asm-pulled"); const pulled = s.draft; await esc(); await settle(); s = await S();
+check("P5-asm", pulled?.refs[0]?.[1] === "@pl:" + s.planes[1].id && Math.abs(pulled.o[2] - s.planes[1].o[2]) > 12 && s.planes.length === np, "Ctrl+drag pulls a plane off it, Esc gives it up", pulled, img);
+
 // ---- section at the plane
 await row("Top (XY)").click({ button: "right" }); await pg.locator("#asm-menu button").filter({ hasText: "Section view here" }).click(); await pg.waitForTimeout(500);
 const cut = await pg.evaluate(() => window.__sv.section.planes.map(p => [p.axis.toArray(), p.offset]));

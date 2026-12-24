@@ -9719,4 +9719,7 @@ export const RU: Record<string, string> = {
   "the plane": "плоскость",
   "click a face, edge, vertex or plane in the view or the tree, then press Enter or ✓": "щёлкните грань, кромку, вершину или плоскость в окне или в дереве, затем нажмите Enter или ✓",
   "{name} (external)": "{name} (внешняя)",
+  "Size to the model": "По размеру модели",
+  "Resize plane": "Изменить размер плоскости",
+  "Or an axis": "Или ось",
 };

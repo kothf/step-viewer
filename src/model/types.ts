@@ -417,10 +417,17 @@ export interface ChamferFeature {
 }
 
 /** Reference plane (FRS FR-REF-002): offset from a plane or face, or at an angle to it about an edge. */
+/** One reference of a plane (FR-REF-002): a plane or flat face, a line, axis, cylinder or round edge, or a point, with its condition. */
+export interface PlaneItem { plane?: PlaneRef; line?: LineRef; point?: VertexRef; how: import("../refPlane").PlaneHow; flip?: boolean }
+
 export interface PlaneFeature {
   id: string; type: "plane"; name: string; suppressed?: boolean;
   base: PlaneRef;
-  mode: "offset" | "angle";
+  /** "refs": placed by `refs` (`base` is not used); a distance or angle among them is `offset` / `angle`. */
+  mode: "offset" | "angle" | "refs";
+  refs?: PlaneItem[];
+  /** Half the side of the square drawn for it (mm), when someone resized it; absent: sized to the model. */
+  size?: number;
   offset: Num;
   angle?: Num;
   /** Angle mode: the straight edge the plane turns about. */

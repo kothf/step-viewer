@@ -1650,7 +1650,7 @@ try {
     await mp.click("#new-part");
     await mp.waitForSelector("#mc-tools:not([hidden])");
     const start = await mp.evaluate(() => ({ tab: document.querySelector("#t-features").getAttribute("aria-selected"), rows: [...document.querySelectorAll("#mc-tree .ft-name")].map(e => e.textContent) }));
-    check(start.tab === "true" && start.rows.join("|") === "Part1|Material <not specified>|Configuration: Default|Equations|Top (XY)|Front (XZ)|Right (YZ)|Origin", `model: New part opens the Features tab with the origin planes (${JSON.stringify(start)})`);
+    check(start.tab === "true" && start.rows.join("|") === "Part1|Material <not specified>|Configuration: Default|Equations|Front (XZ)|Top (XY)|Right (YZ)|Origin", `model: New part opens the Features tab with the origin planes (${JSON.stringify(start)})`);
     // Sketch on Top: corner rectangle from the origin, then 100 × 60 by dimensions (AT-P1-1 style).
     await mp.click('[data-c="sketch"]');
     await mp.click('#mc-pm [data-std="XY"]');
@@ -1913,7 +1913,7 @@ try {
     await idle();
     await mp.waitForTimeout(500);
     const onTop = await mp.evaluate(() => ({ kind: window.__sv.model.mode().kind, plane: window.__sv.model.store.doc.features[0]?.plane, empty: document.querySelector("#mc-empty").hidden }));
-    check(rows0.startsWith("Part1|Material <not specified>|Configuration: Default|Equations|Top (XY)") && onTop.kind === "sketch" && onTop.plane?.std === "XY" && onTop.empty, `model 1.19: an empty part offers the three planes; Top starts a sketch (${rows0}, ${JSON.stringify(onTop)})`);
+    check(rows0.startsWith("Part1|Material <not specified>|Configuration: Default|Equations|Front (XZ)") && onTop.kind === "sketch" && onTop.plane?.std === "XY" && onTop.empty, `model 1.19: an empty part offers the three planes; Top starts a sketch (${rows0}, ${JSON.stringify(onTop)})`);
     // Polygon: six equal sides on a construction circle.
     await mp.keyboard.press("g");
     await click([0, 0]);
@@ -12647,9 +12647,9 @@ try {
       `model 1.486.0: Recognize Features makes a cross hole at 45° through an imported shaft again on a plane at an angle about the Z axis (FR-FT-102, FR-REF-002) (${JSON.stringify({ ag0, ag1, agPlane })})`);
     // The Plane panel shows the axis it turns about.
     await mp.evaluate(() => window.__sv.modeller.editFeature(window.__sv.model.store.doc.features.find(f => f.type === "plane").id));
-    await mp.waitForSelector('#mc-pm select[data-k="about"]', { timeout: 10000 });
-    const agPanel = await mp.evaluate(() => ({ about: document.querySelector('#mc-pm select[data-k="about"]').value, opts: [...document.querySelectorAll('#mc-pm select[data-k="about"] option')].map(o => o.value).join(), edgeBox: !!document.querySelector('#mc-pm [data-k="focus-axis"]') }));
-    check(agPanel.about === "Z" && agPanel.opts === "edge,X,Y,Z" && !agPanel.edgeBox, `model 1.486.0: the Plane panel offers X, Y, Z and edges to turn about, Z picked (FR-REF-002) (${JSON.stringify(agPanel)})`);
+    await mp.waitForSelector('#mc-pm [data-pref="1"]', { timeout: 10000 });
+    const agPanel = await mp.evaluate(() => ({ second: document.querySelector('#mc-pm [data-pref="1"]').textContent, hows: [...document.querySelectorAll('#mc-pm [data-how].on')].map(b => b.dataset.how).join(), deg: document.querySelector('#mc-pm input[data-num="angle"]').value }));
+    check(agPanel.second === "Z axis" && agPanel.hows === "angle,coincident" && agPanel.deg === "45", `model 1.486.0: the Plane panel shows the plane at 45° about the Z axis as two references (FR-REF-002) (${JSON.stringify(agPanel)})`);
     await mp.evaluate(() => window.__sv.modeller.ok());
     await settle();
     // 1.488.0: a cross hole at a compound angle (35° round the shaft, 20° up) comes back on a plane about Z, the
@@ -24814,6 +24814,22 @@ return res.maxDisplacement;`);
     const again = await state();
     check(names.join() === "Front (XZ),Top (XY),Right (YZ),Origin" && lit.includes("Top (XY)") && made.z[0] === 15 && made.undo === 1 && Math.abs(mated.b - 15) < 1e-6 && Math.abs(moved.b - 30) < 1e-6 && Math.abs(again.z[0] - 30) < 1e-6 && Math.abs(again.b - 30) < 1e-6 && !errs.length,
       `assembly planes: Front, Top, Right in the tree, a plane 10 mm off a component's own plane, a mate on it follows it, all kept in the file (${JSON.stringify({ names, lit, made, mated, moved, again, errs })})`);
+    // A part's plane from two references: midway between Front and Right, then three at equal steps off it.
+    await dp.evaluate(() => void window.__sv.modeller.newPart("Two references"));
+    await dp.waitForFunction(() => document.querySelector("#app").classList.contains("model") && document.querySelector("#mc-tree .ft-row"), null, { timeout: 60000 });
+    const quiet = async () => { await dp.waitForTimeout(250); await dp.waitForFunction(() => document.querySelector("#mc-busy").hidden, null, { timeout: 60000 }); };
+    await runCmd(dp, "Plane"); await quiet();
+    await treeClick(dp, '#mc-tree .ft-row[data-id="std:XZ"]'); await treeClick(dp, '#mc-tree .ft-row[data-id="std:YZ"]'); await quiet();
+    await dp.click("#mc-pm .pm-ok"); await quiet();
+    await treeClick(dp, '#mc-tree .ft-row[data-id^="f"]'); await dp.keyboard.press("Escape").catch(() => {});
+    await runCmd(dp, "Plane"); await quiet();
+    if (!(await dp.$('#mc-pm input[data-num="offset"]'))) await treeClick(dp, '#mc-tree .ft-row[data-id^="f"]');
+    await dp.fill('#mc-pm input[data-num="offset"]', "5"); await dp.keyboard.press("Tab"); await quiet();
+    await dp.fill("#mc-pm [data-pcount]", "3"); await dp.keyboard.press("Tab"); await quiet();
+    await dp.click("#mc-pm .pm-ok"); await quiet();
+    const pp = await dp.evaluate(() => { const l = window.__sv.model.last(), fs = window.__sv.model.store.doc.features; return { modes: fs.map(f => f.mode), n: l.frames[fs[0].id].n, bad: l.statuses.filter(s => !s.ok).length, off: fs.slice(1).map(f => f.offset.v) }; });
+    check(pp.modes.join() === "refs,offset,offset,offset" && Math.abs(Math.abs(pp.n[0]) - Math.SQRT1_2) < 1e-9 && pp.off.join() === "5,10,15" && !pp.bad && !errs.length,
+      `part planes: midway between two planes, and three planes at equal steps (${JSON.stringify({ pp, errs })})`);
     await ctx.close();
   }
 } catch (err) {

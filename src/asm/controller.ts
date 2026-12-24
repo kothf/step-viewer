@@ -335,7 +335,7 @@ export class AsmController {
       // With parts on screen the tree is where the standard planes are picked (its rows light them up); three squares over the model hid it.
       wantsPlane: () => !host.viewer.parts.length && (!!this.planes.draft || !!this.placing),
       marks: () => this.planeMarks(), partAt: (x, y) => host.partAt(x, y), shown: comp => this.shownIds.flatMap((x, i) => (x === comp || x.startsWith(`${comp}/`) ? [i] : [])),
-      renderPanel: () => this.renderPanel(), close: () => this.closeTools(),
+      renderPanel: () => this.renderPanel(), close: () => this.closeTools(), free: () => !this.picking && !this.moving, startFrom: r => this.startPlane(undefined, r),
     });
     onViewItems(() => this.planes.draw());
     host.viewer.scene.add(this.explodeLines);
@@ -4522,6 +4522,7 @@ export class AsmController {
       ...(own ? [[t("Edit plane"), () => this.startPlane(own)] as [string, () => void]] : []),
       ...(ref.comp === ASM_HOME ? [[this.planeHidden(id) ? t("Show") : t("Hide"), () => this.togglePlane(id)] as [string, () => void]] : []),
       ...(f ? [[t("Normal to"), () => this.host.normalTo?.(f.n)], [t("Offset plane…"), () => this.startPlane(undefined, ref)], [t("Section view here"), () => this.host.sectionAt?.(f.o, f.n)], [t("New part on this plane"), () => { this.startPlacing(); this.placeOn(ref); }]] as [string, () => void][] : []),
+      ...(own?.size ? [[t("Size to the model"), () => this.change(d => { const p = d.planes?.find(x => x.id === id); if (p) delete p.size; })] as [string, () => void]] : []),
       ...(own ? [[t("Rename"), () => this.renameState(id)], [t("Delete"), () => void this.deletePlane(id)]] as [string, () => void][] : []),
     ];
   }
@@ -4574,7 +4575,7 @@ export class AsmController {
     this.selected = id;
     this.renderTree();
     this.renderBar();
-    const items = this.planeItems(id).filter(([l]) => l !== t("Rename") && l !== t("Delete")).map(([label, run]) => ({ label, run }));
+    const items = this.planeItems(id).filter(([l]) => l !== t("Rename") && l !== t("Delete") && l !== t("Size to the model")).map(([label, run]) => ({ label, run }));
     if (at) { showCtxBar(items, at); return; }
     const row = $("#asm-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`), box = $("#asm-tree").parentElement;
     if (row && box && !this.moving) { const r = row.getBoundingClientRect(); showCtxBar(items, { x: box.getBoundingClientRect().right, y: r.top + r.height / 2 }, true); }
@@ -6055,7 +6056,7 @@ export class AsmController {
     // The assembly's own planes above its components, as in other CAD apps (FR-ASM-044); a hidden one is greyed.
     const eye = (id: string) => { const off = this.planeHidden(id), l = off ? t("Show") : t("Hide"); return `<button class="icon${off ? " off" : ""}" tabindex="-1" data-a="peye" title="${esc(l)}" aria-label="${esc(l)}">${icon(off ? "hide" : "show", 16)}</button>`; };
     const pls = this.planes.placed();
-    html += `<div class="ft-group" role="group">${STD_PLANES.map(([k, , label]) => row(`std:${k}`, icon("plane"), t(label), ` ft-plane${this.planeHidden(`std:${k}`) ? " off" : ""}`, `<span class="ft-tools">${eye(`std:${k}`)}</span>`)).join("")}${row("origin", icon("origin"), t("Origin"), " ft-plane")}</div>`;
+    html += `<div class="ft-group" role="group">${STD_PLANES.map(([k, , label]) => row(`std:${k}`, icon(`plane${k}`), t(label), ` ft-plane${this.planeHidden(`std:${k}`) ? " off" : ""}`, `<span class="ft-tools">${eye(`std:${k}`)}</span>`)).join("")}${row("origin", icon("origin"), t("Origin"), " ft-plane")}</div>`;
     for (const p of doc.planes ?? []) {
       // While the parts are not built yet a face has no place: that is no error.
       const e = this.light || (this.building && !this.geo.size) ? undefined : pls.get(p.id)?.error, msg = e ? t(e.message) : "";
@@ -6086,7 +6087,7 @@ export class AsmController {
       const xt = !xm ? "" : xm.kind === "out" ? t("External references out of context") : xm.kind === "locked" ? t("External references (locked) to {names}", { names: xm.names.join(", ") }) : t("External references to {names}", { names: xm.names.join(", ") });
       const ext = xm ? `<span class="ft-ext" title="${esc(xt)}" role="img" aria-label="${esc(xt)}" translate="no">${xm.kind === "out" ? "->?" : xm.kind === "locked" ? "->*" : "->"}</span>` : "";
       html += row(c.id, icon(sub ? "subasm" : "part"), mark + c.name + pcfg, `${c.hidden || c.suppressed ? " sup" : ""}${this.light ? " ft-light" : ""} ft-comp${sub ? " ft-sub" : ""}${sub && c.flexible ? " ft-flexible" : ""}`, ext + link + flex + rlost + err + tools, twist);
-      if (open) html += `<div class="ft-group" role="group">${componentPlanes(doc, c).map(p => row(`cp:${c.id}|${p.face}`, icon(p.face === "@o:O" ? "origin" : "plane"), p.std ? t(p.label) : p.label, " ft-plane ft-cplane")).join("")}</div>`;
+      if (open) html += `<div class="ft-group" role="group">${componentPlanes(doc, c).map(p => row(`cp:${c.id}|${p.face}`, icon(p.face === "@o:O" ? "origin" : p.face === "@o:XY" ? "planeXY" : p.face === "@o:ZX" ? "planeXZ" : p.face === "@o:YZ" ? "planeYZ" : "plane"), p.std ? t(p.label) : p.label, " ft-plane ft-cplane")).join("")}</div>`;
       if (sub) {
         const kids = (this.expanded?.doc.components ?? []).filter(k => k.id.startsWith(`${c.id}/`) && !k.id.slice(c.id.length + 1).includes("/"));
         if (kids.length) html += `<div class="ft-group" role="group">${kids.map(k => row(k.id, icon("part"), k.name, " ft-inst")).join("")}</div>`;
