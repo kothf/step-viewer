@@ -10778,7 +10778,7 @@ try {
     await mp.evaluate(() => window.__sv.asm.undo());
     await shown(2);
     await mp.waitForFunction(id => { const a = window.__sv.asm, i = a.shownIds.indexOf(id), d = window.__sv.viewer.parts[i]?.data; return d && Math.abs(d.bboxMax[2] - d.bboxMin[2] - 10) < 1e-3; }, boxId, { timeout: 60000 });
-    // 1.1034: the part has a tab of its own beside the assembly's, and the assembly's Undo reaches it.
+    // 1.1035: the part has a tab of its own beside the assembly's, and the assembly's Undo reaches it.
     const sep = await mp.evaluate(() => [...document.querySelectorAll("#doc-tabs [data-dt]")].map(b => b.title));
     await mp.locator('#doc-tabs .dt:not(.on) [data-dt][title*="opened from"]').first().click();
     await mp.waitForFunction(() => document.querySelector("#app").classList.contains("model") && document.querySelector("#mc-ret"));
@@ -10788,7 +10788,7 @@ try {
     await shown(2);
     const redo = await mp.evaluate(() => window.__sv.asm.redoStack.length);
     check(sep.length === own.tabs && sep.some(x => /^Assembly: /.test(x)) && sep.some(x => /^Part: .*opened from /.test(x)) && own.depth === 10 && redo === 1,
-      `asm 1.1034: Open part keeps the assembly's tab and gives the part its own; Undo in the assembly shows in the part's tab (FR-ASM-007, FR-DOC-003) (${JSON.stringify({ sep, own, redo })})`);
+      `asm 1.1035: Open part keeps the assembly's tab and gives the part its own; Undo in the assembly shows in the part's tab (FR-ASM-007, FR-DOC-003) (${JSON.stringify({ sep, own, redo })})`);
     check(lim.adv && lim.max === "25" && lim.sym === false && /^LimitDistance1 /.test(mated.row) && Math.abs(mated.z - 13) < 1e-3
       && st2.rows.join() === "Default,Display State 2" && st2.on === "Display State 2" && st2.op === 0.35 && st2.tr === true
       && !st1.hid && st1.op === 1 && st1.vop === 1 && st1.on === "Default"
@@ -24495,7 +24495,7 @@ return res.maxDisplacement;`);
     await cp.click('#asm-quick [data-ac="undo"]');
     await cp.waitForFunction(() => window.__sv.viewer.parts[1].material.color.getHexString() === "339933", null, { timeout: 30000 }).catch(() => {});
     const back = await look();
-    // the part's body, feature and face colours show on its components; the coloured component covers them (1.1034.0)
+    // the part's body, feature and face colours show on its components; the coloured component covers them (1.1035.0)
     const looks = await cp.evaluate(async () => {
       const a = window.__sv.asm, key = a.doc.components[0].part, feats = a.doc.parts[key].doc.features;
       const ex = feats.find(f => f.type === "extrude").id;
@@ -24505,7 +24505,7 @@ return res.maxDisplacement;`);
     await cp.waitForFunction(() => window.__sv.viewer.parts[1].data.colors, null, { timeout: 60000 }).catch(() => {});
     const faces = await cp.evaluate(() => window.__sv.viewer.parts.slice(0, 2).map(p => p.data.colors && p.data.faces.map(f => [...p.data.colors.slice(3 * p.data.index[3 * f.triStart], 3 * p.data.index[3 * f.triStart] + 3)].join(","))));
     check(!!looks && faces[0] === null && faces[1]?.length === 6 && faces[1].filter(c => c === "1,0,0").length === 5 && faces[1].filter(c => c === "0,0,1").length === 1,
-      `asm 1.1034: a part's body and face colours show on its components, a component's own colour covers them (${JSON.stringify(faces)})`);
+      `asm 1.1035: a part's body and face colours show on its components, a component's own colour covers them (${JSON.stringify(faces)})`);
     await cp.click('#asm-quick [data-ac="undo"]');
     await cp.waitForFunction(() => !window.__sv.viewer.parts[1].data.colors, null, { timeout: 60000 }).catch(() => {});
     // opened lightweight, the component is drawn in its own colour from the meshes kept in the file

@@ -5,6 +5,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1035.0] - 2026-12-24
+
+### Added
+
+- Select other…: right-click a face or an edge to pick one hidden behind it, as in other CAD apps. The list shows every face and edge under the cursor, front to back, and the row you point at lights up through the model. It works while measuring, inside commands (Fillet, Shell, Sketch, Convert entities and the rest), in assemblies, in the Mate panel and other assembly commands that pick in the view, on the parts around a part edited in context, and on STEP files.
+- Alt+click for the face behind works inside part commands too; again at the same spot it takes the next one instead.
+- A right-click while an assembly command picks in the view offers OK and Cancel, as in parts.
+- A click on a component in an assembly, in the view or the tree, brings up a small toolbar beside it, as in other CAD apps: Open first, then Edit in context, hide, transparency, suppress, fix, View mates and colour. The right-click menu has the same icons on top and is shorter for it.
+- Open works on sub-assemblies too. For a part inside a sub-assembly, the arrow beside Open lists the part and the sub-assemblies around it.
+- Assemblies show the colours given to a part's bodies, features and faces, also in sub-assemblies, patterns, mirrored parts and lightweight assemblies. A component's own colour covers them; Reset colour brings them back.
+- Installed Linux app: every file format the app works with has its own icon now, not only parts, assemblies and drawings: STEP, STL, IGES, BREP, OBJ, 3MF, glTF, SLDPRT, SLDASM, Gerber, drill files, DXF, DWG and VTU, each with its name on a band, and the app's simulation results, plugins and sketch blocks. In small sizes the band is left out.
+- Installed Linux app: the file manager offers MöbiusCAD for all the formats it opens (OBJ, 3MF, glTF, SLDPRT, SLDASM, Gerber, drill files, VTU, simulation results and plugins too).
+
+### Changed
+
+- Open part, Edit in context and New part open the part in its own document tab; the assembly stays in its tab. Several parts and sub-assemblies of one assembly can be open together. Showing the assembly takes in the changes as one undo step, and the part stays open.
+- Embed in the assembly is now Make virtual (store in assembly), as in other CAD apps, and sits with Link to file and Update links under Part file in the right-click menu; the tree marks such a component “virtual”. Keep in its own file turns it back.
+- What the assembly changes in a part (its material, an undo, a newer file) shows in the part's tab.
+- Closing a part or sub-assembly opened from an assembly asks nothing: the assembly keeps the changes, and saving it writes them to the files.
+- Edit in context shows the assembly as it is now each time the part's tab is opened.
+- Save all writes an assembly before its parts, so files the assembly wrote are not written twice.
+
+### Fixed
+
+- A component made virtual stays in the assembly. Before, the next Save wrote it to a file and linked it again.
+- A STEP file opened together with a part or drawing gets its tab. Before, only the part opened.
+- The first items of a long component menu, Open part among them, were hidden under the header.
+- An assembly no longer reports a sub-assembly as changed in its file when only the parts' fingerprints inside it moved on.
+- The tab on screen scrolls into sight when many documents are open, and screen readers hear which tabs have unsaved changes.
+- A colour picked for a face, feature or body is drawn as picked. It was too pale before, and the rest of the part turned paler with it.
+
 ## [1.1034.0] - 2026-12-23
 
 ### Fixed
@@ -7480,7 +7511,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1033.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1035.0...HEAD
+[1.1035.0]: https://github.com/kothf/step-viewer/compare/v1.1034.0...v1.1035.0
 [1.1034.0]: https://github.com/kothf/step-viewer/compare/v1.1033.0...v1.1034.0
 [1.1033.0]: https://github.com/kothf/step-viewer/compare/v1.1032.0...v1.1033.0
 [1.1032.0]: https://github.com/kothf/step-viewer/compare/v1.1031.0...v1.1032.0

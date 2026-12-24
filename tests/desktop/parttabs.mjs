@@ -1,4 +1,4 @@
-// Open part and Open sub-assembly in tabs of their own (1.1034.0) in the installed app: real clicks and keys, real
+// Open part and Open sub-assembly in tabs of their own (1.1035.0) in the installed app: real clicks and keys, real
 // files. DIR = a folder made by tests/fixtures/desktop-machine.ts. Run under tests/desktop/rig.sh.
 import fs from "node:fs";
 import { App, sleep, page, pointer, shot, row, report, key } from "./lib.mjs";
