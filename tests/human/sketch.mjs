@@ -100,8 +100,8 @@ s = await sk();
 const dim1 = s.dims.at(-1);
 check("dim", s.dims.length === 1 && Math.abs(dim1?.v - 120) < 1e-6, "dimension placed and set to 120 in the Modify box", { dims: s.dims, box: !!box });
 // The bottom side is the same length: dimensioning it too over-defines, the app asks to make it driven.
-await clickAt(pg, await P(0, -25));
-const bot = await P(0, -25);
+await clickAt(pg, await P(0, -30));
+const bot = await P(0, -30);
 await clickAt(pg, [bot[0], bot[1] + 60]);
 await pg.waitForTimeout(400);
 const asked = await pg.$("dialog.choose-dlg[open]");

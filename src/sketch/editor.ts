@@ -211,7 +211,7 @@ export class SketchEditor {
     /** Line tool (FR-SK-011): the next click makes a tangent arc; `prev` = the chain's last curve; `back` = 0 just clicked, 1 moved away, 2 came back to the end point. */
     arc?: boolean; prev?: string; back?: 0 | 1 | 2 } = { pts: [], ids: [], cursor: null, snap: null };
   /** `side`: where a circle/arc was Shift+clicked, so the distance takes its near or far side (FR-SK-060). */
-  private dimDraft: { picks: Hit[]; dim: SkDim | null; lock?: boolean; side?: Map<string, V2> } = { picks: [], dim: null };
+  private dimDraft: { picks: Hit[]; dim: SkDim | null; lock?: boolean; pre?: boolean; side?: Map<string, V2> } = { picks: [], dim: null };
   /** Dimension drag (FR-SK-067): the round handle on a selected driving dimension and its drag. */
   private grip: HTMLButtonElement | null = null;
   /** The arrow flip dot of the selected dimension (FR-SK-068). */
@@ -372,6 +372,7 @@ export class SketchEditor {
       if (!pick.length || pick.length > 2 || pick.length !== this.selection.size || (pick.length === 1 && (pick[0].id === ORIGIN || pick[0].e!.t === "point"))) return false;
       this.setTool(tool, true);
       this.dimDraft.picks = pick.map(x => ({ id: x.id, kind: (x.id === ORIGIN ? "origin" : x.e!.t) as Hit["kind"], d: 0 }));
+      this.dimDraft.pre = true;
       this.dimFromPicks((this.lastEv && this.uv(this.lastEv)) || this.centreOf(pick[0].id));
       this.statusHint();
       return true;
@@ -2220,6 +2221,8 @@ export class SketchEditor {
 
   private dimClick(p: V2, e: PointerEvent) {
     const dd = this.dimDraft;
+    // Selected before the command and clicked again now: that is the pick, not the place for the value.
+    if (dd.pre) { dd.pre = false; const h0 = this.hits(p)[0]; if (dd.dim && h0 && dd.picks.some(x => x.id === h0.id)) { this.placeDimDraft(p); this.render(); return; } }
     // With one item picked, a click on another item (in the sketch or on the model) dimensions the pair.
     // Smart Dimension takes a model edge whole, as a CAD app does: its midpoint is not offered.
     const modelPick = () => { const ms = this.modelSnapAt(p, false); return ms?.at === "mid" ? { ...ms, p, at: "on" as const } : ms; };

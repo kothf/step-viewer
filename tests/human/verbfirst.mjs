@@ -1,6 +1,6 @@
 // The command first, then the picks, and the other way round, in a sketch (Andrey 2026-12-24: "can it be vise versa
 // also?" and "find similar small things that can frustrate"). A sketch on Top: a vertical construction line at x = 0 and
-// a circle at (20, 0). Rows VF-1..9.
+// a circle at (20, 0). Rows VF-0..9.
 import { open, snap, check, finish, clickAt, screenOf, cmd, idle } from "./lib.mjs";
 const { browser, pg } = await open("verbfirst");
 const wait = ms => pg.waitForTimeout(ms);
@@ -71,4 +71,11 @@ const e = await st(), i9 = await snap(pg, "dim");
 await click(35, 15); await pg.keyboard.press("Enter"); await wait(300);
 const e1 = await st();
 check("VF-8", e.dim === "diameter" && e1.dims === 1, "the circle selected first, then Dimension: its diameter follows the cursor and one click places it", { e, e1 }, i9);
+// Selected, D, then the same circle clicked again: still one pick, the next click places the value.
+await undo(); await pg.keyboard.press("Escape"); await pg.keyboard.press("Escape"); await wait(200);
+await click(26, 5); await cmd(pg, "Smart dimension"); await click(26, 5);
+const g = await st();
+await click(35, 15); await pg.keyboard.press("Enter"); await wait(300);
+const g1 = await st();
+check("VF-9", g.dims === 0 && g.dim === "diameter" && g1.dims === 1, "clicking the selected item again does not place the dimension on it", { g, g1 });
 await finish(browser, pg);
