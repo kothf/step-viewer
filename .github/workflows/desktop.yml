@@ -144,8 +144,10 @@ jobs:
           echo "mobiuscad still running after 20 s"
           test -x /usr/lib/mobiuscad/mobiuscad-import
           # a file of each kind gets its own icon: the type is known, names our icon, and the icon is in the shared folders
-          for k in part:prt assembly:asm drawing:drw; do
-            t=application-x-mobiuscad-${k%%:*}; f=/tmp/check.mcad${k##*:}; echo x > "$f"
+          for k in part:mcadprt assembly:mcadasm drawing:mcaddrw results:mcadres plugin:mcadplugin block:mcadblk \
+              step:step step:stp stl:stl iges:iges iges:igs brep:brep obj:obj 3mf:3mf gltf:glb gltf:gltf sldprt:sldprt sldasm:sldasm \
+              gerber:gtl gerber:gko drill:drl dxf:dxf dwg:dwg vtu:vtu; do
+            t=application-x-mobiuscad-${k%%:*}; f=/tmp/check.${k##*:}; echo x > "$f"
             test -s /usr/share/icons/hicolor/scalable/mimetypes/$t.svg
             for s in 16 22 24 32 48 64 128 256; do test -s /usr/share/icons/hicolor/${s}x$s/mimetypes/$t.png; done
             gio info -a standard::icon "$f" | tee /dev/stderr | grep -q "$t"
