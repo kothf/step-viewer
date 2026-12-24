@@ -14,7 +14,7 @@ import { Modeller, type ModelMesh, type Named } from "./model";
 import { Assembler } from "./assembly";
 import { shapeBin } from "./drawing";
 import type { AsmDoc } from "../asm/types";
-import { faceLooks, hasLooks, lookColors } from "../model/looks";
+import { faceLooks, hasLooks, lookColors, paintLooks } from "../model/looks";
 import { analyzeMesh } from "../topology";
 import { applyPatch, probe } from "./patch";
 import { transformPart } from "../asm/light";
@@ -197,7 +197,7 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
         // Body, feature and face colours (gap list M2).
         if (hasLooks(r.doc)) {
           const keys: string[] = split ? vis.flatMap(b => b.part.faces.map(() => b.key)) : [];
-          data.colors = lookColors(data, faceLooks(r.doc, shown.names, i => keys[i]), r.color);
+          paintLooks(data, faceLooks(r.doc, shown.names, i => keys[i]), r.color);
         }
         kernel.meshes = [{ shape: shown.shape, faces: shown.faces, name: r.doc.name, color: r.color, solid: true }];
         applyPatch(data, kernel.exact(0, probe(data)));
@@ -307,10 +307,11 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
         data.color = color;
         // The part's body, feature and face colours; a colour given to the component covers them all.
         const pd = r.doc.parts[p.part].doc, looks = assembler.looks(p.part, r.doc, p.body.names);
-        const colors = looks && lookColors(data, looks, (pd.color ?? [0.72, 0.74, 0.78]) as [number, number, number]);
-        data.colors = comp.color ? null : colors;
+        const plain = (pd.color ?? [0.72, 0.74, 0.78]) as [number, number, number];
+        const partColors = looks && comp.color ? lookColors(data, looks, plain) : null;
+        if (looks && !comp.color) paintLooks(data, looks, plain);
         const own = assembler.ownBodies(p.part, r.doc, p.src);
-        parts.push({ id: p.id, data, faces: p.body.names, ...(comp.color && colors ? { partColors: colors } : {}), ...(own ? { bodies: moveBodies(own, p.tf) } : {}) });
+        parts.push({ id: p.id, data, faces: p.body.names, ...(partColors ? { partColors } : {}), ...(own ? { bodies: moveBodies(own, p.tf) } : {}) });
       }
       const t3 = performance.now(), props = assembler.props(placed), t4 = performance.now();
       const steps = { adopt: Math.round(t1 - t0), evaluate: Math.round(t2 - t1), parts: Math.round(t3 - t2), props: Math.round(t4 - t3) };
