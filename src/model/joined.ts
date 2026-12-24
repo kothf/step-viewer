@@ -5,6 +5,7 @@ import type { AsmDoc } from "../asm/types";
 import type { DrawingDoc } from "../drawing/types";
 import type { EdgeRef, FaceRef, PartDoc } from "./types";
 import type { Rebuild } from "./kernelClient";
+import { fixRefsIn } from "./refFix";
 
 export type JoinMap = Record<string, string>;
 
@@ -103,10 +104,40 @@ export function mayJoin(doc: PartDoc, a: Rebuild, b: Rebuild): boolean {
   return (doc.mateRefs ?? []).every(r => r.faces.every(n => refAfter(n, m) !== null));
 }
 
-/** Turns the part to its joined faces (in place); its mate references follow. */
-export function joinPart(doc: PartDoc, m: JoinMap) {
+/** Turns the part to its joined faces (in place); its mate references follow. `after` = the features to join after (`PartDoc.joinAfter`). */
+export function joinPart(doc: PartDoc, m: JoinMap, after?: string[]) {
   doc.joinFaces = m;
+  if (after) doc.joinAfter = after;
   for (const r of doc.mateRefs ?? []) r.faces = [...new Set(r.faces.map(n => refAfter(n, m) ?? n))];
+}
+
+const MERGING = new Set(["extrude", "revolve", "sweep", "loft", "rib", "mirror", "lpattern", "cpattern", "spattern"]);
+
+/** Whether a part comes from before face naming 4 and may have seams to join. Rolled back, not everything is built; other configurations could come out differently. */
+export function canJoin(doc: PartDoc): boolean {
+  return (doc.naming ?? 0) < 4 && doc.joinFaces === undefined && doc.rollback == null && (doc.configs?.length ?? 0) <= 1
+    && doc.features.filter(f => MERGING.has(f.type) && !f.suppressed).length >= 2;
+}
+
+/**
+ * An older part with its flush faces joined, or null when it must keep its seams. First as a new part is built, joining
+ * after each feature. Where that changes a feature (a sketch on an edge that would run on), the features keep their
+ * seams and the finished body is joined (`joinAfter`; with `late` only that is tried). `build` evaluates a document;
+ * `doc` is left as it is.
+ */
+export function joinOlder(doc: PartDoc, build: (d: PartDoc) => Rebuild, late = false): PartDoc | null {
+  if (!canJoin(doc)) return null;
+  const shown = build(doc);
+  const all = doc.features.map(f => f.id);
+  for (const after of late ? [all] : [undefined, all]) {
+    const r = build({ ...doc, joinFaces: {}, ...(after ? { joinAfter: after } : {}) });
+    if (!mayJoin(doc, shown, r)) continue;
+    const out = structuredClone(doc);
+    for (const f of out.features) fixRefsIn(f, r.refs?.[f.id] ?? []);
+    joinPart(out, r.joins!, after);
+    return out;
+  }
+  return null;
 }
 
 /** The part a component id leads to, through sub-assemblies and pattern instances (`<pattern>~<seed>~<k>`). */
@@ -151,7 +182,8 @@ export function settleJoins(before: AsmDoc, next: AsmDoc) {
         if (r === null) keep.add(hit.p); else if (write) o[k] = r;
       }
       const on = of((o.ctx as { comp?: string } | undefined)?.comp);
-      if (on && Array.isArray(o.faces)) {
+      // Joined after its last feature, a part still knows its edges as they were (`Modeller.oldEdges`): converted ones stay.
+      if (on && Array.isArray(o.faces) && !on.p.joinAfter) {
         const r = keyAfter(o.faces as string[], on.m);
         if (!r) keep.add(on.p); else if (write) o.faces = r;
       }

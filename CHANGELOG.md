@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1037.0] - 2026-12-24
+
+### Fixed
+
+- Parts drawn before 1.1029.0 also lose the seams between flush faces when their own sketches rest on edges beside a seam, or when another part of the assembly follows one of those edges. Before, such a part kept all its seams. Its features stay exactly as they were, and features added later see one face.
+- An assembly joins the flush faces of its older parts when it opens, without opening each part.
+
 ## [1.1036.0] - 2026-12-24
 
 ### Changed
@@ -7520,7 +7527,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1036.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1037.0...HEAD
+[1.1037.0]: https://github.com/kothf/step-viewer/compare/v1.1036.0...v1.1037.0
 [1.1036.0]: https://github.com/kothf/step-viewer/compare/v1.1035.0...v1.1036.0
 [1.1035.0]: https://github.com/kothf/step-viewer/compare/v1.1034.0...v1.1035.0
 [1.1034.0]: https://github.com/kothf/step-viewer/compare/v1.1033.0...v1.1034.0

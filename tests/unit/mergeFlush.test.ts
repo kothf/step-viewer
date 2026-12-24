@@ -2,9 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Modeller } from "../../src/kernel/model";
 import type { Feature, PartDoc, SketchFeature, SkEnt } from "../../src/model/types";
+import { findCtxEdge } from "../../src/model/context";
+import type { V3 } from "../../src/model/types";
 import type { AsmDoc } from "../../src/asm/types";
 import type { DimAnnot, DrawingDoc, GeoRef } from "../../src/drawing/types";
-import { joinPart, mayJoin, refAfter, seamed, settleDrawing, settleJoins } from "../../src/model/joined";
+import { joinOlder, joinPart, mayJoin, refAfter, seamed, settleDrawing, settleJoins } from "../../src/model/joined";
 import { fixRefsIn } from "../../src/model/refFix";
 import type { Rebuild } from "../../src/model/kernelClient";
 import { topology } from "../../src/kernel/drawing";
@@ -97,11 +99,8 @@ function built(m: Modeller, d: PartDoc): Rebuild {
 }
 /** What opening the part does: the document with its flush faces joined, or null when it keeps its seams. */
 function opened(m: Modeller, d: PartDoc): PartDoc | null {
-  const a = built(m, d), b = built(m, { ...d, joinFaces: {} });
-  if (!mayJoin(d, a, b)) return null;
-  const out = structuredClone(d);
-  for (const f of out.features) fixRefsIn(f, b.refs?.[f.id] ?? []);
-  joinPart(out, b.joins!);
+  const a = built(m, d), out = joinOlder(d, x => built(m, x));
+  if (!out) return null;
   const again = built(m, out);
   for (const f of structuredClone(out.features)) assert.equal(fixRefsIn(f, (again.refs?.[f.id] ?? []).filter(x => x.found)), 0, "nothing is left to find again");
   assert.ok(Math.abs(again.props!.volume - a.props!.volume) < 1e-6 * a.props!.volume);
@@ -126,11 +125,20 @@ test("opening an older part joins its flush faces when nothing else changes, and
     assert.equal(built(m, got).joins!["f2:end"], "f1:end", what);
     assert.ok(!JSON.stringify([got.features, got.mateRefs]).includes('"f2:end"'), `${what}: the old name is gone`);
   }
-  const no: [string, PartDoc][] = [
+  // Joining after each feature would change these: they keep their seams while they are built, and the finished body is joined.
+  const late: [string, PartDoc][] = [
     ["a fillet that grows along the bar only", old([{ id: "r1", type: "fillet", name: "Fillet1", variable: true, radius: { v: 2 }, edges: [{ faces: ["f2:end", "f2:side:s2l1"], hint: [110, 0, 20], r: 2, r2: 5, at: [100, 0, 20] }] } as unknown as Feature])],
     ["a shell open at the bar only", old([{ id: "sh", type: "shell", name: "Shell1", faces: [{ name: "f2:end" }], thickness: { v: 2 } } as Feature])],
     ["a parting line on the seam", old([{ id: "dr", type: "draft", name: "Draft1", kind: "parting", plane: { std: "YZ" }, faces: [], parting: [{ faces: ["f1:side:s1l1", "f2:side:s2l1"], hint: [100, 0, 10] }], angle: { v: 0.05 } } as unknown as Feature])],
     ["a sketch line on the seam", old([{ id: "s4", type: "sketch", name: "s4", plane: { face: { name: "f1:end" } }, dims: [], ents: [{ id: "a", t: "point", x: 100, y: 0 }, { id: "b", t: "point", x: 100, y: 60 }, { id: "l", t: "line", a: "a", b: "b" }], rels: [{ id: "k", t: "fix", e: ["l"], ext: { faces: ["f1:end", "f2:end"], hint: [100, 30, 20] } }] } as unknown as Feature])],
+  ];
+  for (const [what, d] of late) {
+    const got = opened(m, d);
+    assert.deepEqual(got?.joinAfter, d.features.map(f => f.id), what);
+    const names = (v: unknown) => JSON.stringify(v, (k, x) => (k === "g" || k === "hint" ? undefined : x));
+    assert.equal(names(got!.features), names(d.features), `${what}: the features are as they were`);
+  }
+  const no: [string, PartDoc][] = [
     ["a face colour on the bar", old([], { faceColors: { "f2:end": "#ff0000" } } as Partial<PartDoc>)],
     ["a load on the frame's face", old([], { studies: [{ id: "st", loads: [{ id: "l1", type: "pressure", faces: [{ name: "f1:end" }] }] }] } as unknown as Partial<PartDoc>)],
   ];
@@ -198,4 +206,58 @@ test("a drawing takes a part that was joined: annotations keep their edges, on a
     assert.ok(e, `${each.k} found`);
     assert.ok(e.m.every((v, k) => Math.abs(v - each.m[k]) < 1e-6), `${each.k}: the same edge, ${e.k}`);
   }
+});
+
+test("a frame sketched on its own edges joins after its last feature, and features added later see one face", async () => {
+  // The order of a real part: a plate, two posts beside it with a sketch on the posts' edges, then a bar between them.
+  const P = (id: string, x: number, y: number): SkEnt => ({ id, t: "point", x, y });
+  const edge = (id: string, e: string, faces: string[], hint: number[]) => ({ id, t: "fix", e: [e], ext: { faces, hint } });
+  const L = (id: string, a: string, b: string, cons = false): SkEnt => ({ id, t: "line", a, b, ...(cons ? { cons: true } : {}) } as SkEnt);
+  // On the left post's top edge (x 0..15): half of it is the lip's width, held by a midpoint.
+  const lip = { id: "s3", type: "sketch", name: "s3", plane: { face: { name: "f2:end" } }, dims: [],
+    ents: [P("a", 0, 60), P("b", 15, 60), L("e", "a", "b", true), P("m", 7.5, 60), P("n", 7.5, 0), P("o", 0, 0), L("l1", "a", "m"), L("l2", "m", "n"), L("l3", "n", "o"), L("l4", "o", "a")],
+    rels: [edge("k", "e", ["f2:end", "f2:side:s2l3"], [7.5, 60, 10]), { id: "h", t: "midpoint", e: ["m", "e"] }, { id: "v", t: "vertical", e: ["l2"] }, { id: "w", t: "horizontal", e: ["l3"] }, { id: "x", t: "vertical", e: ["l4"] }, { id: "y", t: "fix", e: ["o"] }] } as unknown as Feature;
+  const old = doc([rect("s1", 55, 30, 80, 60), ext("f1", "s1", 10), rect("s2", 7.5, 30, 15, 60), ext("f2", "s2", 10), lip, ext("f3", "s3", 10), rect("s4", 47.5, 5, 95, 10), { ...ext("f4", "s4", 5), } as Feature], 3);
+  const m = new Modeller(await occ());
+  const was = built(m, old), n = m.evaluate(old).body!.faces.length;
+  assert.ok(was.statuses.every(x => x.ok), JSON.stringify(was.statuses));
+  const early = built(m, { ...old, joinFaces: {} });
+  assert.equal(mayJoin(old, was, early), false, "joining after each feature moves the lip's sketch");
+  const got = opened(m, old)!;
+  assert.ok(got.joinAfter, "joined after the last feature");
+  const b = m.evaluate(got).body!;
+  // L-shaped front and back, one bottom, top, left, right, and the lip's step.
+  assert.equal(b.faces.length, 8, `${n} faces before, now ${b.names.join(", ")}`);
+  // A fillet added now runs along the whole joined edge.
+  const more: PartDoc = { ...got, features: [...got.features, { id: "r9", type: "fillet", name: "Fillet9", radius: { v: 1 }, edges: [{ faces: ["f1:side:s1l3", "f1:start"], hint: [47.5, 60, 0] }] } as unknown as Feature] };
+  const v0 = m.volume(b.shape), r = m.evaluate(more);
+  assert.ok(r.statuses.every(x => x.ok), JSON.stringify(r.statuses));
+  assert.ok(Math.abs(v0 - m.volume(r.body!.shape) - (1 - Math.PI / 4) * 95) < 1e-3, `${v0 - m.volume(r.body!.shape)}`);
+  // The last older feature gone: joined after the one before it.
+  const less = m.evaluate({ ...got, features: got.features.slice(0, -2) }).body!;
+  assert.equal(less.faces.length, 8, less.names.join(", "));
+});
+
+test("an assembly keeps following an edge converted from an older part's seam", async () => {
+  const m = new Modeller(await occ());
+  const bar = { ...doc(frameAndBar(), 3), id: "bar", name: "bar" };
+  const late = joinOlder(bar, d => built(m, d), true)!;
+  assert.ok(late.joinAfter);
+  // The bar's top edge ends at the seam before joining and the seam itself is gone after it: both are still known.
+  const old = m.evaluate(late).oldEdges;
+  const edge = (faces: string[], hint: V3) => findCtxEdge(old, { faces: faces as [string, string], hint });
+  const top = edge(["f2:end", "f2:side:s2l3"], [110, 60, 20])!, seam = edge(["f1:end", "f2:end"], [100, 30, 20])!;
+  assert.deepEqual([top.geo.start[0], top.geo.end[0]].map(Math.round).sort((a, b) => a - b), [100, 120]);
+  assert.deepEqual([seam.geo.start[1], seam.geo.end[1]].map(Math.round).sort((a, b) => a - b), [0, 60]);
+  assert.equal(m.evaluate(late).oldEdges.length, old.length, "from the cache too");
+  // Settling leaves such a reference as it is and takes the joined part; joined after each feature the seam would be lost.
+  const cover: PartDoc = doc([{ id: "c1", type: "sketch", name: "c1", plane: { std: "XY" }, dims: [], ents: [], rels: [{ id: "k", t: "fix", e: ["l"], ext: { faces: ["f1:end", "f2:end"], hint: [100, 30, 20], ctx: { comp: "A", host: "B", label: "bar<1>", geo: seam.geo } } }] } as unknown as Feature], 4);
+  const asm = (d: PartDoc) => ({ components: [{ id: "A", part: "pa" }, { id: "B", part: "pb" }], parts: { pa: { name: "bar", doc: d }, pb: { name: "cover", doc: cover } }, mates: [] }) as unknown as AsmDoc;
+  const next = structuredClone(asm(late));
+  settleJoins(asm(bar), next);
+  assert.ok(next.parts.pa.doc.joinFaces);
+  assert.deepEqual(next.parts.pb.doc, cover);
+  const early = structuredClone(asm(joinOlder(bar, d => built(m, d))!));
+  settleJoins(asm(bar), early);
+  assert.equal(early.parts.pa.doc.joinFaces, false);
 });
