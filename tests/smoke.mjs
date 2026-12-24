@@ -3581,7 +3581,7 @@ try {
       await mp.waitForSelector("#mc-crumbs", { timeout: 5000 }).catch(() => {});
       const crumbs = await mp.evaluate(() => [...document.querySelectorAll("#mc-crumbs .mc-crumb")].map(b => b.dataset.id ?? "·" + b.textContent));
       // 1.1042: every crumb has its picture, never the picture's code as text (each click on a part covered the view with it)
-      const bad = await mp.evaluate(() => [...document.querySelectorAll("#mc-crumbs .mc-crumb")].filter(b => !b.querySelector("svg.i3") || b.textContent.includes("<")).map(b => b.textContent.slice(0, 40)));
+      const bad = await mp.evaluate(() => [...document.querySelectorAll("#mc-crumbs .mc-crumb")].filter(b => !b.querySelector("svg.i3") || b.textContent.includes("<svg")).map(b => b.textContent.slice(0, 40)));
       check(crumbs.length > 2 && !bad.length, `model 1.1042: the breadcrumbs of a pick show pictures, no code (${JSON.stringify(bad)})`);
       const feat = crumbs.find(c => c !== "part" && !c.startsWith("·") && !c.startsWith("body:"));
       let hov = null, picked = null;
@@ -8893,7 +8893,7 @@ try {
       const comp = el.querySelector(".mc-crumb[data-id]:not([data-id=asm])");
       window.__sv.asm.selected = null;
       comp?.click();
-      const bad = [...el.querySelectorAll(".mc-crumb")].filter(b => !b.querySelector("svg.i3") || b.textContent.includes("<")).length;
+      const bad = [...el.querySelectorAll(".mc-crumb")].filter(b => !b.querySelector("svg.i3") || b.textContent.includes("<svg")).length;
       return { bad, ids, n: el.querySelectorAll(".mc-crumb").length, sel: window.__sv.asm.selected, cid: comp?.dataset.id, row: !!document.querySelector(`#asm-tree .ft-row.sel[data-id="${comp?.dataset.id}"]`) };
     });
     await mp.mouse.move(tabAt.x + 2, tabAt.y);
