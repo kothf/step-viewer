@@ -12,7 +12,7 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import type { Viewer } from "../viewer/Viewer";
 import type { ArcCond, EdgeRef, Frame, RelKind, SkDim, SkEnt, SketchFeature, SketchPicture, SkRel, TextFont, TextOutline, V2, V3 } from "../model/types";
-import { edgeLine, extPoints, followExt, piercePoint, projectEdge, type ExtGeo, type ExtPoint, type ModelEdge } from "./external";
+import { edgeLine, extPoints, followExt, geoKey, piercePoint, projectEdge, type ExtGeo, type ExtPoint, type ModelEdge } from "./external";
 import { SNAP_FILTERS } from "../tools/Snapper";
 import { extPoly, pickedEdges, type ConvItem } from "./convert";
 import { renameIn } from "../model/params";
@@ -109,6 +109,8 @@ export interface SketchHost {
 export type { ModelEdge };
 
 const SNAP_PX = 9;
+/** How near a model edge or point a Select click must be to mean it and not the face, screen pixels. */
+const PICK_PX = 6;
 /** Pixels within which the cursor lines up with a point's x or y (FR-SK-042). */
 const ALIGN_PX = 6;
 /** A dragged dimension value snaps to its default place by the arrows within this many pixels. */
@@ -164,6 +166,16 @@ export class SketchEditor {
   offsetLink = true;
   /** Offset preview under the cursor (polylines in sketch coordinates). */
   private offsetPreview: V2[][] = [];
+  /**
+   * Model faces and edges picked with Select before a command (a CAD app's preselection): Convert Entities converts
+   * them at once and Intersection curve cuts the picked faces. `faces` keeps each face pick's triangles.
+   */
+  modelPicks: ConvItem[] = [];
+  private pickFaces = new Map<string, NonNullable<ReturnType<NonNullable<SketchHost["modelFace"]>>>>();
+  /** Offset with one curve selected first: the curve offset to the cursor's side, wherever the cursor is. */
+  private offsetSeed: string | null = null;
+  /** Commands applied to several preselected items at once: one undo step, its label kept here. */
+  private batched: string | null | undefined = undefined;
   selection = new Set<string>();
   /** Free-motion arrows drawn for the selection (FR-SLV-010); read by the tests. */
   freeArrows = 0;
@@ -298,9 +310,14 @@ export class SketchEditor {
     for (const id of [...this.selection]) if (!this.has(id)) this.selection.delete(id);
     this.info = solve(this.sk);
     this.render();
+    this.statusHint();
   }
 
-  setTool(tool: SkTool) {
+  setTool(tool: SkTool, plain = false) {
+    if (!plain && this.tool === "select" && tool !== "select" && this.preselected(tool)) return;
+    this.modelPicks = [];
+    this.pickFaces.clear();
+    this.offsetSeed = null;
     this.caught = null;
     this.lastModel = null;
     // Leaving Convert Entities with picks waiting applies them, as a feature panel is applied when another command starts.
@@ -326,6 +343,79 @@ export class SketchEditor {
     if (tool !== "select" && tool !== "dim") this.selection.clear();
     this.render();
     this.statusHint();
+    this.onConvert?.();
+  }
+
+  /**
+   * Select first, then the command (as in other CAD apps): Convert Entities converts the picked model faces and edges
+   * (and model edges selected as hidden copies) at once, Intersection curve cuts the picked faces, Fillet and Chamfer
+   * round the selected corners. True when the command was done and Select stays. Offset with one curve selected
+   * keeps it as the curve to offset.
+   */
+  private preselected(tool: SkTool): boolean {
+    const sel = [...this.selection].map(id => this.ent(id)).filter((e): e is SkEnt => !!e);
+    if (tool === "offset") {
+      const c = sel.filter(e => e.t === "line" || e.t === "arc" || e.t === "circle");
+      this.offsetSeed = null;
+      if (c.length === 1 && sel.length === 1) { const id = c[0].id; this.setTool(tool, true); this.offsetSeed = id; this.render(); this.host.toast(t("Move the cursor to the side to offset to, then click.")); return true; }
+      return false;
+    }
+    if (tool === "convert") {
+      const refs = sel.filter(e => e.t !== "point" && (e as { ref?: boolean }).ref);
+      const picks = this.modelPicks;
+      if (!refs.length && !picks.length) return false;
+      let n = 0;
+      this.batch(() => {
+        for (const e of refs) { delete (e as { ref?: boolean }).ref; if (this.forCons) e.cons = true; else delete (e as { cons?: boolean }).cons; n++; }
+        if (picks.length) n += this.applyConvert(picks);
+        if (refs.length) this.batched ??= "Convert entities";
+      });
+      this.afterPreselect();
+      if (n) this.host.toast(t("Converted {n} curve.|Converted {n} curves.", { n }));
+      return true;
+    }
+    if (tool === "intersect") {
+      const faces = this.modelPicks.map(it => this.pickFaces.get(it.key)).filter(f => !!f);
+      if (!faces.length) return false;
+      this.batch(() => { for (const f of faces) this.intersectFace(f!); });
+      this.afterPreselect();
+      return true;
+    }
+    if (tool === "fillet" || tool === "chamfer") {
+      // Corners: selected points, and points two selected lines or arcs share.
+      const corners = new Set<string>(sel.filter(e => e.t === "point").map(e => e.id));
+      const ends = new Map<string, number>();
+      for (const e of sel) if (e.t === "line" || e.t === "arc") for (const q of [e.a, e.b]) ends.set(q, (ends.get(q) ?? 0) + 1);
+      for (const [q, k] of ends) if (k >= 2) corners.add(q);
+      for (const V of [...corners]) {
+        const users = this.usersOf(V).filter(o => !("cons" in o && o.cons));
+        if (users.length !== 2 || users.some(o => o.t !== "line" && o.t !== "arc") || (tool === "chamfer" && users.some(o => o.t !== "line"))) corners.delete(V);
+      }
+      if (!corners.size) return false;
+      this.batch(() => { for (const V of corners) if (this.ent(V)) tool === "fillet" ? this.filletCorner(V) : this.chamferCorner(V); });
+      this.afterPreselect();
+      return true;
+    }
+    return false;
+  }
+
+  /** Runs `fn` with every commit gathered into one undo step (named by the first). */
+  private batch(fn: () => void) {
+    this.batched = null;
+    try { fn(); } finally {
+      const label = this.batched;
+      this.batched = undefined;
+      if (label) this.commit(label);
+    }
+  }
+
+  private afterPreselect() {
+    this.modelPicks = [];
+    this.pickFaces.clear();
+    this.selection.clear();
+    this.render();
+    this.statusHint();
+    this.emitSel();
     this.onConvert?.();
   }
 
@@ -499,7 +589,7 @@ export class SketchEditor {
     if (this.tool === "split") { this.splitAt(p); return true; }
     if (this.tool === "segment") { this.segmentAt(p); return true; }
     if (this.tool === "jog") { this.jogClick(p); return true; }
-    if (this.tool === "offset") { this.offsetAt(p, true); return true; }
+    if (this.tool === "offset") { this.offsetAt(p, true); this.offsetSeed = null; return true; }
     if (this.tool === "convert") { this.convertAt(e); return true; }
     if (this.tool === "intersect") { this.intersectAt(e); return true; }
     this.drawClick(p, e);
@@ -614,15 +704,30 @@ export class SketchEditor {
       // relations such as parallel, tangent or coincident can be added against the model directly.
       const p = this.uv(e);
       if (p && Math.abs(e.clientX - b.x0) <= 4 && Math.hypot(p[0] - b.a[0], p[1] - b.a[1]) <= this.px(p) * 4) {
+        const add = e.ctrlKey || e.metaKey || e.shiftKey;
         const ms = this.modelSnapAt(p, false);
         if (ms) {
           const r = this.materialize(ms);
           const id = r.id ?? r.curve;
           this.caught = null;
           if (id) {
+            if (!add) { this.modelPicks = []; this.pickFaces.clear(); }
             this.selection.add(id);
             this.commit("Reference model edge");
           }
+        } else {
+          // A model face (or another sketch's curve) clicked with Select: picked for the next command, such as Convert Entities.
+          const it = this.host.convertPick?.(e, false) ?? null;
+          if (!add) { this.modelPicks = []; this.pickFaces.clear(); }
+          if (it) {
+            const at = this.modelPicks.findIndex(x => x.key === it.key);
+            if (at >= 0) { this.modelPicks.splice(at, 1); this.pickFaces.delete(it.key); }
+            else {
+              this.modelPicks.push(it);
+              if (it.kind === "face") { const f = this.host.modelFace?.(e); if (f) this.pickFaces.set(it.key, f); }
+            }
+          }
+          this.statusHint();
         }
       }
       this.render(); this.emitSel(); return true;
@@ -1327,6 +1432,9 @@ export class SketchEditor {
    * other components' edges carry a small handicap (`away`), larger when this part hides them.
    */
   private modelSnapAt(p: V2, pointsOnly: boolean, reach = SNAP_PX): ModelSnap | null {
+    // Select needs a closer aim: beyond a few pixels a click means the face, however narrow, as with Convert Entities.
+    const picking = !pointsOnly && this.tool === "select" && !this.host.forced?.();
+    if (picking) reach = Math.min(reach, PICK_PX);
     if (!this.modelSnap || !this.lastEv || !this.host.modelEdge) return null;
     const r = this.host.viewer.renderer.domElement.getBoundingClientRect();
     const cur: V2 = [this.lastEv.clientX - r.left, this.lastEv.clientY - r.top];
@@ -1339,18 +1447,21 @@ export class SketchEditor {
     // The edge snapped last stays on offer: the marker may sit away from the cursor, and going to it must not lose it.
     const last = this.lastModel && !this.host.forced?.() && !under.includes(this.lastModel) ? [this.lastModel] : [];
     for (const ed of [...under, ...last]) {
+      if (picking && ed.behind !== undefined && !(this.linePx(edgeLine(ed), cur) < ed.behind)) continue;
       const g = projectEdge(ed, this.frame);
       // A round or curved edge seen edge-on (an arc of a fillet's end face) shows as a line between its extremes.
       const away = ed.away ?? 0;
       for (const c of extPoints(ed, g, this.frame)) {
         if (!kind(c.at)) continue;
-        const d = Math.min(far(this.screen(c.p)), c.w ? far(this.screen3(c.w)) : Infinity);
+        // Select means what is seen: where a point would land on the sketch plane shows nothing there before it is taken.
+        const d = Math.min(picking && c.w ? Infinity : far(this.screen(c.p)), c.w ? far(this.screen3(c.w)) : Infinity);
         if (d < reach && d + away < bd) { bd = d + away; best = { p: c.p, ed, g, at: c.at, w: c.w, pt: c.pt }; }
       }
       // Whole edges are taken when they show as straight or round: other curves are converted with Convert Entities,
       // and only give their ends and centre here (a hole tilted to the sketch plane).
       if (pointsOnly || last.includes(ed) || !g || g.t === "spline") continue;
       const d = this.linePx(edgeLine(ed), cur) + away;
+      if (picking && d - away > PICK_PX) continue;
       if (d < ed0) { ed0 = d; edge = { p, ed, g, at: "on" }; }
     }
     // A click on the rim of a small hole means its edge, though the centre is within reach too.
@@ -3022,7 +3133,10 @@ export class SketchEditor {
   private filletAt(p: V2) {
     const h = this.hits(p, { curves: false }).find(x => x.kind === "point");
     if (!h) { this.host.toast(t("Click a corner where two lines meet.")); return; }
-    const V = h.id;
+    this.filletCorner(h.id);
+  }
+
+  private filletCorner(V: string) {
     // Construction lines at the corner (a centre rectangle's diagonals) stay on the sharp corner, as in other CAD apps.
     const lines = this.sk.ents.filter(e => e.t === "line" && !e.cons && (e.a === V || e.b === V)) as (SkEnt & { t: "line" })[];
     const curves = this.sk.ents.filter(e => !("cons" in e && e.cons) && ((e.t === "arc" && (e.a === V || e.b === V)) || (e.t === "line" && (e.a === V || e.b === V))));
@@ -3382,7 +3496,10 @@ export class SketchEditor {
   private chamferAt(p: V2) {
     const h = this.hits(p, { curves: false }).find(x => x.kind === "point");
     if (!h) { this.host.toast(t("Click a corner where two lines meet.")); return; }
-    const V = h.id;
+    this.chamferCorner(h.id);
+  }
+
+  private chamferCorner(V: string) {
     const lines = this.sk.ents.filter(e => e.t === "line" && !e.cons && (e.a === V || e.b === V)) as (SkEnt & { t: "line" })[];
     if (lines.length !== 2 || this.usersOf(V).filter(o => !("cons" in o && o.cons)).length !== 2) { this.host.toast(t("Click a corner where two lines meet."), "warn"); return; }
     const v = this.pt(V), dist = this.chamferDist;
@@ -3440,7 +3557,8 @@ export class SketchEditor {
    */
   private offsetAt(p: V2, apply: boolean): V2[][] {
     const h = this.hits(p, { points: false })[0];
-    const e = h && this.ent(h.id);
+    // A curve selected before Offset is the one offset, wherever the cursor is.
+    const e = this.offsetSeed ? this.ent(this.offsetSeed) : h && this.ent(h.id);
     if (!e || (e.t !== "line" && e.t !== "arc" && e.t !== "circle")) {
       if (apply) this.host.toast(t("Click a line, arc or circle to offset."));
       return [];
@@ -4063,9 +4181,26 @@ export class SketchEditor {
 
   /** The sketch curves the picks would make now (inner loops counted as the option says), and how many are seen end-on. */
   convertCount(): { curves: number; endOn: number } {
-    let curves = 0, endOn = 0;
-    for (const { ed } of pickedEdges(this.converting?.items ?? [], this.convertInner)) projectEdge(ed, this.frame) ? curves++ : endOn++;
-    return { curves, endOn };
+    const { list, endOn } = this.landing(this.converting?.items ?? []);
+    return { curves: list.length, endOn };
+  }
+
+  /**
+   * The curves the picks land as on the sketch plane. Edges behind one another (the top and the bottom edge of a side
+   * face, say) land on one place: it gets one curve, since two on top of each other spoil a profile.
+   */
+  private landing(items: ConvItem[]) {
+    const list: { g: ExtGeo; ref: EdgeRef | null }[] = [], seen = new Set<string>();
+    let endOn = 0;
+    for (const { ed, ref } of pickedEdges(items, this.convertInner)) {
+      const g = projectEdge(ed, this.frame);
+      if (!g) { endOn++; continue; }
+      const k = geoKey(g);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      list.push({ g, ref });
+    }
+    return { list, endOn };
   }
 
   /** ✓: the picks become sketch curves in one undo step; the tool goes back to Select. */
@@ -4086,17 +4221,16 @@ export class SketchEditor {
 
   private applyConvert(items: ConvItem[]): number {
     const made: { id: string; ext: EdgeRef | null }[] = [];
-    let skipped = 0;
-    for (const { ed, ref } of pickedEdges(items, this.convertInner)) {
-      const g = projectEdge(ed, this.frame);
-      if (!g) { skipped++; continue; }
+    const { list, endOn: skipped } = this.landing(items);
+    for (const { g, ref } of list) {
       const ent = this.entFrom(g);
       if (this.forCons && ent.t !== "point") (ent as { cons?: boolean }).cons = true;
       made.push({ id: ent.id, ext: ref });
     }
     if (!made.length) { this.host.toast(t("Those edges are seen end-on from the sketch: there is nothing to convert."), "warn"); return 0; }
     for (const m of made) this.sk.rels.push({ id: uid("r"), t: "fix", e: [m.id], ...(m.ext ? { ext: m.ext } : {}) });
-    if (skipped) this.host.toast(t("{n} edges were not converted (seen end-on from the sketch).", { n: skipped }), "warn");
+    // A side face's own short edges always stand on the sketch plane: only edges picked by themselves are worth a word.
+    if (skipped && items.some(it => it.kind !== "face")) this.host.toast(t("{n} edges were not converted (seen end-on from the sketch).", { n: skipped }), "warn");
     this.commit("Convert entities");
     this.render();
     return made.length;
@@ -4315,6 +4449,10 @@ export class SketchEditor {
   private intersectAt(e: PointerEvent) {
     const face = this.host.modelFace?.(e);
     if (!face) { this.host.toast(t("Click a face of the model where the sketch plane cuts it.")); return; }
+    this.intersectFace(face);
+  }
+
+  private intersectFace(face: NonNullable<ReturnType<NonNullable<SketchHost["modelFace"]>>>) {
     const f = this.frame;
     const chains = cutTriangles(face.tri, f);
     if (!chains.length) { this.host.toast(t("The sketch plane does not cut that face."), "warn"); return; }
@@ -4371,11 +4509,19 @@ export class SketchEditor {
   private lastCommitted: SketchFeature;
 
   private commit(label: string) {
+    if (this.batched !== undefined) { this.batched ??= label; return; }
     this.dropUnusedRefs();
     this.lastCommitted = structuredClone(this.sk);
     this.info = solve(this.sk);
     this.host.commit(label, structuredClone(this.sk));
     this.statusHint();
+  }
+
+  /** Drop one face or curve picked for the next command (the × in the panel). */
+  dropPick(key: string) {
+    this.modelPicks = this.modelPicks.filter(it => it.key !== key);
+    this.pickFaces.delete(key);
+    this.render(); this.statusHint(); this.emitSel();
   }
 
   private emitSel() { this.host.onSelection?.([...this.selection]); }
@@ -4580,7 +4726,7 @@ export class SketchEditor {
       if ((this.tool === "spline" || this.tool === "sspline") && this.draft.pts.length >= 2) { this.drawClick(this.draft.pts.at(-1)!, { detail: 2 } as MouseEvent); return true; }
       if (this.draft.pts.length || this.dimDraft.picks.length) { this.setTool(this.tool); return true; }
       if (this.tool !== "select") { this.setTool("select"); return true; }
-      if (this.selection.size) { this.selection.clear(); this.render(); this.emitSel(); return true; }
+      if (this.selection.size || this.modelPicks.length) { this.selection.clear(); this.modelPicks = []; this.pickFaces.clear(); this.render(); this.statusHint(); this.emitSel(); return true; }
       return false;
     }
     if (k === "enter" && this.converting?.items.length && this.tool === "convert") { this.convertOk(); return true; }
@@ -4649,7 +4795,10 @@ export class SketchEditor {
     // Over a model point or edge, the line says what a click takes and on which component, in place of the tool's prompt.
     const c0 = this.caught;
     const lab = c0 ? this.host.edgeRef?.(c0.ed)?.ctx?.label : undefined;
-    const what = c0 ? `${t(c0.at === "c" ? "Centre point" : c0.at === "mid" ? "Midpoint" : c0.at === "on" ? "Edge" : "End point")}${lab ? ` · ${lab}` : ""}` : t(hint);
+    const picked = this.tool === "select" && this.modelPicks.length
+      ? t(this.modelPicks.length === 1 ? "{what} picked: press Convert entities or Intersection curve" : "{n} picked: press Convert entities or Intersection curve", { what: this.modelPicks[0].label, n: this.modelPicks.length })
+      : null;
+    const what = c0 ? `${t(c0.at === "c" ? "Centre point" : c0.at === "mid" ? "Midpoint" : c0.at === "on" ? "Edge" : "End point")}${lab ? ` · ${lab}` : ""}` : picked ?? t(hint);
     this.host.status(`${def} · ${what}${dm}${qs}${at}`);
   }
   /** A hidden copy of a model edge: the component it belongs to ("" = this part); null for the sketch's own entities. */
@@ -4985,15 +5134,17 @@ export class SketchEditor {
     // picked or hovered edges also light up where they are on the model, and the hovered ones' landing place is
     // dashed while they lie off the plane (a face in front looked as if a face behind it had been taken).
     const srcSegs: number[] = [], srcCols: number[] = [], landSegs: number[] = [], landCols: number[] = [];
+    const src = (it: ConvItem, c: number) => {
+      const k = new THREE.Color(c);
+      for (const { ed } of pickedEdges([it], this.convertInner)) {
+        const P = ed.pts ?? [...ed.start, ...ed.end];
+        for (let i = 0; i + 5 < P.length; i += 3) { srcSegs.push(P[i], P[i + 1], P[i + 2], P[i + 3], P[i + 4], P[i + 5]); srcCols.push(k.r, k.g, k.b, k.r, k.g, k.b); }
+      }
+    };
+    // Faces and curves picked with Select for the next command light up where they are on the model.
+    if (this.tool === "select") for (const it of this.modelPicks) src(it, C.sel);
     if (this.converting) {
       const cv = this.converting;
-      const src = (it: ConvItem, c: number) => {
-        const k = new THREE.Color(c);
-        for (const { ed } of pickedEdges([it], this.convertInner)) {
-          const P = ed.pts ?? [...ed.start, ...ed.end];
-          for (let i = 0; i + 5 < P.length; i += 3) { srcSegs.push(P[i], P[i + 1], P[i + 2], P[i + 3], P[i + 4], P[i + 5]); srcCols.push(k.r, k.g, k.b, k.r, k.g, k.b); }
-        }
-      };
       for (const it of cv.items) {
         for (const pl of this.convPolysOf(it)) poly(pl, C.pre, segs, cols);
         if (this.convOffPlane(it)) src(it, C.pre);

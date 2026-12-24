@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1037.0] - 2026-12-24
+
+### Added
+
+- Pick first, then press the command, in sketches: click a face or an edge of the model with Select (Ctrl adds more), then Convert entities copies it at once, or Intersection curve cuts it. The panel lists what is picked, each with ×, and Esc drops it. The old order, command first, works as before.
+- Offset, Fillet and Chamfer in sketches use what is selected too: Offset takes the selected curve, Fillet and Chamfer the selected corners or the lines that meet there. Several corners are one undo step.
+
+### Fixed
+
+- A click on a face in a sketch picks that face. Before, Select took no faces, and in a part edited in its assembly an edge hidden behind the face, or one several pixels away, took the click instead.
+- Convert entities makes one curve where two edges of a picked face land on the same place, not two on top of each other.
+
 ## [1.1036.0] - 2026-12-24
 
 ### Changed
@@ -7520,7 +7532,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1036.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1037.0...HEAD
+[1.1037.0]: https://github.com/kothf/step-viewer/compare/v1.1036.0...v1.1037.0
 [1.1036.0]: https://github.com/kothf/step-viewer/compare/v1.1035.0...v1.1036.0
 [1.1035.0]: https://github.com/kothf/step-viewer/compare/v1.1034.0...v1.1035.0
 [1.1034.0]: https://github.com/kothf/step-viewer/compare/v1.1033.0...v1.1034.0

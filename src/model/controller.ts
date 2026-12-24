@@ -476,6 +476,8 @@ export class ModelController {
       g.setAttribute("position", new THREE.BufferAttribute(c.positions, 3));
       g.setIndex(new THREE.BufferAttribute(c.index, 1));
       g.computeVertexNormals();
+      // Every pointer move asks several times what lies in front of what.
+      (g as unknown as { computeBoundsTree(o: object): void }).computeBoundsTree({ indirect: true });
       const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0x8c99a6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
       m.matrixAutoUpdate = false;
       m.matrix.copy(mat);
@@ -767,9 +769,29 @@ export class ModelController {
     // An edge this part hides counts as farther than one that is seen, so what is on screen wins.
     return list.map(({ c, ed }, i) => {
       const me = this.ctxEdge(c, ed);
-      me.away = i < 8 && this.ctxSeen(me, x, y) ? 2 : 6;
+      me.away = i < 24 && this.ctxSeen(me, x, y) ? 2 : 6;
+      const at = me.away === 2 ? this.linePx(me.pts!, x, y).at : null;
+      const behind = at && (!this.host.visibleAt || this.host.visibleAt(at)) ? this.coverPx(me, x, y) : 0;
+      if (behind !== null) me.behind = behind;
       return me;
     });
+  }
+
+  /**
+   * Whether another component stands in front of an edge at its point nearest the pointer: null = no, 0 = a solid one
+   * hides it, else a see-through one does and Select takes the edge only within that many pixels, since the face in
+   * front is what a click there means.
+   */
+  private coverPx(ed: { pts?: ArrayLike<number> }, x: number, y: number): number | null {
+    const v = this.host.viewer;
+    if (!ed.pts || !this.ctxPickable || v.mode === "wireframe" || v.mode === "xray") return null;
+    const at = this.linePx(ed.pts, x, y).at;
+    if (!at) return null;
+    const w = new THREE.Vector3(...at), q = w.clone().project(v.camera), rc = new THREE.Raycaster();
+    rc.setFromCamera(new THREE.Vector2(q.x, q.y), v.camera);
+    const far = w.clone().sub(rc.ray.origin).dot(rc.ray.direction), gap = 1e-3 * v.modelSize;
+    const front = rc.intersectObjects(this.ctxView.children.filter(o => (o as THREE.Mesh).isMesh), false).some(h => h.distance < far - gap && this.ctxKept(h.point));
+    return !front ? null : this.ctxLook === "solid" ? 0 : 3;
   }
 
   /** Whether this part leaves another component's edge in sight at its point nearest the pointer (or at its centre). */
@@ -873,7 +895,7 @@ export class ModelController {
     const own = hit?.edge ?? this.host.edgeNear?.(x, y)?.edge;
     if (own && data) {
       const d = polyPx(own.pts, ownW);
-      if (d <= EDGE_PX) cands.push({ d, item: () => {
+      if (d <= (forced ? EDGE_PX : this.coverPx(own, x, y) ?? EDGE_PX)) cands.push({ d, item: () => {
         if (chain) {
           const loop = this.ownChain(own, n);
           if (loop.length > 1) return { key: `c:${loop.map(e => e.id).sort((a, b) => a - b).join(",")}`, kind: "chain", label: t("Chain of {n} edges", { n: loop.length }), loops: [loop.map(ed => ({ ed, ref: this.refOfEdge(ed) }))] };
@@ -884,7 +906,7 @@ export class ModelController {
     // Another component's edge (edit in context).
     const ctx = this.context;
     if (ctx) {
-      const cx = this.ctxEdgesAt(x, y, EDGE_PX)[0];
+      const cx = this.ctxEdgesAt(x, y, EDGE_PX).find(q => forced || q.behind === undefined || (!!q.pts && polyPx(q.pts, plainW) < q.behind));
       const ref = cx ? this.ctxEdgeRefs.get(cx) : undefined;
       if (cx && ref?.ctx) {
         const c = ctx.comps.find(q => q.comp === ref.ctx!.comp);
@@ -2130,7 +2152,7 @@ export class ModelController {
     this.sketchMark = mark;
     this.host.clearPick();
     // Face sketches need the face's frame from a rebuild up to the sketch.
-    const editor = new SketchEditor({
+    const editor: SketchEditor = new SketchEditor({
       viewer: this.host.viewer,
       layer: $("#sk-layer"),
       commit: (label, next) => this.store!.change(label, d => { const i = d.features.findIndex(f => f.id === id); if (i >= 0) d.features[i] = next; }),
@@ -2170,7 +2192,7 @@ export class ModelController {
       },
       edgeRef: ed => this.ctxEdgeRefs.get(ed) ?? this.silRefs.get(ed) ?? this.refOfEdge(ed as EdgeInfo),
       convertPick: (e, chain): ConvItem | null => this.convertPickAt(e.clientX, e.clientY, chain, editor.frame.n, Math.max(0, this.doc.features.findIndex(f => f.id === id))),
-      modelEdge: (e, reach = 9) => {
+      modelEdge: (e, reach = 9): ModelEdge[] => {
         // The edge under the pointer, then every edge that ends or is centred at the snapped point (a vertex
         // snap may name an edge square to the sketch, which projects to nothing).
         const out: ModelEdge[] = [];
@@ -2188,7 +2210,9 @@ export class ModelController {
           const near = (q?: V3) => !!q && Math.hypot(q[0] - sp.point[0], q[1] - sp.point[1], q[2] - sp.point[2]) < 1e-4 * (1 + Math.hypot(...sp.point));
           for (const x of data.edges) if (!out.includes(x) && (near(x.start) || near(x.end) || near(x.center) || near(x.mid))) out.push(x);
         }
-        return [...out, ...this.ctxEdgesAt(e.clientX, e.clientY, 8, false, reach)];
+        // With Select, another component in front of this part's edge takes the click.
+        const seen: ModelEdge[] = editor.tool === "select" ? out.filter(q => { const px = this.coverPx(q, e.clientX, e.clientY); return px === null || this.linePx(q.pts!, e.clientX, e.clientY).px < px; }) : out;
+        return [...seen, ...this.ctxEdgesAt(e.clientX, e.clientY, 8, false, reach)];
       },
       renamedDim: (from, to) => this.store!.change("Rename dimension", d => renameEverywhere(d, from, to)),
     }, sk, this.frameOf(sk));
@@ -11370,6 +11394,7 @@ export class ModelController {
     const info = ed.info;
     const def = ed.empty ? t("Nothing drawn yet") : isOver(info) ? t("Over defined") : info.dof === 0 ? t("Fully defined") : t("Under defined, {n} DOF", { n: info.dof });
     const rels = ed.validRelations();
+    const picks = ed.modelPicks;
     const nSel = ed.selection.size;
     const plane = this.refLabel(sk.plane);
     this.syncSketchStatus();
@@ -11377,10 +11402,11 @@ export class ModelController {
       + `<p class="pm-help muted">${esc(t("Plane"))}: <span class="pm-skplane" translate="no">${esc(plane)}</span> · <b class="pm-def" data-state="${ed.empty ? "empty" : isOver(info) ? "over" : info.dof === 0 ? "full" : "under"}">${esc(def)}</b>${!isOver(info) && info.dof > 0 ? ` <button class="btn small" data-a="fulldef" title="${esc(t("Add horizontal/vertical relations and dimensions from the origin until nothing is free"))}">${esc(t("Fully define sketch"))}</button>` : ""}</p>`
       + `<p class="pm-help muted">${esc(t("Draw with the tools above. Double-click a dimension to change it."))}</p>`
       + `<ul class="pm-legend" aria-label="${esc(t("Sketch colours"))}"><li><i class="sw under"></i>${esc(t("Blue: under defined, can still move"))}</li><li><i class="sw full"></i>${esc(t("Black: fully defined by dimensions and relations"))}</li><li><i class="sw over"></i>${esc(t("Red: over defined, relations or dimensions conflict"))}</li><li><i class="sw cons"></i>${esc(t("Dashed: construction geometry, not in profiles"))}</li><li><i class="sw hot"></i>${esc(t("Thick turquoise: under the cursor, what a click takes"))}</li><li><i class="sw sel"></i>${esc(t("Orange: selected"))}</li><li><i class="sw fill"></i>${esc(t("Light blue fill: a closed region a feature can use"))}</li><li><i class="sw open"></i>${esc(t("Orange dot: an open end, joined to nothing"))}</li></ul>`
-      + `<div class="pm-sec"><h4>${esc(t("Selected"))}: ${nSel}</h4>`
+      + `<div class="pm-sec"><h4>${esc(t("Selected"))}: ${nSel + picks.length}</h4>`
+      + (picks.length ? `<ul class="pm-convlist" translate="no">${picks.map(it => `<li data-pick="${esc(it.key)}"><span>${esc(it.label)}</span><button type="button" class="pm-x" data-pickx="${esc(it.key)}" aria-label="${esc(t("Remove {name} from the list", { name: it.label }))}">×</button></li>`).join("")}</ul>` : "")
       + (nSel ? `<div class="pm-rels">${rels.map(r => `<button class="btn small rel-btn" data-rel="${r}" title="${esc(t(REL_NAME[r]))}">${relPic(r)}<span>${esc(t(REL_NAME[r]))}</span></button>`).join("")}</div>`
         + `<div class="pm-rels"><button class="btn small" data-a="cons">${esc(t("Construction"))}</button>${ed.canMerge() ? `<button class="btn small rel-btn" data-a="merge" title="${esc(t("Merge the two points into one"))}">${relPic("merge")}<span>${esc(t("Merge points"))}</span></button>` : ""}<button class="btn small danger" data-a="del">${esc(t("Delete"))}</button></div>`
-        : `<p class="muted">${esc(t("Select sketch items or model edges to add relations (Ctrl+click for more)."))}</p>`)
+        : picks.length ? "" : `<p class="muted">${esc(t("Select sketch items or model edges to add relations (Ctrl+click for more)."))}</p>`)
       + (ed.piercing ? `<p class="muted pm-pierce" role="status">${esc(t("Click a model edge that crosses the sketch plane: the point moves to where it pierces the plane."))}</p>` : "")
       + `</div>`
       + this.entityBox(ed)
@@ -11407,6 +11433,7 @@ export class ModelController {
       + `<div class="pm-sec"><h4>${esc(t("Relations"))}</h4>${this.relationList(ed)}</div>`
       + `<div class="pm-sec"><h4>${esc(t("Dimensions"))}</h4>${sk.dims.length ? `<label class="chk pm-chk"><input type="checkbox" data-a="shownames"${ed.showNames ? " checked" : ""} />${esc(t("Show dimension names"))}</label><ul class="pm-dims">${sk.dims.map(d => `<li><button class="link" data-dim="${d.id}" translate="no" title="${esc(`${d.name}@${sk.name}`)}">${esc(d.name)}</button> <span class="muted">${esc(d.val.expr ?? (d.t === "angle" ? `${trimNum((d.val.v * 180) / Math.PI, 3)}°` : `${trimNum(d.val.v * UNITS[units.current].f, 4)} ${units.current}`))}${d.driven ? ` (${esc(t("reference"))})` : ""}</span></li>`).join("")}</ul>` : `<p class="muted">${esc(t("None yet: use Dimension (D)."))}</p>`}</div>`;
     pm.querySelectorAll<HTMLElement>("[data-rel]").forEach(b => b.addEventListener("click", () => { ed.addRelation(b.dataset.rel as never); this.renderPanel(); }));
+    pm.querySelectorAll<HTMLElement>("[data-pickx]").forEach(b => b.addEventListener("click", () => ed.dropPick(b.dataset.pickx!)));
     pm.querySelector("[data-a=cons]")?.addEventListener("click", () => ed.toggleConstruction());
     pm.querySelector<HTMLInputElement>("[data-a=forcons]")?.addEventListener("change", e => ed.setForCons((e.target as HTMLInputElement).checked));
     pm.querySelector("[data-a=merge]")?.addEventListener("click", () => { ed.mergePoints(); this.renderPanel(); });

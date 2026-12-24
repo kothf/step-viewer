@@ -24447,6 +24447,22 @@ return res.maxDisplacement;`);
     const tilted = await state();
     check(tilted.free.length === 1 && Math.hypot(tilted.free[0][0] - 20, tilted.free[0][1] + 58) < 1e-4 && tilted.ctx === 1 && tilted.dof === 0 && /Centre point · Lug/.test(tilted.says),
       `sketch in context: the centre of a hole tilted to the sketch plane is caught (${JSON.stringify(tilted)})`);
+    // 1.1037.0: a face picked first, then the command: this part's face, then the Lug's
+    await cp.keyboard.press("Escape"); await cp.keyboard.press("Control+z"); await cp.waitForTimeout(300);
+    const pick = async at => {
+      const q = await scr(at);
+      await cp.mouse.move(q[0] - 2, q[1]); await cp.mouse.click(q[0], q[1]); await cp.waitForTimeout(250);
+      const labels = await cp.evaluate(() => window.__sv.modeller.mode.editor.modelPicks.map(i => i.label));
+      const listed = await cp.locator("#mc-pm [data-pick]").count(), says = await cp.locator("#mc-status").innerText();
+      await cp.click('#mc-tools [data-c="sk:convert"]'); await cp.waitForTimeout(400);
+      const made = await cp.evaluate(() => { const e = window.__sv.modeller.mode.editor; return { tool: e.tool, curves: e.sk.ents.filter(x => x.t !== "point" && !x.ref).length, ctx: e.sk.rels.filter(r => r.ext?.ctx).length }; });
+      await cp.mouse.move(400, 600); await cp.keyboard.press("Control+z"); await cp.waitForTimeout(300);
+      return { labels, listed, says, ...made, after: await cp.evaluate(() => window.__sv.modeller.mode.editor.sk.ents.filter(x => x.t !== "point" && !x.ref).length) };
+    };
+    const ownFace = await pick([10, 10, 3]), lugFace = await pick([25.5, -53.24, -5.79]);
+    check(ownFace.labels.length === 1 && ownFace.listed === 1 && /picked/.test(ownFace.says) && ownFace.curves > 0 && ownFace.ctx === 0 && ownFace.tool === "select" && ownFace.after === 0
+      && lugFace.labels.join() === "Face of Lug" && lugFace.curves > 0 && lugFace.ctx === lugFace.curves && lugFace.after === 0,
+      `sketch in context: a face picked with Select is copied by Convert entities at once, this part's or another's, as one undo step (${JSON.stringify({ ownFace, lugFace })})`);
     check(hover.lit === 1 && /Centre point · Fan · x -35, y -35/.test(hover.says) && placed.free.join() === "-35,-35" && placed.ctx === 1 && placed.dof === 0
       && edge.free.length === 0 && edge.ctx === 1 && edge.head === "Edge of Fan" && !errs.length,
       `sketch in context: another part's hole centre is caught on a turned view and its edge is picked where it is (${JSON.stringify({ hover, placed, edge, errs: errs.slice(0, 3) })})`);
