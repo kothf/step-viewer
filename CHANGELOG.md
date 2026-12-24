@@ -15,6 +15,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Ctrl+drag on a component in an assembly drops a copy of it (of all the selected ones when it is one of them).
 - Ctrl+click and Shift+click pick several features in the tree; the right-click menu suppresses them, puts them in a folder or deletes them, and Delete works too. Each is one undo step.
 - Right-click an edge: Select tangency and Select loop, for Fillet, Chamfer and the like.
+- A number typed right after a command opens goes into its first value: edge, Fillet, 4, Enter. A first click in a value field selects the whole value.
+- Ctrl+drag a plane makes a plane offset from it.
+- Two slow clicks on a feature's name in the tree rename it; a double-click still edits it.
+- Mirror takes a plane selected in the tree before it.
 
 ### Changed
 
@@ -24,6 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - Enter in the panel of a sketch pattern, Move, Rotate or Scale applies it; it closed the whole sketch before.
+- ✕ leaves a new sketch with nothing drawn in it without asking about changes, and no empty sketch stays in the tree.
 - Esc in a changed sketch says how to leave it once, not at every press.
 - The status bar no longer talks about measuring while a sketch is open.
 

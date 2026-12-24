@@ -1,7 +1,7 @@
 // Everyday habits of other CAD apps (Andrey 2026-12-24: "find similar small things that can frustrate? Think like you
-// are user that most of the time used [another CAD app]"). HB-1..12: drawing by press-drag-release, the middle button
+// are user that most of the time used [another CAD app]"). HB-1..16: drawing by press-drag-release, the middle button
 // with Ctrl and Shift, several features in the tree, edge sets from the right-click menu, copying a component by
-// Ctrl+drag. ONLY=S,P,A runs some of the parts (sketch, part, assembly).
+// Ctrl+drag. ONLY=S,P,A,C runs some of the parts (sketch, part, assembly).
 import { resolve } from "node:path";
 import { open, snap, check, finish, clickAt, screenOf, cmd, idle, makeBlock, openFiles } from "./lib.mjs";
 const only = (process.env.ONLY || "S,P,A").split(",");
@@ -92,5 +92,44 @@ if (only.includes("A")) {
   await clickAt(pg, a, { modifiers: ["Control"] });
   const picked = await pg.evaluate(() => window.__sv.asm.selection().length);
   check("HB-11", c2.length === c0.length && picked >= 1, "one Ctrl+Z takes the copy back; Ctrl+click without a drag still picks", { n: c2.length, picked });
+  await finish(browser, pg);
+}
+if (only.includes("C") || !process.env.ONLY) {
+  const { browser, pg } = await open("habits-c");
+  await makeBlock(pg, 100, 60, 20);
+  await pg.keyboard.press("Escape"); await pg.mouse.move(400, 420); await pg.keyboard.press("0"); await pg.waitForTimeout(1000);
+  const st = () => pg.evaluate(() => { const m = window.__sv.modeller.mode; return { kind: m.kind, type: m.draft?.type, plane: m.draft?.plane ?? null, feats: window.__sv.modeller.doc.features.map(x => x.name).join(), toasts: document.querySelectorAll(".toast").length }; });
+  const row = n => pg.locator("#mc-tree .ft-row").filter({ hasText: n }).last();
+  await clickAt(pg, await screenOf(pg, [10, 5, 20])); await cmd(pg, "Sketch"); await pg.waitForTimeout(1500);
+  const a = await st();
+  await pg.keyboard.press("Escape"); await pg.waitForTimeout(600);
+  const b0 = await st();
+  await pg.click("#mc-cancel"); await pg.waitForTimeout(600);
+  const b = await st();
+  check("HB-12", a.kind === "sketch" && b0.kind === "sketch" && b0.toasts === 0 && b.kind === "none" && b.feats === "Sketch1,Extrude1" && b.toasts === 0, "Esc in a new sketch with nothing drawn does nothing; ✕ leaves it with no question and no empty sketch in the tree", { a, b });
+  await row("Right (YZ)").click(); await cmd(pg, "Mirror"); await pg.waitForTimeout(600);
+  const c = await st();
+  await pg.keyboard.press("Escape"); await pg.waitForTimeout(400);
+  check("HB-13", c.type === "mirror" && c.plane?.std === "YZ", "a plane selected in the tree is the mirror plane", c);
+  await row("Extrude1").locator(".ft-name").click(); await pg.waitForTimeout(900); await row("Extrude1").locator(".ft-name").click().catch(() => {}); await pg.waitForTimeout(700);
+  const ren = await pg.locator("#mc-tree input.ft-ren").count();
+  await pg.keyboard.press("Escape"); await pg.waitForTimeout(200);
+  await row("Extrude1").dblclick(); await pg.waitForTimeout(900);
+  const d = await st(), inp = pg.locator('#mc-pm input[data-num="depth"]');
+  await inp.click(); await pg.keyboard.type("35"); await pg.keyboard.press("Tab"); await idle(pg);
+  const v = await inp.inputValue();
+  await pg.click("#mc-ok"); await idle(pg);
+  check("HB-14", ren === 1 && d.type === "extrude" && v === "35", "two slow clicks rename a feature, a double-click edits it; a click in Depth and typing replaces the value", { ren, d, v });
+  // Ctrl+drag the Top plane's free corner up: an offset plane that follows the pointer.
+  await pg.mouse.move(400, 420); await pg.keyboard.press("0"); await pg.waitForTimeout(900);
+  const q = await screenOf(pg, [-45, -48, 0]), q2 = await screenOf(pg, [-45, -48, 40]);
+  await dragOn(pg, q, q2, { mod: ["Control"] });
+  const g = await pg.evaluate(() => { const m = window.__sv.modeller.mode; return { type: m.draft?.type, base: m.draft?.base, off: m.draft?.offset?.v, flip: !!m.draft?.flip }; });
+  check("HB-16", g.type === "plane" && g.base?.std === "XY" && Math.abs(g.off - 40) < 4 && !g.flip, "Ctrl+drag a plane makes one offset from it, with the panel open for the value", g, await snap(pg, "ctrl-plane"));
+  await pg.keyboard.press("Escape"); await pg.waitForTimeout(500);
+  await clickAt(pg, await screenOf(pg, [10, -30, 35])); await cmd(pg, "Fillet"); await pg.waitForTimeout(900);
+  await pg.keyboard.type("4"); await pg.keyboard.press("Enter"); await idle(pg); await pg.waitForTimeout(500);
+  const r = await pg.evaluate(() => { const f = window.__sv.modeller.doc.features.at(-1); return { t: f.type, r: f.radius?.v, k: window.__sv.modeller.mode.kind }; });
+  check("HB-15", r.t === "fillet" && r.r === 4 && r.k === "none", "edge, Fillet, 4, Enter: a 4 mm fillet with no click in the panel", r, await snap(pg, "typed"));
   await finish(browser, pg);
 }

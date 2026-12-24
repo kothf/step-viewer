@@ -2263,6 +2263,9 @@ export class ModelController {
       case "offsurf": if (sel.faces.length > 1) draft.faces = refs(sel.faces); return;
       case "split": if (!draft.faces.length) draft.faces = refs(faceIds); return;
       case "mirror": {
+        const row = this.selected;
+        if (!draft.plane && !faceIds.length && row?.startsWith("std:")) draft.plane = { std: row.slice(4) as "XY" };
+        else if (!draft.plane && !faceIds.length && row && this.store?.feature(row)?.type === "plane") draft.plane = { plane: row };
         if (draft.plane || faceIds.length !== 1 || data.faces[faceIds[0]]?.type !== "plane") return;
         const pr = this.planeOfFace(faceIds[0]);
         if (pr) draft.plane = pr;
@@ -2876,19 +2879,38 @@ export class ModelController {
     this.showMenu(items, r.left - 40, r.bottom + 4, () => $("#mc-tools").querySelector<HTMLElement>('[data-fly="undo"]')?.focus());
   }
 
+  /** Whether the open sketch differs from what it was; how a face or edge was last seen (noted by a rebuild) is no change. */
+  private sketchChanged(m: Extract<Mode, { kind: "sketch" }>) {
+    const plain = (d: unknown) => JSON.stringify(d, (k, v) => (k === "g" || k === "hint" ? undefined : v));
+    if (JSON.stringify(this.doc) === m.entry) return false;
+    const now = this.sketchEmpty(m) ? { ...this.doc, features: this.doc.features.filter(f => f.id !== m.id) } : this.doc;
+    return plain({ ...now, rollback: null }) !== plain({ ...JSON.parse(m.entry), rollback: null });
+  }
+  /** A sketch made by this command with nothing drawn in it yet. */
+  private sketchEmpty(m: Extract<Mode, { kind: "sketch" }>) {
+    const sk = this.store?.feature(m.id);
+    return m.isNew && sk?.type === "sketch" && !sk.ents.length && !sk.pictures?.length;
+  }
+
   /** ✕: closes without changes (a sketch asks before throwing its edits away). */
   async cancel() {
     const m = this.mode;
     if (m.kind === "sketch" || m.kind === "plane") this.afterSketch = null;
     if (m.kind === "sketch") {
-      const changed = JSON.stringify(this.doc) !== m.entry;
+      const changed = this.sketchChanged(m);
       if (changed && !(await confirmModal(t("Discard the changes made to this sketch?"), t("Discard"), t("Exit sketch")))) return;
       const park = this.holeParked?.sketch === m.id ? this.holeParked : null;
       this.exitMode(false);
       if (changed) {
         const entry = JSON.parse(m.entry) as PartDoc;
         this.store!.change("Discard sketch changes", d => { d.features = entry.features; d.rollback = entry.rollback; });
-      } else if (!park) void this.rebuild();
+      } else if (!park) {
+        // A new sketch left with nothing in it leaves no row and no undo step behind.
+        if (this.sketchEmpty(m)) {
+          if (!this.store!.discardSince(this.sketchMark)) this.store!.change("Discard sketch changes", d => { d.features = d.features.filter(f => f.id !== m.id); });
+        }
+        else void this.rebuild();
+      }
       if (park) this.resumeHole(park);
       return;
     }
@@ -2953,6 +2975,9 @@ export class ModelController {
   cutItems() { return splitSubs(this.last?.cutList ?? [], this.doc.subWelds); }
   /** Body and cut list rows picked with Ctrl+click beside `selected` (exam #12). */
   private treePicks = new Set<string>();
+  /** The last plain click on a feature's name, and the rename a second slow one starts. */
+  private slowClick: { id: string; at: number } | null = null;
+  private slowTimer = 0;
   /** Rows that can be picked together: bodies and cut list items, or features. */
   private multiKind(id: string | null) { return !id ? null : multiRow(id) ? "body" : this.store?.feature(id) ? "feature" : null; }
   /** The sketch Esc has told about its changes: once is enough, Esc is pressed by habit. */
@@ -3917,6 +3942,7 @@ export class ModelController {
       if (e.button === 2 && this.gestureStart(e)) { e.stopPropagation(); e.preventDefault(); return; }
       if (m.kind === "sketch" && m.editor.pointerDown(e)) { e.stopPropagation(); e.preventDefault(); return; }
       if (e.button === 0 && m.kind === "feature" && m.draft.type === "sketch3d" && this.drag3dStart(e, m.draft)) { e.stopPropagation(); e.preventDefault(); return; }
+      if (e.button === 0 && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && m.kind === "none" && this.planeDragStart(e)) { e.stopPropagation(); e.preventDefault(); return; }
       if (e.button === 0 && this.arrowHit(e)) {
         // Dragging the depth arrow: the orbit controls never see this button.
         e.stopPropagation();
@@ -4072,6 +4098,10 @@ export class ModelController {
     const inner = (k: string) => this.mode.kind === "sketch" && (this.mode.editor.pattern || (this.mode.editor.tool === "convert" && this.mode.editor.converting)) ? $("#mc-pm").querySelector<HTMLButtonElement>(`[data-a=${k}]`) : null;
     $("#mc-ok").addEventListener("click", () => { const b = inner("pok"); if (b) b.click(); else this.ok(); });
     document.querySelectorAll<HTMLElement>("#mc-empty [data-plane]").forEach(b => b.addEventListener("click", () => void this.createSketch({ std: b.dataset.plane as "XY" })));
+    // A first click in a value field selects the whole value, so typing replaces it; the next click places the caret.
+    let fresh: HTMLInputElement | null = null;
+    document.addEventListener("pointerdown", e => { const i = e.target as HTMLInputElement; fresh = i.matches?.("#mc-pm input[data-num], #mc-pm input[data-int], #mc-pm input.pm-n") && document.activeElement !== i ? i : null; }, true);
+    document.addEventListener("click", e => { const i = fresh; fresh = null; if (i && e.target === i && i.selectionStart === i.selectionEnd) i.select(); });
     // The menu closes on a click elsewhere, Esc, scrolling or resizing.
     document.addEventListener("pointerdown", e => { if (!(e.target as HTMLElement).closest?.("#mc-menu")) this.closeMenu(); }, true);
     window.addEventListener("resize", () => this.closeMenu());
@@ -4141,9 +4171,10 @@ export class ModelController {
       if (k === "k" && !e.shiftKey) { stop(); this.relationMenu(); return; }
       // A tool key also refreshes the panel: the fillet radius, chamfer and offset distances show there.
       if (m.editor.key(e)) { stop(); this.renderBar(); this.renderPanel(); return; }
+      // In a new sketch with nothing drawn yet Esc does nothing: it is pressed by habit, and ✕ leaves.
       // Esc with nothing left to clear leaves an unchanged sketch; a changed one stays open (✕ discards), so a stray Esc
       // followed by Enter can't throw the sketch away (exam bug 44).
-      if (k === "escape") { stop(); if (JSON.stringify(this.doc) === m.entry) void this.cancel(); else if (this.escTold !== m) { this.escTold = m; toast(t("The sketch has changes: ✓ keeps them, ✕ discards them.")); } }
+      if (k === "escape") { stop(); if (this.sketchEmpty(m)) return; if (!this.sketchChanged(m)) void this.cancel(); else if (this.escTold !== m) { this.escTold = m; toast(t("The sketch has changes: ✓ keeps them, ✕ discards them.")); } }
       return;
     }
     if (m.kind === "feature" && m.draft.type === "sketch3d") {
@@ -4159,6 +4190,11 @@ export class ModelController {
     if (m.kind === "feature" || m.kind === "plane" || m.kind === "props" || m.kind === "eq" || m.kind === "cfg") {
       if (k === "escape") { stop(); void this.cancel(); }
       else if (k === "enter" && !tg.closest?.("#mc-tree")) { stop(); this.ok(); }
+      // A number typed right after the command opened goes into its first value (Depth, Radius…), as in other CAD apps.
+      else if (m.kind === "feature" && !mod && !e.altKey && /^[0-9.]$/.test(e.key) && tg.id === "mc-pm") {
+        const inp = VALUE_KEYS.map(q => tg.querySelector<HTMLInputElement>(`input[data-num="${q}"], input[data-int="${q}"]`)).find(x => !!x && !x.disabled && !x.closest("[hidden]"));
+        if (inp) { e.stopImmediatePropagation(); inp.focus(); inp.select(); }
+      }
       return;
     }
     const inTree = !!tg.closest?.("#tab-features");
@@ -7648,6 +7684,58 @@ export class ModelController {
     return el;
   }
 
+  /**
+   * Ctrl+drag on a shown plane with no part in front makes a plane offset from it, as in other CAD apps: the Plane
+   * command opens with the offset following the pointer and stays open for the value. A Ctrl+click is an ordinary one.
+   */
+  private planeDragStart(e: PointerEvent): boolean {
+    const v = this.host.viewer, canvas = v.renderer.domElement;
+    if (!this.store || e.target !== canvas || (this.host.measureTool?.() ?? "select") !== "select" || this.host.forced?.()) return false;
+    const rayAt = (q: PointerEvent) => {
+      const r = canvas.getBoundingClientRect(), rc = new THREE.Raycaster();
+      rc.setFromCamera(new THREE.Vector2(((q.clientX - r.left) / r.width) * 2 - 1, -((q.clientY - r.top) / r.height) * 2 + 1), v.camera);
+      return rc;
+    };
+    const r = canvas.getBoundingClientRect();
+    if (v.pickMeshes(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1))) return false;
+    const hit = rayAt(e).intersectObjects(this.planeMeshes.filter(x => x.visible), false)[0];
+    const ref = hit?.object.userData.ref as PlaneRef | undefined;
+    const row = ref && "std" in ref ? `std:${ref.std}` : ref && "plane" in ref ? ref.plane : null;
+    const fr = row && this.last ? ("std" in ref! ? STD_FRAMES[(ref as { std: "XY" | "XZ" | "YZ" }).std].n : this.last.frames[row]?.n) : null;
+    if (!hit || !row || !fr) return false;
+    const n = new THREE.Vector3(...fr), p0 = hit.point.clone();
+    let on = false;
+    const move = (q: PointerEvent) => {
+      if (!on) {
+        if (Math.hypot(q.clientX - e.clientX, q.clientY - e.clientY) < 5) return;
+        on = true;
+        this.selected = row;
+        this.startFeature("plane");
+      }
+      const m = this.mode;
+      if (m.kind !== "feature" || m.draft.type !== "plane") return;
+      q.stopPropagation();
+      // The place on the plane's normal through the grabbed point nearest the pointer's ray.
+      const { origin, direction: d } = rayAt(q).ray, w = p0.clone().sub(origin), b = n.dot(d), den = 1 - b * b;
+      if (den < 1e-6) return;
+      const raw = (b * d.dot(w) - n.dot(w)) / den, f = UNITS[units.current].f;
+      const step = 10 ** Math.floor(Math.log10(Math.max(v.pxWorld(p0) * 6, 1e-6))), off = Math.round((raw * f) / step) * step / f;
+      if (Math.abs(off) < 1e-9) return;
+      m.draft.offset = { v: Math.abs(off) };
+      if (off < 0) m.draft.flip = true; else delete m.draft.flip;
+      this.draftChanged();
+    };
+    const up = (q: PointerEvent) => {
+      if (q.button !== 0) return;
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      if (on) { q.stopPropagation(); this.down = null; }
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    return true;
+  }
+
   private startArrowDrag(e: PointerEvent) {
     if (this.mode.kind === "none" && this.arrow?.key === "push") { this.startPushDrag(e); return; }
     const f = this.arrowFeature();
@@ -9175,6 +9263,12 @@ export class ModelController {
         const a = (e.target as HTMLElement).closest<HTMLElement>("[data-a]")?.dataset.a;
         // Ctrl+click picks several bodies or cut list items, so the menu's Hide, Material… and sub-weldment act on all (exam #12).
         const kind = !a && this.mode.kind === "none" ? this.multiKind(id) : null;
+        // Two slow clicks on a feature's name rename it, as in other CAD apps and file managers (two quick ones edit it).
+        const was = this.slowClick, plain = !e.ctrlKey && !e.metaKey && !e.shiftKey && !!(e.target as HTMLElement).closest(".ft-name");
+        clearTimeout(this.slowTimer);
+        this.slowClick = plain && kind === "feature" ? { id, at: e.timeStamp } : null;
+        if (plain && was?.id === id && this.selected === id && kind === "feature" && e.detail === 1 && e.timeStamp - was.at > 600 && e.timeStamp - was.at < 2500)
+          this.slowTimer = window.setTimeout(() => { if (this.mode.kind === "none" && this.selected === id) this.startRename(id); }, 450);
         if (kind) {
           // Shift+click takes every row from the selected one to this one.
           if (e.shiftKey && this.selected && this.multiKind(this.selected) === kind) {
@@ -9296,6 +9390,7 @@ export class ModelController {
       r.addEventListener("dblclick", e => {
         if ((e.target as HTMLElement).matches("input")) return;
         if (id === "part" || id === "material") { this.editProps(); return; }
+        clearTimeout(this.slowTimer);
         if (id === "equations") { this.editEquations(); return; }
         if (id === "folder:bodies" || id === "folder:cutlist") return;
         if (id.startsWith("cut:")) { this.cutList(); return; }
