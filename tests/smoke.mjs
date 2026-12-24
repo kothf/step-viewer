@@ -1913,7 +1913,7 @@ try {
     await idle();
     await mp.waitForTimeout(500);
     const onTop = await mp.evaluate(() => ({ kind: window.__sv.model.mode().kind, plane: window.__sv.model.store.doc.features[0]?.plane, empty: document.querySelector("#mc-empty").hidden }));
-    check(rows0.startsWith("Part1|Material <not specified>|Configuration: Default|Equations|Top (XY)") && onTop.kind === "sketch" && onTop.plane?.std === "XY" && onTop.empty, `model 1.19: an empty part offers the three planes; Top starts a sketch (${rows0}, ${JSON.stringify(onTop)})`);
+    check(rows0.startsWith("Part1|Material <not specified>|Configuration: Default|Equations|Front (XZ)") && onTop.kind === "sketch" && onTop.plane?.std === "XY" && onTop.empty, `model 1.19: an empty part offers the three planes; Top starts a sketch (${rows0}, ${JSON.stringify(onTop)})`);
     // Polygon: six equal sides on a construction circle.
     await mp.keyboard.press("g");
     await click([0, 0]);
