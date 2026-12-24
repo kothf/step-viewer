@@ -226,7 +226,7 @@ export class AsmController {
   /** The last build's components and shown meshes: what Save keeps as the parts' display meshes. */
   /** Counts finished builds: part of the token that says a board-in-enclosure check is out of date. */
   private builtN = 0;
-  private lastBuilt: { comps: Component[]; parts: { id: string; data: PartData }[] } | null = null;
+  private lastBuilt: { comps: Component[]; parts: { id: string; data: PartData; partColors?: Float32Array }[] } | null = null;
   /** The display meshes the opened file kept, until a build of this document replaces them. */
   private filePreview: Uint8Array | null = null;
   /** The file's display meshes are on screen and no build has replaced them yet. */
@@ -975,7 +975,7 @@ export class AsmController {
           this.host.show(r.parts.map(p => p.data), tree, this.first && r.parts.length > 0);
           if (r.parts.length) this.first = false;
           this.previewShown = false;
-          this.lastBuilt = { comps: ex.doc.components, parts: r.parts.map(p => ({ id: p.id, data: p.data })) };
+          this.lastBuilt = { comps: ex.doc.components, parts: r.parts.map(p => ({ id: p.id, data: p.data, ...(p.partColors ? { partColors: p.partColors } : {}) })) };
           this.builtN++;
           this.applyOpacity();
           this.drawPicked();

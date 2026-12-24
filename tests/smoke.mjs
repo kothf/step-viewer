@@ -24495,6 +24495,19 @@ return res.maxDisplacement;`);
     await cp.click('#asm-quick [data-ac="undo"]');
     await cp.waitForFunction(() => window.__sv.viewer.parts[1].material.color.getHexString() === "339933", null, { timeout: 30000 }).catch(() => {});
     const back = await look();
+    // the part's body, feature and face colours show on its components; the coloured component covers them (1.1034.0)
+    const looks = await cp.evaluate(async () => {
+      const a = window.__sv.asm, key = a.doc.components[0].part, feats = a.doc.parts[key].doc.features;
+      const ex = feats.find(f => f.type === "extrude").id;
+      a.change(d => { const p = d.parts[key].doc; p.bodies = { [ex]: { color: [1, 0, 0] } }; p.faceColors = { [`${ex}:end`]: [0, 0, 1] }; });
+      return ex;
+    });
+    await cp.waitForFunction(() => window.__sv.viewer.parts[1].data.colors, null, { timeout: 60000 }).catch(() => {});
+    const faces = await cp.evaluate(() => window.__sv.viewer.parts.slice(0, 2).map(p => p.data.colors && p.data.faces.map(f => [...p.data.colors.slice(3 * p.data.index[3 * f.triStart], 3 * p.data.index[3 * f.triStart] + 3)].join(","))));
+    check(!!looks && faces[0] === null && faces[1]?.length === 6 && faces[1].filter(c => c === "1,0,0").length === 5 && faces[1].filter(c => c === "0,0,1").length === 1,
+      `asm 1.1034: a part's body and face colours show on its components, a component's own colour covers them (${JSON.stringify(faces)})`);
+    await cp.click('#asm-quick [data-ac="undo"]');
+    await cp.waitForFunction(() => !window.__sv.viewer.parts[1].data.colors, null, { timeout: 60000 }).catch(() => {});
     // opened lightweight, the component is drawn in its own colour from the meshes kept in the file
     const saved = Buffer.from(await cp.evaluate(async () => [...await window.__sv.asm.bytes()]));
     await cp.goto(`${origin}/index.html?debug&nocache&light`);
