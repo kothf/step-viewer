@@ -153,7 +153,8 @@ export function openOtherList(picks: OtherPick[], x: number, y: number, on: { li
   window.addEventListener("resize", close);
   window.addEventListener("wheel", wheel, true);
   btns.forEach((b, i) => {
-    b.addEventListener("pointerenter", () => b.focus());
+    // Only a pointer that moves chooses: the list often opens under one resting on the menu row that opened it.
+    b.addEventListener("pointermove", e => { if ((e.movementX || e.movementY) && document.activeElement !== b) b.focus(); });
     b.addEventListener("focus", () => on.lit(picks[i]));
     b.addEventListener("click", e => { close(); on.pick(picks[i], e); });
   });

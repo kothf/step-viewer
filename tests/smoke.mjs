@@ -5411,9 +5411,9 @@ try {
     // Right-click the top front edge: Select loop takes the four edges round its face.
     const [ex, ey] = await world([0, -15, 20]);
     await mp.mouse.click(ex, ey, { button: "right" });
-    // OK and Cancel come first (FR-UI-107), then the edge helpers.
+    // OK and Cancel come first (FR-UI-107), then Select other (1.1035.0) and the edge helpers.
     const items = await mp.evaluate(() => [...document.querySelectorAll("#mc-menu button")].slice(2).map(b => b.textContent).join("|"));
-    await mp.click("#mc-menu button:nth-child(4)");
+    await mp.locator("#mc-menu button", { hasText: "Select loop" }).click();
     const nLoop = await mp.evaluate(() => window.__sv.model.mode().draft.edges.length);
     await idle();
     await mp.waitForTimeout(300);
@@ -5424,10 +5424,10 @@ try {
     const [hx, hy] = await world([-10 + 5 * Math.cos(-1.1), 5 * Math.sin(-1.1), 20]);
     await mp.mouse.click(hx, hy, { button: "right" });
     const items2 = await mp.evaluate(() => [...document.querySelectorAll("#mc-menu button")].slice(2).map(b => b.textContent).join("|"));
-    await mp.click("#mc-menu button:nth-child(6)");
+    await mp.locator("#mc-menu button", { hasText: "same radius" }).click();
     const nSame = await mp.evaluate(() => window.__sv.model.mode().draft.edges.length);
     await mp.keyboard.press("Escape");
-    check(items === "Select loop|Select tangency|Select straight edges of the same length" && nLoop === 4 && /same radius/.test(items2) && nSame === 8, `model 1.36: fillet edge helpers, select loop and same radius (${items}, ${nLoop}, ${items2}, ${nSame})`);
+    check(items === "Select other…|Select loop|Select tangency|Select straight edges of the same length" && nLoop === 4 && /same radius/.test(items2) && nSame === 8, `model 1.36: fillet edge helpers, select loop and same radius (${items}, ${nLoop}, ${items2}, ${nSame})`);
     await ctx.close();
   }
 
@@ -8383,7 +8383,7 @@ try {
         await mp.keyboard.press("Escape");
         await mp.evaluate(() => window.__sv.modeller.hideShortcutBar());
       }
-      check(!!geo && geo.shown && geo.head !== "" && geo.items[0] === "Edit feature" && geo.items.includes("Suppress") && geo.items.includes("Delete") && geo.items.includes("Zoom to fit") && geo.bar > 0,
+      check(!!geo && geo.shown && geo.head !== "" && geo.items[0] === "Select other…" && geo.items[1] === "Edit feature" && geo.items.includes("Suppress") && geo.items.includes("Delete") && geo.items.includes("Zoom to fit") && geo.bar > 0,
         `model 1.535: right-click on a face lists its feature's commands under the context toolbar (FR-UI-025) (${JSON.stringify(geo)})`);
       // 1.537: Ctrl+click builds a selection of faces and edges that commands take; Esc clears it (FR-SEL-007).
       const spots = await mp.evaluate(() => {
