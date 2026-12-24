@@ -1,6 +1,7 @@
 // The Vault tab (FR-PDM-002, 080): create or open a vault, list its files with their state, version and lock,
 // and the commands Check out, Check in, Undo check-out, Get latest, History (open a version, roll back),
 // Add files, Save the open part to the vault, the audit trail and the integrity check.
+import { icon } from "../icons";
 import { askFile } from "../pickFile";
 import { menuIcon } from "../menuIcons";
 import { tApp } from "../desktop";
@@ -2353,7 +2354,7 @@ export class VaultPanel {
       const st = sel ? this.state.get(sel.id) : undefined;
       const row = (f: FileRec, depth = 0) => {
         const s = this.state.get(f.id) ?? { mine: false, by: null, modified: false, missing: false };
-        const lock = f.checkout ? `<span class="v-lock${s.mine ? " mine" : ""}" title="${esc(t("Checked out by {user}", { user: f.checkout.user }))}">🔒 <span translate="no">${esc(f.checkout.user)}</span></span>` : "";
+        const lock = f.checkout ? `<span class="v-lock${s.mine ? " mine" : ""}" title="${esc(t("Checked out by {user}", { user: f.checkout.user }))}">${icon("lock", 14)} <span translate="no">${esc(f.checkout.user)}</span></span>` : "";
         const color = v.stateOf(f.state).color;
         const pn = f.card?.[PART_NUMBER];
         const on = picked.has(f.id);

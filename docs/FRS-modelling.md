@@ -421,7 +421,7 @@ Indicative effort for one developer with AI assistance: P0 3–4 weeks, P1 8–1
 - **FR-SEL-001** (P1, M) Selection of faces, edges, vertices, sketch entities, sketch regions, bodies, features (via tree), planes, axes, points, components and mates (P4), with preselection highlight on hover (reuse Snapper logic).
 - **FR-SEL-002** (P1, M) Ctrl+click adds/removes; Esc clears; box selection (left to right: fully inside; right to left: crossing).
 - **FR-SEL-003** (P1, M) Selection filter (toolbar and F5): faces, edges, vertices, sketch entities, planes/axes, bodies, components.
-- **FR-SEL-004** (P1, M) **Select other** (Alt+click or right-click → Select other) cycles through hidden entities under the cursor.
+- **FR-SEL-004** (P1, M) **Select other** (Alt+click or right-click → Select other) cycles through hidden entities under the cursor. Done: Alt+click in measuring, mates and part commands; right-click ▸ Select other… lists every face and edge under the cursor with a highlight through the model, in parts, commands, sketches, assemblies, edit in context and model files.
 - **FR-SEL-005** (P2, S) Selection helpers: select tangent chain, select loop, select all fillets of a feature, select by type.
 - **FR-SEL-006** (P1, M) Feature commands accept pre-selection (select edges, then press Fillet) and post-selection (press Fillet, then pick).
 

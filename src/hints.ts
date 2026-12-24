@@ -2,6 +2,7 @@
 // opens, a Smart result appears, a section plane is added...). Each tip shows once;
 // "Turn off tips" stops them, and Help can reset or re-enable them.
 
+import { icon } from "./icons";
 import { t } from "./i18n";
 import { storage } from "./ui";
 
@@ -10,7 +11,7 @@ const SEEN = "sv:tips-seen";
 
 export const HINTS = {
   model: "Tip: click a face, edge or hole to measure it; click a second one for the distance, pitch or angle between them. Right-drag pans, the wheel zooms.",
-  live: "Tip: click a value in the result card to copy it. 📌 Pin keeps the result in the Measurements list; Esc clears it.",
+  live: "Tip: click a value in the result card to copy it. Pin keeps the result in the Measurements list; Esc clears it.",
   pair: "Tip: for two holes, switch between centre to centre, minimum and maximum in the result card.",
   section: "Tip: drag either arrow on the plane, or type an offset, to move the cut. The cut curves can be snapped to for measuring.",
   pcb: "Tip: click a pad, track or hole for its size; a second click gives pitch and clearance. Shift+click a shape for its area, 3 shows the board in 3D.",
@@ -41,7 +42,7 @@ function show(id: HintId) {
   const el = document.querySelector<HTMLElement>("#hint");
   if (!el) return;
   shown = id;
-  el.innerHTML = `<span class="hint-ico" aria-hidden="true">💡</span><span class="hint-txt"></span>
+  el.innerHTML = `<span class="hint-ico" aria-hidden="true">${icon("bulb")}</span><span class="hint-txt"></span>
     <span class="hint-acts"><button class="btn small" data-h="ok"></button><button class="btn small ghost" data-h="off"></button></span>`;
   render();
   el.hidden = false;

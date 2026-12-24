@@ -1,7 +1,7 @@
 // Assemblies that reference their part files: save beside, read the latest, missing files, old embedded files.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findMoved, memDir, resolveRefs, writeRefs, type RefBase } from "../../src/asm/refs";
+import { findMoved, liftLinks, memDir, resolveRefs, writeRefs, type RefBase } from "../../src/asm/refs";
 import { packPart, unpackPart } from "../../src/model/file";
 import { unpackAsm } from "../../src/asm/file";
 import { newPart } from "../../src/model/doc";
@@ -153,4 +153,25 @@ test("a new part whose name is another document's file is renamed and reported",
   dir.files.set("Cover.mcadprt", await packPart(part("Other"), APP));
   const w = await writeRefs(asmOf(["Cover"]), dir, new Map(), APP);
   assert.deepEqual(w.renamed, [{ name: "Cover", from: "Cover.mcadprt", to: "Cover (2).mcadprt" }]);
+});
+
+test("a virtual component stays inside through Save; parts of a virtual sub-assembly keep their files", async () => {
+  const dir = memDir(), base: RefBase = new Map();
+  const a = asmOf(["Glue", "Plate"]);
+  a.parts.s = { name: "Sub", file: "Sub.mcadasm", doc: newPart("x"), asm: asmOf(["Pin"], "sub"), link: { path: "sub/Sub.mcadasm", hash: "" } };
+  const saved = (await writeRefs(a, dir, base, APP, "", "A.mcadasm")).doc;
+  assert.ok(dir.files.has("sub/Pin.mcadprt"));
+  // Glue and Sub made virtual
+  for (const e of [saved.parts.k_Glue, saved.parts.s]) { if (e.asm) liftLinks(e.asm, e.link!.path); delete e.link; e.virtual = true; }
+  assert.equal(saved.parts.s.asm!.parts.k_Pin.link!.path, "sub/Pin.mcadprt");
+  const r = await writeRefs(saved, dir, base, APP, "", "A.mcadasm");
+  assert.deepEqual([r.doc.parts.k_Glue.link, r.doc.parts.s.link, r.written], [undefined, undefined, []]);
+  // Pin changed in its own file still arrives; Glue's old file does not
+  const pin = part("Pin"), glue = part("Glue");
+  pin.props = glue.props = { description: "new" } as never;
+  dir.files.set("sub/Pin.mcadprt", await packPart(pin, APP));
+  dir.files.set("Glue.mcadprt", await packPart(glue, APP));
+  const got = await resolveRefs(r.doc, dir, base);
+  assert.deepEqual(got.updated, ["Pin"]);
+  assert.equal(got.doc.parts.k_Glue.doc.props.description, undefined);
 });

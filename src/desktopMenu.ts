@@ -2,6 +2,7 @@ import { lang, onLangChange, t, tAs } from "./i18n";
 import { desktopCall, isDesktop } from "./desktop";
 import { vaultIcon, type VaultEntry } from "./pdm/menu";
 import { MI, menuIcon } from "./menuIcons";
+import { iconFile, isIcon } from "./icons";
 // The desktop app's menu bar (File, Edit, View, Vault, Help) as native menus, each item with the icon the
 // page's own menus give it (`menuIcon`). The page builds the items in its own
 // language and sends them to the shell (`set_menu`); a click comes back as `__mcDesktopMenu(id)`:
@@ -101,12 +102,13 @@ async function spec(h: MenuHost, fresh = false): Promise<Spec[]> {
 
 /** Menu icons are drawn at this size (GTK shows them at 16 px). */
 const ICON = 16;
-const covers = new Map<string, Promise<number[] | undefined>>();
+const pictures = new Map<string, Promise<number[] | undefined>>();
 
-/** A menu glyph as coverage, 0..255 per pixel row by row: the shell paints it in the theme's text colour,
- * so the same icons as the page's menus read on a light and on a dark system theme. */
-function coverOf(svg: string): Promise<number[] | undefined> {
-  let p = covers.get(svg);
+/** A menu glyph as pixels, red, green, blue and alpha 0..255 row by row: the page's own 3D picture. */
+function pixelsOf(markup: string): Promise<number[] | undefined> {
+  const name = /data-i3="([^"]+)"/.exec(markup)?.[1] ?? "";
+  if (!isIcon(name)) return Promise.resolve(undefined);
+  let p = pictures.get(name);
   if (!p) {
     p = new Promise(res => {
       const img = new Image(ICON, ICON);
@@ -117,16 +119,13 @@ function coverOf(svg: string): Promise<number[] | undefined> {
         if (!g) { res(undefined); return; }
         try {
           g.drawImage(img, 0, 0, ICON, ICON);
-          const d = g.getImageData(0, 0, ICON, ICON).data;
-          const out: number[] = [];
-          for (let i = 3; i < d.length; i += 4) out.push(d[i]);
-          res(out);
+          res([...g.getImageData(0, 0, ICON, ICON).data]);
         } catch { res(undefined); /* a canvas the engine will not read back: the item goes without */ }
       };
       img.onerror = () => res(undefined);
-      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg.replace(/currentColor/g, "#000"));
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(iconFile(name, ICON));
     });
-    covers.set(svg, p);
+    pictures.set(name, p);
   }
   return p;
 }
@@ -134,7 +133,7 @@ function coverOf(svg: string): Promise<number[] | undefined> {
 /** Every command gets its icon: the one the page's menus show for it. Headings (Vault) have none, as in the page. */
 async function withIcons(specs: Spec[]) {
   await Promise.all(specs.flatMap(m => m.items.filter(i => i.label && !i.id?.startsWith("v:-")).map(async i => {
-    i.icon = await coverOf(i.glyph ?? menuIcon(i.label!));
+    i.icon = await pixelsOf(i.glyph ?? menuIcon(i.label!));
     delete i.glyph;
   })));
 }

@@ -56,9 +56,10 @@ the bug: which other place to check, which test to add, what to document. Every 
   *If it fails:* storage moved between versions: add a migration and a test here.
 - **A8** · `apt-get remove mobiuscad` → binary, menu entry and mime XML gone; `~/.config/tech.aerocat.mobiuscad`
   and `~/.local/share/tech.aerocat.mobiuscad` kept (user data). Reinstall → data comes back.
-- **A10** · Part, assembly and drawing files (`.mcadprt`, `.mcadasm`, `.mcaddrw`) in the file manager → each kind has its
-  own icon (blue bracket, bracket with a pin, white sheet with views), in icon and list view and in a theme with its own
-  file icons (Adwaita, Papirus); after `dpkg -r` they are plain files again.
+- **A10** · A file of every format in one folder (part, assembly, drawing, results, plugin, sketch block; STEP, STL, IGES,
+  BREP, OBJ, 3MF, glTF, SLDPRT, SLDASM, Gerber, drill, DXF, DWG, VTU) in the file manager → each kind has its own icon
+  (`scripts/file-icons.mjs`), in icon and list view and in a theme with its own file icons (Adwaita, Papirus). Papirus
+  has STL, DXF and DWG icons of its own and keeps them. After `dpkg -r` they are plain files again.
 - **A9** · Package size and start: .deb ≤ 60 MB, installed size reported by `dpkg -s` matches.
 
 ## B. Start-up

@@ -8,6 +8,7 @@ Object.assign(globalThis, {
   document: { documentElement: { dataset: {} }, addEventListener() {} },
 });
 const { MI, menuIcon } = await import("../../src/menuIcons");
+const { ICON_NAMES, iconBody, iconFile } = await import("../../src/icons");
 
 test("each standard view has its own icon", () => {
   const names = ["Front", "Back", "Left", "Right", "Top", "Bottom", "Isometric", "Normal to"];
@@ -21,6 +22,20 @@ test("the desktop app's menu bar items have fitting icons, none the plain fallba
   assert.deepEqual(labels.filter(l => menuIcon(l) === MI.action), []);
 });
 
-test("glyphs are complete SVG files, so the desktop shell's menus can draw them", () => {
-  for (const [k, svg] of Object.entries(MI)) assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/, k);
+test("every glyph is one of the 3D icons, and each icon is a complete SVG file for the desktop shell's menus", () => {
+  for (const [k, svg] of Object.entries(MI)) assert.match(svg, /^<svg class="i3" data-i3="\w+"/, k);
+  for (const n of ICON_NAMES) {
+    const f = iconFile(n);
+    assert.match(f, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/, n);
+    assert.ok(!/NaN|Infinity|undefined/.test(f), n);
+    // inside the 24 × 24 box (a line's round end may reach half its width past it)
+    const at = [...iconBody(n).matchAll(/ d="([^"]+)"/g)].flatMap(m => m[1].match(/-?(?:\d+\.?\d*|\.\d+)/g)!.map(Number));
+    assert.ok(at.every(v => v >= -0.3 && v <= 24.3), `${n}: ${Math.min(...at)}..${Math.max(...at)}`);
+  }
+});
+
+test("no two icons are the same picture", () => {
+  const seen = new Map<string, string>();
+  const twins = ICON_NAMES.flatMap(n => { const b = iconBody(n), o = seen.get(b); seen.set(b, n); return o ? [`${o} = ${n}`] : []; });
+  assert.deepEqual(twins, []);
 });

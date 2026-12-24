@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Part, Viewer } from "../viewer/Viewer";
 import type { EdgeInfo, FaceInfo, V3 } from "../topology";
+import { polyDistance } from "../selectOther";
 
 /** Cut curves supplied by the section manager (part-local coordinates). */
 export type SectionSource = () => { part: Part; edges: EdgeInfo[] }[];
@@ -65,6 +66,12 @@ export class Snapper {
 
   sectionSource: SectionSource | null = null;
 
+  /**
+   * Select other (FR-SEL-004): while set, every pick answers with this face or edge, whatever lies in front of it
+   * ("none" = nothing of the shown parts: a component of the edit-in-context view was chosen).
+   */
+  forced: Snap | "none" | null = null;
+
   constructor(private viewer: Viewer) {}
 
   private toScreen(p: THREE.Vector3, out: THREE.Vector2) {
@@ -107,7 +114,7 @@ export class Snapper {
    * through a cap (the ray reaches it from inside the material) is hidden.
    */
   isVisible(world: THREE.Vector3, onCut = false): boolean {
-    if (this.seesThrough) return true;
+    if (this.seesThrough || this.forced) return true;
     const v = this.viewer;
     const s = world.clone().project(v.camera);
     if (s.z > 1) return false;
@@ -133,6 +140,7 @@ export class Snapper {
    * (FR-SEL-004) cycles through them to reach faces hidden behind the front one.
    */
   facesUnder(sx: number, sy: number): Snap[] {
+    if (this.forced) return this.forced !== "none" && this.forced.face ? [this.forced] : [];
     if (!SEL_FILTER.faces) return [];
     const v = this.viewer;
     const out: Snap[] = [];
@@ -148,6 +156,39 @@ export class Snapper {
   }
 
   /**
+   * Every edge within `px` pixels of a screen point, hidden ones included, of the faces the pointer's ray (and a ring of
+   * rays `px` around it) goes through: the nearest point on each and how far that is from the eye.
+   */
+  edgesUnder(sx: number, sy: number, px = 8): { part: Part; edge: EdgeInfo; point: THREE.Vector3; dist: number }[] {
+    if (!SEL_FILTER.edges) return [];
+    const v = this.viewer, seen = new Set<EdgeInfo>(), done = new Set<FaceInfo>();
+    const out: { part: Part; edge: EdgeInfo; point: THREE.Vector3; dist: number }[] = [];
+    const rays = [[0, 0]];
+    for (let k = 0; k < 8; k++) rays.push([Math.cos((k * Math.PI) / 4) * px, Math.sin((k * Math.PI) / 4) * px]);
+    const eye = this.probe.ray;
+    for (const [dx, dy] of rays) for (const h of this.hitsAt(this.ndc(sx + dx, sy + dy), true)) {
+      const part = v.partOf(h.object), face = part.data.faces[part.triFace[h.faceIndex!]];
+      if (!face || done.has(face)) continue;
+      done.add(face);
+      for (const id of face.edges) {
+        const edge = part.data.edges[id];
+        if (!edge || seen.has(edge)) continue;
+        seen.add(edge);
+        const M = v.placing(part), world: THREE.Vector3[] = [], scr = new THREE.Vector2();
+        for (let i = 0; i + 2 < edge.pts.length; i += 3) world.push(new THREE.Vector3(edge.pts[i], edge.pts[i + 1], edge.pts[i + 2]).applyMatrix4(M));
+        const near = polyDistance(world.map(w => (this.toScreen(w, scr) ? [scr.x, scr.y] : null)), sx, sy);
+        if (near.px > px) continue;
+        const point = world[near.seg].clone().lerp(world[near.seg + 1], near.u);
+        if (v.clipPlanes.some(pl => pl.distanceToPoint(point) < -1e-6 * v.modelSize)) continue;
+        out.push({ part, edge, point, dist: 0 });
+      }
+    }
+    this.probe.setFromCamera(this.ndc(sx, sy), v.camera);
+    for (const o of out) o.dist = o.point.clone().sub(eye.origin).dot(eye.direction);
+    return out;
+  }
+
+  /**
    * The nearest visible edge within the snap radius, whatever point snaps beat it in `pick` (a narrow face's
    * centre or a fillet's virtual corner sits within the radius of its edges): what a click that wants an edge takes.
    * Leaves the current snap and inference hint alone.
@@ -158,6 +199,7 @@ export class Snapper {
   }
 
   pick(sx: number, sy: number, edgesOnly = false): Snap | null {
+    if (this.forced) return this.forced === "none" || (edgesOnly && !this.forced.edge) ? null : this.forced;
     const v = this.viewer;
     const ndc = this.ndc(sx, sy);
     const hit = v.pickMeshes(ndc);

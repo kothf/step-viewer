@@ -2,6 +2,7 @@
 // distance/angle mates, motors on mates, exploded view and camera keys; play, loop, back and forth; record
 // a WebM video or an animated GIF of the view. Frames are solved in order with the assembly's mate solver
 // (each from the one before, so linkages do not flip) and cached until the study or the assembly changes.
+import { icon } from "../icons";
 import { menuIcon } from "../menuIcons";
 import { makeGrip } from "../resize";
 import { t, onLangChange, withLang } from "../i18n";
@@ -1332,12 +1333,12 @@ export class MotionManager {
 
   private trackLabel(k: Track): { icon: string; kind: string; name: string } {
     const mate = k.kind === "mate" || k.kind === "motor" ? (this.asm.doc?.mates ?? []).find(m => m.id === k.mate) : null;
-    if (k.kind === "mate") return { icon: "◆", kind: t("Mate keys"), name: mate?.name ?? "?" };
-    if (k.kind === "motor") return { icon: k.motion === "rotary" ? "⟳" : "⇄", kind: k.motion === "rotary" ? t("Rotary motor") : t("Linear motor"), name: mate?.name ?? "?" };
-    if (k.kind === "explode") return { icon: "✸", kind: t("Explode"), name: this.asm.doc?.explodes?.find(v => v.id === k.view)?.name ?? "?" };
-    if (k.kind === "pose") return { icon: "✥", kind: t("Placement"), name: this.asm.doc?.components.find(c => c.id === k.comp)?.name ?? "?" };
-    if (k.kind === "look") return { icon: "◐", kind: t("Appearance"), name: this.asm.doc?.components.find(c => c.id === k.comp)?.name ?? "?" };
-    return { icon: "◉", kind: t("Camera"), name: "" };
+    if (k.kind === "mate") return { icon: icon("key", 16), kind: t("Mate keys"), name: mate?.name ?? "?" };
+    if (k.kind === "motor") return { icon: icon(k.motion === "rotary" ? "rotate" : "arrows", 16), kind: k.motion === "rotary" ? t("Rotary motor") : t("Linear motor"), name: mate?.name ?? "?" };
+    if (k.kind === "explode") return { icon: icon("explode", 16), kind: t("Explode"), name: this.asm.doc?.explodes?.find(v => v.id === k.view)?.name ?? "?" };
+    if (k.kind === "pose") return { icon: icon("move", 16), kind: t("Placement"), name: this.asm.doc?.components.find(c => c.id === k.comp)?.name ?? "?" };
+    if (k.kind === "look") return { icon: icon("colour", 16), kind: t("Appearance"), name: this.asm.doc?.components.find(c => c.id === k.comp)?.name ?? "?" };
+    return { icon: icon("camera", 16), kind: t("Camera"), name: "" };
   }
 
   private x(tq: number) { return `${(100 * tq) / Math.max(1e-6, this.study.duration)}%`; }
@@ -1400,16 +1401,16 @@ export class MotionManager {
       + `<label class="mo-f"><select data-mo="study" aria-label="${esc(t("Study"))}">${studyOpts}</select></label>`
       + `<label class="mo-f"><select data-mo="type" aria-label="${esc(t("Study type"))}" title="${esc(t("Animation: motion from motors and keys only. Dynamics: motion from masses, gravity, springs and forces."))}"><option value="animation"${dyn ? "" : " selected"}>${esc(t("Animation"))}</option><option value="dynamics"${dyn ? " selected" : ""}>${esc(t("Dynamics"))}</option></select></label>`
       + `<label class="mo-f"><span>${esc(t("Name"))}</span><input type="text" data-mo="name" value="${esc(s.name)}" translate="no" spellcheck="false" /></label>`
-      + ib("new", "＋", t("New motion study")) + ib("dupstudy", "⧉", t("Duplicate motion study")) + ib("delstudy", "🗑", t("Delete motion study"), s.id ? "" : " disabled")
+      + ib("new", icon("new"), t("New motion study")) + ib("dupstudy", icon("copy"), t("Duplicate motion study")) + ib("delstudy", icon("delete"), t("Delete motion study"), s.id ? "" : " disabled")
       + `<label class="mo-f"><span>${esc(t("Duration"))}</span><input type="text" inputmode="decimal" data-mo="duration" value="${esc(fmt(s.duration))}" class="mo-n" /><span class="muted">${esc(t("s"))}</span></label>`
       + `<label class="mo-f"><span>fps</span><select data-mo="fps">${[15, 24, 30, 60].map(v => `<option${v === s.fps ? " selected" : ""}>${v}</option>`).join("")}</select></label>`
       + `<span class="mo-sp"></span>` + ib("close", "✕", t("Close motion study"))
       + `</div><div class="mo-head mo-transport" role="toolbar" aria-label="${esc(t("Playback"))}">`
-      + ib("start", "⏮", t("To start")) + ib("play", this.playing ? "⏸" : "▶", this.playing ? t("Pause") : t("Play")) + ib("stop", "⏹", t("Stop")) + ib("end", "⏭", t("To end"))
+      + ib("start", icon("toStart"), t("To start")) + ib("play", icon(this.playing ? "pause" : "play"), this.playing ? t("Pause") : t("Play")) + ib("stop", icon("stop"), t("Stop")) + ib("end", icon("toEnd"), t("To end"))
       + `<label class="mo-f"><select data-mo="mode" aria-label="${esc(t("Playback mode"))}">${(["once", "loop", "reciprocate"] as const).map(m => `<option value="${m}"${m === playMode ? " selected" : ""}>${esc(t(m === "once" ? "Play once" : m === "loop" ? "Loop" : "Reciprocate"))}</option>`).join("")}</select></label>`
       + `<label class="mo-f"><select data-mo="speed" aria-label="${esc(t("Playback speed"))}">${[0.25, 0.5, 1, 2, 4].map(v => `<option value="${v}"${v === this.speed ? " selected" : ""}>${v}×</option>`).join("")}</select></label>`
       + `<span class="mo-time" data-mo="time" aria-live="off"></span><span class="mo-calc muted" data-mo="calc" role="status" hidden></span>`
-      + ib("zin", "⊕", t("Zoom in on the timeline"), this.zoom >= MAX_ZOOM ? " disabled" : "") + ib("zout", "⊖", t("Zoom out on the timeline"), this.zoom <= 1 ? " disabled" : "") + ib("zfit", "⤢", t("Fit the whole study"), this.zoom <= 1 ? " disabled" : "")
+      + ib("zin", icon("zoom"), t("Zoom in on the timeline"), this.zoom >= MAX_ZOOM ? " disabled" : "") + ib("zout", icon("zoomOut"), t("Zoom out on the timeline"), this.zoom <= 1 ? " disabled" : "") + ib("zfit", icon("fit"), t("Fit the whole study"), this.zoom <= 1 ? " disabled" : "")
       + `<select data-mo="add" aria-label="${esc(t("Add track…"))}">${addOpts}</select>`
       + `<button class="btn small" data-mo="addkey"${this.sel && this.study.tracks.find(k => k.id === this.sel!.track)?.kind !== "motor" ? "" : " disabled"} title="${esc(t("Add a key at the playhead to the selected track"))}">${esc(t("Add key"))}</button>`
       + `<button class="btn small mo-autokey" data-mo="autokey" aria-pressed="${this.autoKey}" title="${esc(t("Autokey: turning, panning or zooming the view puts a camera key at the playhead, and dragging a component no mate holds puts a placement key there"))}">${esc(t("Autokey"))}</button>`
@@ -1545,7 +1546,7 @@ export class MotionManager {
     if (!this.open) return;
     const p = this.pane.querySelector<HTMLButtonElement>("[data-mo=play]");
     const busy = this.playing || !!this.pendingPlay;
-    if (p) { p.textContent = busy ? "⏸" : "▶"; const l = busy ? t("Pause") : t("Play"); p.title = l; p.setAttribute("aria-label", l); }
+    if (p) { p.innerHTML = icon(busy ? "pause" : "play"); const l = busy ? t("Pause") : t("Play"); p.title = l; p.setAttribute("aria-label", l); }
     const w = this.pane.querySelector<HTMLButtonElement>("[data-mo=webm]"), g = this.pane.querySelector<HTMLButtonElement>("[data-mo=gif]");
     if (w) { w.textContent = this.recording === "webm" ? t("Stop recording") : t("Video"); w.disabled = !!this.recording && this.recording !== "webm"; }
     if (g) { g.textContent = this.recording === "gif" ? t("Stop recording") : "GIF"; g.disabled = !!this.recording && this.recording !== "gif"; }

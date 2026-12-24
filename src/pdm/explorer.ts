@@ -3,6 +3,7 @@
 // Ctrl/Shift, a right-click menu, drag and drop to move or add), a preview on the right and the selected file's
 // data card, versions, references and bill of materials in tabs under the list. The side panel's Vault tab stays
 // the quick list; both run the same commands through `VaultPanel`, so a change made in one shows in the other.
+import { icon, type IconName } from "../icons";
 import { onLangChange, t, tAs } from "../i18n";
 import "./explorer.css";
 import { makeGrip } from "../resize";
@@ -57,32 +58,14 @@ const csvOf = (rows: (string | number)[][]) => rows.map(r => r.map(x => `"${Stri
 const KIND_LABEL: Record<string, string> = { part: "Part", assembly: "Assembly", drawing: "Drawing" };
 const typeOf = (f: FileRec) => (KIND_LABEL[f.kind] ? t(KIND_LABEL[f.kind]) : (base(f.path).split(".").pop() ?? "").toUpperCase());
 
-const svg = (d: string, cls = "") => `<svg class="vx-i${cls ? ` ${cls}` : ""}" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round">${d}</svg>`;
+const svg = (d: IconName, cls = "") => icon(d, 18, `vx-i${cls ? ` ${cls}` : ""}`);
 const ICON = {
-  part: '<path d="M8 2l5 3v6l-5 3-5-3V5z M8 8l5-3 M8 8v6 M8 8L3 5"/>',
-  assembly: '<path d="M2 5l4-2 4 2v4l-4 2-4-2z M10 7l4 2v4l-4 2-4-2v-2"/>',
-  drawing: '<path d="M3 2h7l3 3v9H3z M10 2v3h3 M5 9h6 M5 11.5h4"/>',
-  file: '<path d="M4 2h6l3 3v9H4z M10 2v3h3"/>',
-  folder: '<path d="M2 4.5V12.5h12V6H7.5L6 4.5z"/>',
-  vault: '<path d="M2.5 3h11v10h-11z M8 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4 M8 6v-.8 M8 10v.8 M10 8h.8 M6 8h-.8 M3.5 13v1 M12.5 13v1"/>',
-  lock: '<path d="M4.5 7.5h7v6h-7z M6 7.5V5.5a2 2 0 0 1 4 0v2"/>',
-  add: '<path d="M8 3v10 M3 8h10"/>',
-  newdir: '<path d="M2 4.5V12.5h12V6H7.5L6 4.5z M10 8v3 M8.5 9.5h3"/>',
-  out: '<path d="M4.5 7.5h7v6h-7z M6 7.5V5.5a2 2 0 0 1 3.9-.6"/>',
-  in: '<path d="M4.5 7.5h7v6h-7z M6 7.5V5.5a2 2 0 0 1 4 0v2 M6.5 10.5l1.2 1.2 2-2.4"/>',
-  undo: '<path d="M5 6H10a3 3 0 0 1 0 6H6 M7 4L5 6l2 2"/>',
-  latest: '<path d="M8 2.5v8 M5 7.5l3 3 3-3 M3 13.5h10"/>',
-  state: '<path d="M2.5 8h3l1.5-3 2 6 1.5-3h3"/>',
-  more: '<path d="M4 8h.01 M8 8h.01 M12 8h.01" stroke-width="2.4"/>',
-  filter: '<path d="M2.5 3.5h11l-4.3 5v4l-2.4 1v-5z"/>',
-  refresh: '<path d="M13 8a5 5 0 1 1-1.5-3.6 M13 2.5v3h-3"/>',
-  up: '<path d="M8 13V3.5 M4 7.5l4-4 4 4"/>',
-  open: '<path d="M2 4.5V12.5h12V6H7.5L6 4.5z M5 9.5h6 M9 7.5l2 2-2 2"/>',
-  save: '<path d="M3 2.5h8l2 2v9H3z M5.5 2.5v3.5h5V2.5 M5.5 13.5v-4h5v4"/>',
-  mine: '<path d="M4.5 7.5h7v6h-7z M6 7.5V5.5a2 2 0 0 1 4 0v2 M8 10v1.4"/>',
-  bin: '<path d="M3 4.5h10 M6 4.5V3h4v1.5 M4.5 4.5l.7 9h5.6l.7-9"/>',
-};
-const kindIcon = (k: string) => svg(ICON[k as "part"] ?? ICON.file, `vx-k-${KIND_LABEL[k] ? k : "file"}`);
+  part: "part", assembly: "assembly", drawing: "drawing", file: "file", folder: "folder", vault: "vault",
+  lock: "lock", add: "add", newdir: "folderAdd", out: "checkOut", in: "checkIn", undo: "undo", latest: "latest",
+  state: "state", more: "menu", filter: "filter", refresh: "reset", up: "rollUp", open: "folderOut", save: "save",
+  mine: "user", bin: "delete",
+} as const satisfies Record<string, IconName>;
+const kindIcon = (k: string, cls = "") => svg(ICON[k as "part"] ?? ICON.file, `vx-k-${KIND_LABEL[k] ? k : "file"}${cls ? ` ${cls}` : ""}`);
 
 export class VaultExplorer {
   readonly el: HTMLElement;
@@ -369,8 +352,8 @@ export class VaultExplorer {
     const canCo = ids.some(id => this.panel.canCheckOut(id)), mine = ids.some(id => this.panel.isMine(id));
     const trs = ids.length ? this.panel.commonTransitions(ids) : [];
     const doc = this.panel.docName, inVault = !!this.panel.openFileState;
-    const b = (x: string, icon: string, label: string, on = true, extra = "", title = "") =>
-      `<button class="vx-b" data-x="${x}"${on ? "" : " disabled"} title="${esc(title || label)}"${extra}>${svg(icon)}<span class="vx-bl">${esc(label)}</span></button>`;
+    const b = (x: string, pic: IconName, label: string, on = true, extra = "", title = "") =>
+      `<button class="vx-b" data-x="${x}"${on ? "" : " disabled"} title="${esc(title || label)}"${extra}>${svg(pic)}<span class="vx-bl">${esc(label)}</span></button>`;
     const where = this.folder === MINE ? t("Checked out to me") : this.folder || v.info.name;
     return `<div class="vx-bar" role="toolbar" aria-label="${esc(t("Vault commands"))}">
       <div class="vx-grp">
@@ -487,7 +470,7 @@ export class VaultExplorer {
 
   /** Columns turned off with Columns (kept in this browser). */
   private hidden = new Set<Col>((() => { try { return JSON.parse(storage.get("mc:vxHide") || '["pn"]') as Col[]; } catch { return [] as Col[]; } })());
-  private colsBtn() { return `<button class="vx-b vx-cols" data-x="cols" aria-haspopup="menu" title="${esc(t("Show or hide columns"))}">${svg('<path d="M2.5 3h11v10h-11z M6.5 3v10 M10 3v10"/>')}<span>${esc(t("Columns"))}</span></button>`; }
+  private colsBtn() { return `<button class="vx-b vx-cols" data-x="cols" aria-haspopup="menu" title="${esc(t("Show or hide columns"))}">${svg("table")}<span>${esc(t("Columns"))}</span></button>`; }
 
   private fitWatch: ResizeObserver;
   private inList = false;
@@ -617,7 +600,7 @@ export class VaultExplorer {
       : `<p class="vx-pv-lock muted">${esc(v.stateOf(f.state).checkout ? t("Checked in: read-only until you check it out.") : t("Read-only in this state"))}</p>`;
     const thumb = this.thumbs.get(f.id);
     const trs = v.allowedTransitions(f);
-    box.innerHTML = `<div class="vx-pic">${thumb ? `<img src="${thumb}" alt="${esc(t("Preview of {name}", { name: base(f.path) }))}" />` : kindIcon(f.kind).replace('class="vx-i', 'class="vx-i vx-big')}</div>
+    box.innerHTML = `<div class="vx-pic">${thumb ? `<img src="${thumb}" alt="${esc(t("Preview of {name}", { name: base(f.path) }))}" />` : kindIcon(f.kind, "vx-big")}</div>
       <h3 class="vx-pv-name" translate="no">${esc(base(f.path))}</h3>
       <p class="muted vx-pv-path" translate="no">${esc(dirOf(f.path) || v.info.name)}</p>
       <div class="vx-pv-tags"><span class="vx-pill"><i style="background:${esc(color)}"></i>${esc(tn(f.state))}</span><span class="vx-pill">v${lv.n}</span>${f.revision ? `<span class="vx-pill">${esc(t("Rev {rev}", { rev: f.revision }))}</span>` : ""}${st?.modified ? `<span class="vx-pill vx-pill-w">${esc(st.mine ? t("modified") : t("outdated"))}</span>` : ""}</div>

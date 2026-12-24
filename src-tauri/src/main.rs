@@ -96,32 +96,12 @@ struct ItemSpec {
     label: Option<String>,
     key: Option<String>,
     on: Option<bool>,
-    /// The item's icon as coverage, 0..255 per pixel, `ICON` × `ICON` row by row (the page draws the same glyph
-    /// its own menus show); painted here in the theme's text colour, so it reads on light and dark themes.
+    /// The item's icon, `ICON` × `ICON` pixels as red, green, blue and alpha row by row (the page draws the
+    /// picture its own menus show; its dark edges and light faces read on light and dark themes).
     icon: Option<Vec<u8>>,
 }
 
 const ICON: u32 = 16;
-
-/// The colour menu text has in the window's GTK theme (RGB, 0..255); grey where it cannot be read.
-fn text_colour(window: &WebviewWindow) -> [u8; 3] {
-    #[cfg(target_os = "linux")]
-    {
-        use gtk::prelude::{ContainerExt, StyleContextExt, WidgetExt};
-        // GTK is up once the window is (a menu item's own style, so a theme with dark menus on a light
-        // window still gets light icons)
-        if window.gtk_window().is_ok() {
-            let menu = gtk::Menu::new();
-            let item = gtk::MenuItem::with_label("x");
-            menu.add(&item);
-            let c = item.style_context().color(gtk::StateFlags::NORMAL);
-            let b = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-            return [b(c.red()), b(c.green()), b(c.blue())];
-        }
-    }
-    let _ = window;
-    [128, 128, 128]
-}
 
 /// The menu library builds an item with an icon as a box holding an image and a label, and leaves the label
 /// without its item, so no shortcut is written beside it: tie each label to its item.
@@ -143,10 +123,9 @@ fn show_shortcuts(window: &WebviewWindow) {
     }
 }
 
-fn icon_image(cover: &[u8], rgb: [u8; 3]) -> Option<tauri::image::Image<'static>> {
-    if cover.len() != (ICON * ICON) as usize { return None; }
-    let rgba = cover.iter().flat_map(|&a| [rgb[0], rgb[1], rgb[2], a]).collect::<Vec<_>>();
-    Some(tauri::image::Image::new_owned(rgba, ICON, ICON))
+fn icon_image(rgba: &[u8]) -> Option<tauri::image::Image<'static>> {
+    if rgba.len() != (ICON * ICON * 4) as usize { return None; }
+    Some(tauri::image::Image::new_owned(rgba.to_vec(), ICON, ICON))
 }
 
 /// A shortcut as the page writes it ("Ctrl+S") for the menu: ⌘ on macOS, Ctrl elsewhere.
@@ -177,7 +156,6 @@ fn system_item(app: &AppHandle, id: &str) -> Option<tauri::Result<PredefinedMenu
 #[tauri::command]
 fn set_menu(app: AppHandle, window: WebviewWindow, items: State<MenuItems>, menus: Vec<MenuSpec>) -> Result<(), String> {
     let mut by_id = HashMap::new();
-    let rgb = text_colour(&window);
     let bar = Menu::new(&app).map_err(err)?;
     for m in menus {
         let sub = Submenu::new(&app, &m.label, true).map_err(err)?;
@@ -192,7 +170,7 @@ fn set_menu(app: AppHandle, window: WebviewWindow, items: State<MenuItems>, menu
                     // system items the page asks for on macOS only
                     if id.starts_with("p:") { continue; }
                     let key = it.key.as_deref().map(accel);
-                    let icon = it.icon.as_deref().and_then(|c| icon_image(c, rgb));
+                    let icon = it.icon.as_deref().and_then(icon_image);
                     let item = IconMenuItem::with_id(&app, id.clone(), it.label.unwrap_or_default(), it.on.unwrap_or(true), icon, key.as_deref())
                         .map_err(err)?;
                     sub.append(&item).map_err(err)?;

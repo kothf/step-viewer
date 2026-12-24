@@ -1,6 +1,7 @@
 // Side panels for the PCB view: layer list (visibility, colour, order),
 // measurement manager, tools, units and the readout card.
 
+import { icon } from "../icons";
 import type { GerberView, GMeasure, GTool } from "./GerberView";
 import type { GUnit } from "./model";
 import { bindTabs, busy, fitTabStrip, confirmModal, emptyState, type Panels } from "../ui";
@@ -66,7 +67,7 @@ export function bindGerberPanel(g: GerberView, opts: { copy: (text: string) => v
       row.title = `${l.L.name}\n${t("{n} objects", { n: l.L.objs.length.toLocaleString() })} · ${l.L.format === "excellon" ? "Excellon" : "Gerber"}, ${l.L.units}${l.L.warnings.length ? "\n" + l.L.warnings.map(w => t(w)).join("\n") : ""}`;
       const name = esc(layerLabel(l.L.label));
       row.innerHTML = `<button class="grip" title="${esc(t("Drag, or Alt+↑ / Alt+↓, to reorder"))}" aria-label="${esc(t("Reorder {name}: Alt+Up or Alt+Down", { name: layerLabel(l.L.label) }))}">⋮⋮</button>
-        <button class="eye" title="${esc(t("Show / hide"))}" aria-label="${esc(t(l.visible ? "Hide {name}" : "Show {name}", { name: layerLabel(l.L.label) }))}" aria-pressed="${l.visible}">${l.visible ? "◉" : "○"}</button>
+        <button class="eye" title="${esc(t("Show / hide"))}" aria-label="${esc(t(l.visible ? "Hide {name}" : "Show {name}", { name: layerLabel(l.L.label) }))}" aria-pressed="${l.visible}">${icon(l.visible ? "show" : "hide", 16)}</button>
         <input type="color" value="${l.color}" title="${esc(t("Layer colour"))}" aria-label="${esc(t("Colour of {name}", { name: layerLabel(l.L.label) }))}" />
         <span class="g-name"><b>${name}</b><small translate="no">${esc(l.L.name)}${l.L.warnings.length ? ` <span role="img" aria-label="${esc(t("has warnings"))}">⚠</span>` : ""}</small></span>
 `;
@@ -114,7 +115,7 @@ export function bindGerberPanel(g: GerberView, opts: { copy: (text: string) => v
       el.style.setProperty("--c", "#22d3ee");
       const title = `${i + 1}. ${t(m.title)}`, val = m.text();
       el.innerHTML = `<span class="dot" aria-hidden="true"></span><button class="m-main" aria-pressed="${m.id === g.selected}" title="${esc(`${title}: ${val}`)}"><span class="t">${esc(title)}</span><span class="val">${esc(val)}</span></button>
-        <span class="acts"><button class="vis" title="${t("Show / hide")}" aria-label="${t(m.visible ? "Hide measurement {n}" : "Show measurement {n}", { n: i + 1 })}" aria-pressed="${m.visible}">${m.visible ? "◉" : "○"}</button><button class="del" title="${t("Delete")}" aria-label="${t("Delete measurement {n}", { n: i + 1 })}">✕</button></span>`;
+        <span class="acts"><button class="vis" title="${t("Show / hide")}" aria-label="${t(m.visible ? "Hide measurement {n}" : "Show measurement {n}", { n: i + 1 })}" aria-pressed="${m.visible}">${icon(m.visible ? "show" : "hide", 16)}</button><button class="del" title="${t("Delete")}" aria-label="${t("Delete measurement {n}", { n: i + 1 })}">✕</button></span>`;
       el.querySelector(".m-main")!.addEventListener("click", () => { g.selected = m.id; g.drawOverlay(); renderAll(); });
       el.querySelector(".vis")!.addEventListener("click", e => { e.stopPropagation(); m.visible = !m.visible; g.drawOverlay(); renderAll(); });
       el.querySelector(".del")!.addEventListener("click", e => { e.stopPropagation(); g.deleteMeasurement(m.id); });
