@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1042.0] - 2026-12-24
+
+### Fixed
+
+- A click on a face or an edge of a part covered the top of the view with the code of the icons (since 1.1036.0). The selection path shows its pictures again, in parts and in assemblies.
+- The sign of a plugin's feature in the tree is always shown as text, so an opened part file cannot put page code there.
+
 ## [1.1041.0] - 2026-12-24
 
 ### Added
@@ -7595,7 +7602,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1041.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1042.0...HEAD
+[1.1042.0]: https://github.com/kothf/step-viewer/compare/v1.1041.0...v1.1042.0
 [1.1041.0]: https://github.com/kothf/step-viewer/compare/v1.1040.0...v1.1041.0
 [1.1040.0]: https://github.com/kothf/step-viewer/compare/v1.1039.0...v1.1040.0
 [1.1039.0]: https://github.com/kothf/step-viewer/compare/v1.1038.0...v1.1039.0
