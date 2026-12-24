@@ -8452,6 +8452,7 @@ export const RU: Record<string, string> = {
   "Script copied": "Скрипт скопирован",
   "Script": "Скрипт",
   "Send": "Отправить",
+  "Not sent yet. {why}. Your text stays here.": "Пока не отправлено. {why}. Текст остаётся здесь.",
   "Set up the assistant": "Настроить ассистента",
   "Shape before": "Форма до изменения",
   "Small edits and short questions.": "Небольшие правки и короткие вопросы.",

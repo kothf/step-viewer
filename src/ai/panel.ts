@@ -183,6 +183,8 @@ export class AiPanel {
   private voiceWhy = "";
   /** While options are made: [option being built, how many] (AIV4). */
   private varAt: [number, number] | null = null;
+  /** Send was pressed with no provider set up: the composer says so until there is one. */
+  private unsent = false;
   /** An option is being put on the model in place of another. */
   private swapping = false;
 
@@ -367,7 +369,7 @@ export class AiPanel {
     this.render();
   }
 
-  focus() { this.root.querySelector<HTMLElement>("#ai-q:not([disabled])")?.focus(); }
+  focus() { this.root.querySelector<HTMLElement>("#ai-q")?.focus(); }
   get reviewing() { return !!this.pending; }
 
   render() {
@@ -380,12 +382,16 @@ export class AiPanel {
 
   private render0(kept = false) {
     const c = loadConfig(), why = notReady(c);
+    if (!why) this.unsent = false;
     const s = c.provider ? settingsOf(c, c.provider) : null;
     const who = c.provider && s ? `${t(providerInfo(c.provider).label)} · ${s.reasoning || s.fast}` : "";
     const run = !!this.running, p = this.pending;
     const act = document.activeElement as HTMLElement | null, inside = !!act?.closest("#rp-ai");
     const focused = inside && !act!.dataset.dfm && !act!.dataset.dfmLim ? act!.dataset.ai ?? act!.id : "";
     const dfmFocus = inside ? (act!.dataset.dfm ? `[data-dfm="${act!.dataset.dfm}"]` : act!.dataset.dfmLim ? `[data-dfm-lim="${act!.dataset.dfmLim}"]` : "") : "";
+    // A redraw while the request is being typed keeps the caret (and the box's scroll) where they were.
+    const typed = act?.id === "ai-q" ? act as HTMLTextAreaElement : null;
+    const caret = typed && { a: typed.selectionStart, b: typed.selectionEnd, top: typed.scrollTop, text: typed.value };
     this.root.innerHTML = `<h2 class="rp-title">${t("Assistant")}</h2>
 <div class="ai-head"><span class="ai-who" translate="no" title="${esc(t("Provider and model"))}">${esc(who)}</span>
   <button class="btn small" data-ai="new" ${this.cards.length && !run ? "" : "disabled"} title="${esc(this.cards.length ? t("Start over: the assistant forgets this conversation") : t("Nothing to clear yet"))}">${t("New conversation")}</button>
@@ -408,17 +414,20 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   <div class="row"><button class="btn small" data-ai="copy">${t("Copy")}</button><button class="btn small" data-ai="runedit" ${run ? "disabled" : ""}>${t("Run my edit")}</button></div></details>` : ""}
 <div class="ai-compose">
   ${this.chipsHtml()}
-  <textarea id="ai-q" rows="3" placeholder="${esc(t("Describe a part or a change"))}" aria-label="${esc(t("Your request"))}" aria-describedby="ai-qhelp" aria-autocomplete="list"${slashMatches(this.draft).length ? ' aria-controls="ai-slash"' : ""} ${why ? "disabled" : ""}>${esc(this.draft)}</textarea>
+  <textarea id="ai-q" rows="3" placeholder="${esc(t("Describe a part or a change"))}" aria-label="${esc(t("Your request"))}" aria-describedby="ai-qhelp${this.unsent && why ? " ai-unsent" : ""}" aria-autocomplete="list"${slashMatches(this.draft).length ? ' aria-controls="ai-slash"' : ""}>${esc(this.draft)}</textarea>
   ${this.slashHtml()}
   <p class="muted ai-qhelp" id="ai-qhelp">${t("Enter sends, Shift+Enter starts a new line, / lists commands")}</p>
   ${this.voiceStatusHtml()}
-  <div class="row ai-sendrow">${this.voiceButtonHtml()}${run ? `<button class="btn small" data-ai="stop">${t("Stop")} <kbd>Esc</kbd></button>` : `<button class="btn small primary" data-ai="send" ${why ? "disabled" : ""}>${t("Send")}</button>`}</div>
+  ${this.unsent && why ? `<div class="ai-unsent" role="alert"><p id="ai-unsent">${esc(t("Not sent yet. {why}. Your text stays here.", { why: t(why) }))}</p><button class="btn small" data-ai="settings">${t("Set up the assistant")}</button></div>` : ""}
+  <div class="row ai-sendrow">${this.voiceButtonHtml()}${run ? `<button class="btn small" data-ai="stop">${t("Stop")} <kbd>Esc</kbd></button>` : `<button class="btn small primary" data-ai="send">${t("Send")}</button>`}</div>
 </div>`;
     const log = this.root.querySelector("#ai-log");
     if (log) log.scrollTop = log.scrollHeight;
     if (kept) { /* keepPlace puts the focus back */ }
     else if (focused) (this.root.querySelector<HTMLElement>(`[data-ai="${focused}"]`) ?? this.root.querySelector<HTMLElement>(`#${focused}`))?.focus();
     else if (dfmFocus) this.root.querySelector<HTMLElement>(dfmFocus)?.focus();
+    const box = caret && this.root.querySelector<HTMLTextAreaElement>("#ai-q");
+    if (caret && box && box.value === caret.text) { box.setSelectionRange(caret.a, caret.b); box.scrollTop = caret.top; }
     this.dfmSig = this.dfm.sig();
     this.xpSig = this.xp.sig();
     this.itSig = this.it.sig();
@@ -705,8 +714,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (this.voice.listening) { this.voice.stop(); return; }
     if (!this.voice.supported) { toast(t("This browser cannot turn speech into text. Use Chrome, Edge or Safari"), "warn"); return; }
     if (this.running) return;
-    const q = this.root.querySelector<HTMLTextAreaElement>("#ai-q");
-    if (q?.disabled) return;
+    if (notReady(loadConfig())) { toast(t("Set up the Assistant first"), "warn"); return; }
     this.voiceWhy = "";
     if (!this.voice.start(this.draft)) return;
     if (!this.pen?.on && !this.penWhy()) { this.penFor()?.start("point"); this.syncContext(); }
@@ -1043,7 +1051,12 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     }
     const pick = ask.fresh ? NO_PICK : given ?? this.pickNow();
     const why = notReady();
-    if (why) { toast(t(why), "warn"); return; }
+    if (why) {
+      // Typed in the box: the reason goes beside it and the text stays (a toast is gone before the set-up is done).
+      if (given || more.extra) toast(t(why), "warn");
+      else { this.unsent = true; this.render(); this.focus(); this.root.querySelector(".ai-sendrow")?.scrollIntoView({ block: "nearest" }); }
+      return;
+    }
     if (this.pending) this.keep();
     const blocked = ask.fresh ? "" : this.host.blocked();
     if (blocked) { this.cards.push({ who: "info", tx: () => t(blocked) }); this.render(); return; }
