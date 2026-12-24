@@ -1427,6 +1427,8 @@ export interface PartDoc {
   /** Lock external references (FR-ASM-030): in-context planes keep their stored values. */
   ctxLocked?: boolean;
   stdHidden?: ("XY" | "XZ" | "YZ")[];
+  /** Standard planes shown although the part has a body: with a body they leave the view until a command needs them. */
+  stdShown?: ("XY" | "XZ" | "YZ")[];
   /** Bodies folder (FR-BODY-001): per body key (see `Modeller.bodyInfo`), a name, hidden, colour, and its own material (FR-MAT-001; absent = the part's). */
   bodies?: Record<string, { name?: string; hidden?: boolean; color?: V3; material?: MatRef }>;
   /**

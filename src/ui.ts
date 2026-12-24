@@ -279,12 +279,14 @@ export function bindTabs(list: HTMLElement, onSelect: (tab: string) => void) {
     if (focus) b.focus();
     onSelect(b.dataset.tab!);
   };
+  /** A strip of tabs one above the other (the folded right panel) is walked with ↑ and ↓ too. */
+  const upright = () => getComputedStyle(list).flexDirection === "column";
   tabs.forEach(b => {
     b.addEventListener("click", () => select(b));
     b.addEventListener("keydown", e => {
       // Arrows walk the tabs on offer: a hidden tab (Features with no part open) is skipped.
       const shown = tabs.filter(t => !t.hidden), k = shown.indexOf(b);
-      const j = e.key === "ArrowRight" ? k + 1 : e.key === "ArrowLeft" ? k - 1 : e.key === "Home" ? 0 : e.key === "End" ? shown.length - 1 : null;
+      const j = e.key === "ArrowRight" || (e.key === "ArrowDown" && upright()) ? k + 1 : e.key === "ArrowLeft" || (e.key === "ArrowUp" && upright()) ? k - 1 : e.key === "Home" ? 0 : e.key === "End" ? shown.length - 1 : null;
       if (j === null || !shown.length) return;
       e.preventDefault();
       select(shown[(j + shown.length) % shown.length], true);
@@ -349,9 +351,15 @@ export const breakpoint = (): Breakpoint => (innerWidth >= 1280 ? "desktop" : in
  */
 export function initPanels(app: HTMLElement) {
   const key = (side: "left" | "right") => `sv:panel:${side}:${breakpoint()}`;
+  const narrow = () => innerWidth <= 900;
   const isOpen = (side: "left" | "right") => {
+    const pcb = app.classList.contains("gerber");
+    // Narrow 3D layouts stack the panel under the view and have no button to fold it.
+    if (!pcb && narrow()) return true;
     const v = storage.get(key(side));
     if (v) return v === "open";
+    // The 3D view starts with its right panel folded to the strip of page buttons: the model gets the room.
+    if (side === "right" && !pcb) return false;
     return !(side === "left" && breakpoint() === "tablet" && app.classList.contains("gerber"));
   };
   const apply = () => {
@@ -363,6 +371,7 @@ export function initPanels(app: HTMLElement) {
   };
   const toggle = (side: "left" | "right") => {
     if (breakpoint() === "mobile" && app.classList.contains("gerber")) { setSheet(side === "left" ? "layers" : "tools"); return; }
+    if (narrow() && !app.classList.contains("gerber")) return;
     storage.set(key(side), isOpen(side) ? "closed" : "open");
     apply();
   };
@@ -404,10 +413,11 @@ export function initPanels(app: HTMLElement) {
     e.preventDefault();
     toggle(e.key === "[" ? "left" : "right");
   });
-  let bp = breakpoint();
+  let bp = breakpoint(), wasNarrow = narrow();
   window.addEventListener("resize", () => {
-    if (breakpoint() === bp) return;
+    if (breakpoint() === bp && narrow() === wasNarrow) return;
     bp = breakpoint();
+    wasNarrow = narrow();
     if (bp !== "mobile" && app.dataset.sheet) setSheet("");
     apply();
   });

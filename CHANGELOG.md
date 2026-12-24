@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1043.0] - 2026-12-24
+
+### Changed
+
+- Front, Top and Right leave the view once the part has a body. A command that takes a plane brings them back, pointing at their row in the tree shows them, and the eye in the row keeps one on.
+- The right panel starts folded to a strip of icons, so the 3D view gets more room. Click an icon to open its page; Ctrl+] folds it again.
+- A command says what to click once, under its title, instead of in three places.
+- A clicked edge or face shows its size on the model and in one card, no longer in the status bar too.
+
+### Fixed
+
+- In the dark theme the sketch legend names white for fully defined lines, as they are drawn. It said black.
+- The status bar over an assembly no longer shows the numbers of the part opened before.
+- A command's tooltip goes away when the command is clicked. It came back over the view.
+
 ## [1.1042.0] - 2026-12-24
 
 ### Fixed
@@ -7602,7 +7617,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1042.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1043.0...HEAD
+[1.1043.0]: https://github.com/kothf/step-viewer/compare/v1.1042.0...v1.1043.0
 [1.1042.0]: https://github.com/kothf/step-viewer/compare/v1.1041.0...v1.1042.0
 [1.1041.0]: https://github.com/kothf/step-viewer/compare/v1.1040.0...v1.1041.0
 [1.1040.0]: https://github.com/kothf/step-viewer/compare/v1.1039.0...v1.1040.0

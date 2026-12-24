@@ -274,6 +274,9 @@ const SEED_TYPES = new Set(["extrude", "revolve", "mirror", "lpattern", "cpatter
 const DEFAULT_COLOR: V3 = [0.72, 0.75, 0.8];
 const STD_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
 /** Tree icons by feature type. */
+/** Feature commands that never take a plane: the standard planes stay out of the view while they are open. */
+const NO_PLANES = new Set<string>(["extrude", "revolve", "fillet", "chamfer", "shell", "thread", "sweep", "loft", "rib", "delface", "moveface", "dome", "wrap", "deform", "combine", "indent", "delbody", "movebody", "scale", "heal", "import", "sketch3d", "custom"]);
+
 const ICONS: Record<string, string> = {
   ...iconSet(same(
     "custom", "sketch3d", "curve", "sweepsurf", "helix", "sweep", "loft", "rib", "split", "import", "combine",
@@ -1062,7 +1065,11 @@ export class ModelController {
     this.kernel.onStale = () => void this.rebuild();
     host.viewer.scene.add(this.decor);
     // Hide/Show item types from the heads-up bar (gap list M4): redraw the planes, axes, sketches… at once.
-    onViewItems(() => { if (this.store) this.drawDecor(); });
+    onViewItems(() => {
+      const on = viewItemShown("planes");
+      if (on !== this.planesWere) { this.planesWere = on; this.planesAsked = on; if (this.store) this.renderTree(); }
+      if (this.store) this.drawDecor();
+    });
     // Pinned macros show on the quick bar (FR-SC-065): the Macros window says when the list changes.
     window.addEventListener("mc-macros", () => this.renderQuick());
     // Shown sketches and curves count in Zoom to fit and the view's clip range, so a big frame sketch
@@ -3234,14 +3241,32 @@ export class ModelController {
     return !(f.hidden ?? this.doc.features.some(g => absorbs(g, f.id)));
   }
 
+  /** Whether the view shows a body or a surface now. */
+  private hasBody() { return !!this.last?.faceNames.length; }
+
+  /** View menu ▸ Planes switched on by hand: every standard plane shows, also over a body (view only). */
+  private planesAsked = false;
+  private planesWere = viewItemShown("planes");
+
+  /**
+   * Whether a standard plane stays in the view by itself: always on an empty part, and only when asked for once there
+   * is a body, which the planes would cover. Commands that take a plane, the tree and the selection show it anyway.
+   */
+  private stdOn(k: "XY" | "XZ" | "YZ") {
+    if (this.doc.stdHidden?.includes(k)) return false;
+    return !this.hasBody() || this.planesAsked || !!this.doc.stdShown?.includes(k);
+  }
+
   toggleHidden(id: string) {
     if (id.startsWith("std:")) {
       const k = id.slice(4) as "XY" | "XZ" | "YZ";
-      const was = (this.doc.stdHidden ?? []).includes(k);
-      this.store!.change(was ? `Show ${k}` : `Hide ${k}`, d => {
-        const list = (d.stdHidden ?? []).filter(x => x !== k);
-        if (!was) list.push(k);
-        if (list.length) d.stdHidden = list; else delete d.stdHidden;
+      const show = !this.stdOn(k), body = this.hasBody();
+      this.store!.change(show ? `Show ${k}` : `Hide ${k}`, d => {
+        const hidden = (d.stdHidden ?? []).filter(x => x !== k), shown = (d.stdShown ?? []).filter(x => x !== k);
+        // With a body a plane is off by itself, so hiding it there only takes back that it was asked for.
+        if (show && body) shown.push(k); else if (!show && !body) hidden.push(k);
+        if (hidden.length) d.stdHidden = hidden; else delete d.stdHidden;
+        if (shown.length) d.stdShown = shown; else delete d.stdShown;
       });
       return;
     }
@@ -7356,12 +7381,13 @@ export class ModelController {
     };
     // Standard planes: always while picking a plane; otherwise unless hidden, fainter, and clickable (context bar).
     const colors = { XY: 0x2f6fed, XZ: 0x2f9e44, YZ: 0xe8590c };
-    const hiddenStd = this.doc.stdHidden ?? [];
+    // A command that can take a plane keeps them in reach.
+    const wanted = m.kind === "sketch" ? false : m.kind === "feature" && !NO_PLANES.has(m.draft.type);
     // a result plot is read by its colours: planes stay off it unless they are being picked or are selected
     const plot = !std && !!this.simHook?.plotting();
     for (const k of ["XY", "XZ", "YZ"] as const) {
       const sel = this.selected === `std:${k}`;
-      if (std || sel || (!plot && !hiddenStd.includes(k) && viewItemShown("planes"))) square(STD_FRAMES[k], sel ? 0xf08c00 : colors[k], { std: k }, std ? 0.12 : sel ? 0.14 : 0.05, true, undefined, !std && !sel, std || sel ? t(STD_LABEL[k]) : undefined);
+      if (std || sel || (!plot && viewItemShown("planes") && (this.stdOn(k) || (wanted && !this.doc.stdHidden?.includes(k))))) square(STD_FRAMES[k], sel ? 0xf08c00 : colors[k], { std: k }, std ? 0.12 : sel ? 0.14 : 0.05, true, undefined, !std && !sel, std || sel ? t(STD_LABEL[k]) : undefined);
     }
     // Reference planes, centred where the model's centre projects onto them.
     const centre = b && !b.isEmpty() ? b.getCenter(new THREE.Vector3()) : new THREE.Vector3();
@@ -8436,8 +8462,13 @@ export class ModelController {
         : m.kind === "feature" && m.draft.type === "shell" ? t(m.focus === "mthick" ? "Click walls that need their own thickness; click again to remove." : "Click the faces to leave open; click again to remove.")
         : m.kind === "feature" && m.draft.type === "sketch3d" ? $("#mc-status").textContent
         : m.kind === "feature" && m.draft.type === "delbody" ? t("Red bodies are deleted. Click a face to pick or drop one.")
-        : m.kind === "feature" ? t("Set the values in the panel; the view shows the result.") : "";
-    }
+        : m.kind === "feature" ? t("Set the values; the view shows the result.") : "";
+      // The open panel says it under its title, so the view stays free; screen readers still hear it from here.
+      const quiet = (m.kind === "plane" && !m.edit?.pickX) || (m.kind === "feature" && m.draft.type !== "sketch3d");
+      $("#mc-status").classList.toggle("sr-only", quiet);
+      const step = document.querySelector("#mc-pm .pm-step");
+      if (step && quiet) step.textContent = $("#mc-status").textContent;
+    } else $("#mc-status").classList.remove("sr-only");
   }
 
   /** "Start a sketch on a plane" over an empty part (FR-HLP-005). */
@@ -8641,7 +8672,7 @@ export class ModelController {
     el.hidden = false;
     el.dataset.state = state;
     el.textContent = state === "empty" ? t("Nothing drawn yet") : state === "over" ? t("Over defined") : state === "full" ? t("Fully defined") : t("Under defined, {n} DOF", { n: info.dof });
-    el.title = state === "under" ? t("Under defined, {n} DOF", { n: info.dof }) + " · " + t("Blue: under defined, can still move") : state === "full" ? t("Black: fully defined by dimensions and relations") : t("Red: over defined, relations or dimensions conflict");
+    el.title = state === "under" ? t("Under defined, {n} DOF", { n: info.dof }) + " · " + t("Blue: under defined, can still move") : state === "full" ? t("Fully defined by dimensions and relations") : t("Red: over defined, relations or dimensions conflict");
   }
 
   private renderBar() {
@@ -9325,7 +9356,7 @@ export class ModelController {
     html += row("configs", icon("config"), t("Configuration: {name}", { name: d.config ?? "Default" }), "", " ft-plane");
     html += row("equations", icon("equations"), d.vars?.length ? t("Equations ({n})", { n: d.vars.length }) : t("Equations"), "", " ft-plane");
     for (const std of ["XZ", "XY", "YZ"] as const) {
-      const hid = (d.stdHidden ?? []).includes(std);
+      const hid = !this.stdOn(std);
       html += row(`std:${std}`, icon(`plane${std}`), t(STD_NAMES[std]), `<span class="ft-tools">${eyeButton(hid, t(STD_NAMES[std]))}</span>`, ` ft-plane${hid ? " hid" : ""}`);
     }
     html += row("origin", icon("origin"), t("Origin"), "", " ft-plane");
@@ -9729,7 +9760,7 @@ export class ModelController {
     }
     if (this.clip && (id.startsWith("std:") || (f?.type === "plane" && !f.suppressed))) items.push([t("Paste (Ctrl+V)"), () => this.pasteFeature(id.startsWith("std:") ? { std: id.slice(4) as "XY" } : { plane: id })]);
     if (id.startsWith("std:") || f?.type === "plane") items.push([t("Sketch on this plane"), () => void this.createSketch(id.startsWith("std:") ? { std: id.slice(4) as "XY" } : { plane: id })]);
-    if (id.startsWith("std:")) items.push([(this.doc.stdHidden ?? []).includes(id.slice(4) as "XY") ? t("Show") : t("Hide"), () => this.toggleHidden(id)]);
+    if (id.startsWith("std:")) items.push([!this.stdOn(id.slice(4) as "XY") ? t("Show") : t("Hide"), () => this.toggleHidden(id)]);
     if (f?.type === "sketch") items.push([this.sketchShown(f) ? t("Hide") : t("Show"), () => this.toggleHidden(f.id)]);
     if (f) {
       items.push([f.type === "sketch" ? t("Edit sketch") : t("Edit feature"), () => this.editFeature(f.id)]);
@@ -10150,7 +10181,7 @@ export class ModelController {
         + `<p class="pm-help"><b>${esc(t("Plane"))}:</b> <span data-a="cur" translate="no">${esc(this.refLabel(ed.plane))}</span></p>`
         + `<div class="pm-field"><span>${esc(t("X axis"))}</span><button class="pm-box${ed.pickX ? " focus" : ""}" data-a="xpick" title="${esc(t("Click, then click a straight edge: the sketch X axis runs along it"))}">${esc(ed.xAxis ? t("Edge") : t("Plane direction"))}</button></div>`
         + (ed.xAxis ? `<label class="chk pm-chk"><input type="checkbox" data-a="xflip"${ed.xAxis.flip ? " checked" : ""} />${esc(t("Reverse X axis"))}</label><button class="btn small" data-a="xclear">${esc(t("Use the plane direction"))}</button>` : "")
-        : head(t("Sketch"), t("Pick a plane or a flat face for the sketch.")))
+        : head(t("Sketch"), this.afterSketch ? t("Pick a plane or a flat face for the sketch, or a sketch in the tree.") : t("Pick a plane or a flat face for the sketch.")))
         + `<div class="pm-planes">${(["XY", "XZ", "YZ"] as const).map(s => `<button class="btn small" data-std="${s}">${esc(t(STD_NAMES[s]))}</button>`).join("")}</div>`;
       pm.querySelectorAll<HTMLElement>("[data-std]").forEach(b => b.addEventListener("click", () => this.planePicked({ std: b.dataset.std as "XY" })));
       pm.querySelector("[data-a=ok]")?.addEventListener("click", () => this.ok());
@@ -10249,7 +10280,7 @@ export class ModelController {
       const rIn = (key: string, i: number, v: number, label: string) => `<span class="pm-in"><input type="text" inputmode="decimal" data-${key}="${i}" value="${esc(trimNum(v * UNITS[unit].f, 6))}" aria-label="${esc(label)} ${esc(t("Edge {n}", { n: i + 1 }))}" spellcheck="false" /><span class="muted">${unit}</span></span>`;
       const fu = UNITS[unit].f;
       const items = `<ul class="pm-items" aria-label="${esc(t("Edges"))}">${f.edges.map((e, i) => `<li${vari ? ' class="pm-vr"' : ""}><span>${esc(t("Edge {n}", { n: i + 1 }))}</span>${vari ? `<span class="pm-vr-r"><span class="pm-vr-t" aria-hidden="true" title="${esc(t("Start radius"))}">a</span>${rIn("er", i, (e as { r?: number }).r ?? (f as FilletFeature).radius.v, t("Start radius"))}<span class="pm-vr-t" aria-hidden="true" title="${esc(t("End radius"))}">b</span>${rIn("er2", i, (e as { r2?: number; r?: number }).r2 ?? (e as { r?: number }).r ?? (f as FilletFeature).radius.v, t("End radius"))}</span>${this.varPoints(e as FilletFeature["edges"][number], i, unit)}` : ""}${multi ? `<span class="pm-in"><input type="text" inputmode="decimal" data-er="${i}" value="${esc(trimNum(((e as { r?: number }).r ?? (f as FilletFeature).radius.v) * fu, 6))}" aria-label="${esc(t("Radius"))} ${esc(t("Edge {n}", { n: i + 1 }))}" spellcheck="false" /><span class="muted">${unit}</span></span>` : ""}<button class="icon" data-rm="${i}" title="${esc(t("Remove"))}" aria-label="${esc(t("Remove"))} ${esc(t("Edge {n}", { n: i + 1 }))}">✕</button></li>`).join("")}</ul>`
-        + (f.edges.length ? `<button class="btn small" data-k="clear">${esc(t("Clear edges"))}</button>` : `<p class="pm-help muted">${esc(t("click edges or faces in the view"))}</p>`);
+        + (f.edges.length ? `<button class="btn small" data-k="clear">${esc(t("Clear edges"))}</button>` : "");
       const sizes = (f.type === "chamfer" ? `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="mode"><option value="equal"${cm === "equal" ? " selected" : ""}>${esc(t("Equal distance"))}</option><option value="two"${cm === "two" ? " selected" : ""}>${esc(t("Two distances"))}</option><option value="angle"${cm === "angle" ? " selected" : ""}>${esc(t("Distance and angle"))}</option><option value="offset"${cm === "offset" ? " selected" : ""}>${esc(t("Offset face"))}</option><option value="vertex"${cm === "vertex" ? " selected" : ""}>${esc(t("Vertex"))}</option></select></label>` : "")
         + (f.type === "fillet" ? numField("radius", multi ? t("Default radius") : t("Radius"), f.radius, "length") + chk("multi", f.multi, t("Multiple radius fillet")) + chk("variable", f.variable, t("Variable radius fillet")) + (!multi && !vari ? this.profileFields(f as FilletFeature) : "") + (multi ? `<p class="pm-help muted">${esc(t("Type each edge's radius in the list, or click its callout in the view."))}</p>` : "") + (vari ? `<p class="pm-help muted">${esc(t("Each edge goes from its start radius (a) to its end radius (b): type them in the list or click the callouts at the edge ends."))} ${esc(t("+ Point adds a radius between the ends; its position is a share of the edge length from end a."))}</p>` : "") : numField("distance", t("Distance"), f.distance, "length"))
         + (f.type === "chamfer" && (cm === "two" || cm === "vertex") ? numField("distance2", t("Distance 2"), f.distance2 ?? { v: f.distance.v }, "length") : "")
@@ -10641,7 +10672,7 @@ export class ModelController {
       if (focus || inp.value !== inp.defaultValue) typing.set(key, { value: inp.value, focus, a: inp.selectionStart, b: inp.selectionEnd });
     });
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(title)}</h3><span class="pm-okc"><button class="pm-pin${this.pinned ? " on" : ""}" data-k="pin" aria-pressed="${this.pinned}" title="${esc(t("Keep visible: OK starts the same command again (Ctrl+Enter does it once)"))}" aria-label="${esc(t("Keep visible"))}">${icon("pushpin")}</button><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
-      + err + `<p class="pm-help muted">${esc(m.isNew ? t("Set the values; the view shows the result. ✓ or Enter keeps it, ✕ or Esc cancels.") : t("Editing: ✓ or Enter applies the change, ✕ or Esc cancels."))}</p>`
+      + err + `<p class="pm-help muted pm-step">${esc(m.draft.type === "sketch3d" ? t("Set the values; the view shows the result.") : $("#mc-status").textContent ?? "")}</p>`
       + name + body;
     typing.forEach((st, key) => {
       const inp = pm.querySelector<HTMLInputElement>(key.startsWith("n:") ? `input[data-num="${key.slice(2)}"]` : key.startsWith("h:") ? `input[data-hp="${key.slice(2)}"]` : `input[type=text][data-k="${key.slice(2)}"]`);
@@ -11755,8 +11786,7 @@ export class ModelController {
     this.syncSketchStatus();
     pm.innerHTML = okHead(featureLabel(sk.name), { ok: t("Exit sketch (Enter)"), noTranslate: true })
       + `<p class="pm-help muted">${esc(t("Plane"))}: <span class="pm-skplane" translate="no">${esc(plane)}</span> · <b class="pm-def" data-state="${ed.empty ? "empty" : isOver(info) ? "over" : info.dof === 0 ? "full" : "under"}">${esc(def)}</b>${!isOver(info) && info.dof > 0 ? ` <button class="btn small" data-a="fulldef" title="${esc(t("Add horizontal/vertical relations and dimensions from the origin until nothing is free"))}">${esc(t("Fully define sketch"))}</button>` : ""}</p>`
-      + `<p class="pm-help muted">${esc(t("Draw with the tools above. Double-click a dimension to change it."))}</p>`
-      + `<ul class="pm-legend" aria-label="${esc(t("Sketch colours"))}"><li><i class="sw under"></i>${esc(t("Blue: under defined, can still move"))}</li><li><i class="sw full"></i>${esc(t("Black: fully defined by dimensions and relations"))}</li><li><i class="sw over"></i>${esc(t("Red: over defined, relations or dimensions conflict"))}</li><li><i class="sw cons"></i>${esc(t("Dashed: construction geometry, not in profiles"))}</li><li><i class="sw hot"></i>${esc(t("Thick turquoise: under the cursor, what a click takes"))}</li><li><i class="sw sel"></i>${esc(t("Orange: selected"))}</li><li><i class="sw fill"></i>${esc(t("Light blue fill: a closed region a feature can use"))}</li><li><i class="sw open"></i>${esc(t("Orange dot: an open end, joined to nothing"))}</li></ul>`
+      + `<ul class="pm-legend" aria-label="${esc(t("Sketch colours"))}"><li><i class="sw under"></i>${esc(t("Blue: under defined, can still move"))}</li><li><i class="sw full"></i><span class="on-light">${esc(t("Black: fully defined by dimensions and relations"))}</span><span class="on-dark">${esc(t("White: fully defined by dimensions and relations"))}</span></li><li><i class="sw over"></i>${esc(t("Red: over defined, relations or dimensions conflict"))}</li><li><i class="sw cons"></i>${esc(t("Dashed: construction geometry, not in profiles"))}</li><li><i class="sw hot"></i>${esc(t("Thick turquoise: under the cursor, what a click takes"))}</li><li><i class="sw sel"></i>${esc(t("Orange: selected"))}</li><li><i class="sw fill"></i>${esc(t("Light blue fill: a closed region a feature can use"))}</li><li><i class="sw open"></i>${esc(t("Orange dot: an open end, joined to nothing"))}</li></ul>`
       + `<div class="pm-sec"><h4>${esc(t("Selected"))}: ${nSel + picks.length}</h4>`
       + (picks.length ? `<ul class="pm-convlist" translate="no">${picks.map(it => `<li data-pick="${esc(it.key)}"><span>${esc(it.label)}</span><button type="button" class="pm-x" data-pickx="${esc(it.key)}" aria-label="${esc(t("Remove {name} from the list", { name: it.label }))}">×</button></li>`).join("")}</ul>` : "")
       + (nSel ? `<div class="pm-rels">${rels.map(r => `<button class="btn small rel-btn" data-rel="${r}" title="${esc(t(REL_NAME[r]))}">${relPic(r)}<span>${esc(t(REL_NAME[r]))}</span></button>`).join("")}</div>`

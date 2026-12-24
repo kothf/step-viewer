@@ -3369,17 +3369,17 @@ try {
     // 1.350: tree housekeeping (FR-HIS-013): the eye button hides the Top plane (outlined icon), Shift+C folds absorbed sketches, ▸ unfolds.
     await mp.hover('#mc-tree .ft-row[data-id="std:XY"]');
     await mp.click('#mc-tree .ft-row[data-id="std:XY"] [data-a="eye"]');
-    const hkEye = await mp.evaluate(() => ({ hidden: window.__sv.model.store.doc.stdHidden, hid: document.querySelector('#mc-tree .ft-row[data-id="std:XY"]').classList.contains("hid"), fade: Number(getComputedStyle(document.querySelector('#mc-tree .ft-row[data-id="std:XY"] .ft-ico')).opacity), sketchEye: !!document.querySelector('#mc-tree .ft-row[data-id="cps"] [data-a="eye"]'), extrudeEye: !!document.querySelector('#mc-tree .ft-row[data-id="cpe"] [data-a="eye"]') }));
+    const hkEye = await mp.evaluate(() => ({ shown: window.__sv.model.store.doc.stdShown, hid: document.querySelector('#mc-tree .ft-row[data-id="std:XY"]').classList.contains("hid"), fade: Number(getComputedStyle(document.querySelector('#mc-tree .ft-row[data-id="std:XY"] .ft-ico')).opacity), sketchEye: !!document.querySelector('#mc-tree .ft-row[data-id="cps"] [data-a="eye"]'), extrudeEye: !!document.querySelector('#mc-tree .ft-row[data-id="cpe"] [data-a="eye"]') }));
     await mp.hover('#mc-tree .ft-row[data-id="std:XY"]');
     await mp.click('#mc-tree .ft-row[data-id="std:XY"] [data-a="eye"]');
-    const hkShown = await mp.evaluate(() => window.__sv.model.store.doc.stdHidden ?? null);
+    const hkShown = await mp.evaluate(() => ({ shown: window.__sv.model.store.doc.stdShown ?? null, hid: document.querySelector('#mc-tree .ft-row[data-id="std:XY"]').classList.contains("hid"), fade: Number(getComputedStyle(document.querySelector('#mc-tree .ft-row[data-id="std:XY"] .ft-ico')).opacity) }));
     await mp.click('#mc-tree .ft-row[data-id="cpe"]');
     await mp.keyboard.press("Shift+C");
     const hkFold = await mp.evaluate(() => ({ cps: !!document.querySelector('#mc-tree .ft-row[data-id="cps"]'), exp: document.querySelector('#mc-tree .ft-row[data-id="cpe"]')?.getAttribute("aria-expanded") }));
     await mp.click('#mc-tree .ft-row[data-id="cpe"] [data-a="twist"]');
     const hkOpen = await mp.evaluate(() => !!document.querySelector('#mc-tree .ft-row[data-id="cps"]'));
-    check(hkEye.hidden?.join() === "XY" && hkEye.hid && hkEye.fade < 0.6 && hkEye.sketchEye && !hkEye.extrudeEye && hkShown === null && !hkFold.cps && hkFold.exp === "false" && hkOpen,
-      `model 1.350: the eye button hides and shows the Top plane (greyed icon while hidden), Shift+C folds the extrude's sketch and ▸ unfolds it (${JSON.stringify([hkEye, hkShown, hkFold, hkOpen])})`);
+    check(hkEye.shown?.join() === "XY" && !hkEye.hid && hkEye.sketchEye && !hkEye.extrudeEye && hkShown.shown === null && hkShown.hid && hkShown.fade < 0.6 && !hkFold.cps && hkFold.exp === "false" && hkOpen,
+      `model 1.350: the eye button shows the Top plane over a body and hides it again (greyed icon while hidden), Shift+C folds the extrude's sketch and ▸ unfolds it (${JSON.stringify([hkEye, hkShown, hkFold, hkOpen])})`);
     // FR-HIS-012 / AT-UX-14: Roll back to here from the tree menu, reopen rolled back with the notice, Roll to end, Roll to previous.
     const rbN = await mp.evaluate(() => window.__sv.model.store.doc.features.length);
     const rbAt = await mp.evaluate(() => window.__sv.model.store.doc.features.at(-2).id);
@@ -3543,10 +3543,10 @@ try {
     // 1.354 (FR-SEL-010): G opens the magnifying glass at the cursor; the wheel inside changes its factor, pointer events inside
     // reach the view at the magnified point, G or Esc closes it.
     {
-      // The lens goes over the body's middle (shown sketches count in the framing, so it need not be the view's centre).
+      // The lens goes over a point on the body (the middle of several bodies may lie between them).
       const vb = await mp.evaluate(() => {
         const v = window.__sv.viewer, r = v.renderer.domElement.getBoundingClientRect();
-        const c = new (v.camera.position.constructor)(); new (window.__sv.viewer.bounds.constructor)().setFromObject(v.parts[0].mesh).getCenter(c);
+        const c = new (v.camera.position.constructor)(210, 210, 10);
         const q = c.project(v.camera);
         return { x: r.left + ((q.x + 1) / 2) * r.width, y: r.top + ((1 - q.y) / 2) * r.height };
       });
@@ -3751,9 +3751,9 @@ try {
     const pv0 = await pvScreen();
     const cvBox = await mp.evaluate(() => { const r = window.__sv.viewer.renderer.domElement.getBoundingClientRect(); return [r.left + r.width * 0.3, r.top + r.height * 0.7]; });
     await mp.mouse.move(cvBox[0], cvBox[1]);
-    await mp.mouse.down();
+    await mp.mouse.down({ button: "middle" });
     for (let k = 1; k <= 8; k++) await mp.mouse.move(cvBox[0] + k * 15, cvBox[1] - k * 6);
-    await mp.mouse.up();
+    await mp.mouse.up({ button: "middle" });
     await mp.waitForTimeout(800);
     const pv1 = await pvScreen();
     const pvTurned = await mp.evaluate(q => { const a = window.__sv.viewer.camera.quaternion.toArray(); return Math.abs(a.reduce((s, x, i) => s + x * q[i], 0)) < 0.9999; }, pvSet?.q ?? [0, 0, 0, 1]);
@@ -5463,6 +5463,8 @@ try {
     await idle();
     const after = await skLines(), skHidden = await mp.evaluate(() => window.__sv.model.store.doc.features[0].hidden);
     // The three main planes are drawn (faintly) and a click on one, off the model, offers Sketch and Normal to.
+    await mp.evaluate(() => window.__sv.model.store.change("Show planes", d => { d.stdShown = ["XY", "XZ", "YZ"]; }));
+    await idle();
     const nPlanes = await mp.evaluate(() => window.__sv.modeller.planeMeshes.length);
     await mp.evaluate(() => { const v = window.__sv.viewer; v.viewFrom(new (v.camera.position.constructor)(0, -1, 0), false); v.fit(false); });
     await settle();
@@ -11181,7 +11183,7 @@ try {
     await mp.click('.hud-items [data-vi-all="1"]');
     const p2 = await planes();
     await mp.keyboard.press("Escape");
-    check(p0 === 3 && p1 === 0 && lit && p2 === 3, `model 1.591: Hide/Show items turns every plane off and back on (gap list M4) (${JSON.stringify({ p0, p1, lit, p2 })})`);
+    check(p0 === 0 && p1 === 0 && lit && p2 === 3, `model 1.591: Hide/Show items shows every plane over a body when Planes goes off and on (gap list M4) (${JSON.stringify({ p0, p1, lit, p2 })})`);
     // M2: a feature colour on every face of Extrude1, then a face colour on the top beating it.
     const colours = () => mp.evaluate(() => { const v = window.__sv.viewer, n = window.__sv.model.last().faceNames, fs = v.parts[0].data.faces; return { top: fs[n.indexOf("f1:end")]?.color, side: fs[n.findIndex(x => x.startsWith("f1:side"))]?.color }; });
     await mp.evaluate(() => window.__sv.modeller.setAppearance("feature", "f1", [1, 0, 0]));
@@ -17080,7 +17082,7 @@ try {
     await mp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
     const settle = async () => { await mp.waitForTimeout(150); await mp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 }); };
     // A 20 × 20 bar, 200 long along Y, in a steel with E 210 GPa.
-    await mp.evaluate(() => window.__sv.model.store.change("Part", d => {
+    await mp.evaluate(() => window.__sv.model.store.change("Part", d => { d.stdShown = ["XY", "XZ", "YZ"];
       const P = (k, x, y) => ({ id: `s1p${k}`, t: "point", x, y }), L = (k, a, b) => ({ id: `s1l${k}`, t: "line", a: `s1p${a}`, b: `s1p${b}` });
       d.features.push({ id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P(1, -10, 0), P(2, 10, 0), P(3, 10, 200), P(4, -10, 200), L(1, 1, 2), L(2, 2, 3), L(3, 3, 4), L(4, 4, 1)] },
         { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } });
@@ -24743,6 +24745,38 @@ return res.maxDisplacement;`);
     }
     check(raw === 0 && seen.length >= 6 && seen.every(s => s.n > 5 && !s.bare.length && s.h === seen[0].h) && !errs.length,
       `3D icons: every command on every tab and every tree row has its picture, and the bar keeps one height (${JSON.stringify({ raw, seen, errs })})`);
+    await ctx.close();
+  }
+
+  // ---------- calm view 1.1043: planes leave once there is a body, the right panel is a strip, one prompt per command ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    const errs = [];
+    dp.on("pageerror", e => errs.push(e.message));
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    const strip = await dp.evaluate(() => ({ w: document.querySelector("#right").offsetWidth, tabs: [...document.querySelectorAll("#rp-tabs button")].filter(b => b.offsetWidth).length, page: !!document.querySelector(".rp.on").offsetWidth }));
+    await dp.evaluate(() => void window.__sv.modeller.newPart("Calm"));
+    await dp.waitForFunction(() => window.__sv.modeller.planeMeshes.length === 3, null, { timeout: 60000 });
+    await dp.evaluate(() => window.__sv.modeller.store.change("Block", d => d.features.push(
+      { id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, ents: [{ id: "a", t: "point", x: 0, y: 0 }, { id: "b", t: "point", x: 40, y: 0 }, { id: "c", t: "point", x: 40, y: 30 }, { id: "d", t: "point", x: 0, y: 30 }, { id: "l1", t: "line", a: "a", b: "b" }, { id: "l2", t: "line", a: "b", b: "c" }, { id: "l3", t: "line", a: "c", b: "d" }, { id: "l4", t: "line", a: "d", b: "a" }], rels: [], dims: [] },
+      { id: "e1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", depth: { v: 10 }, end: "blind" })));
+    await dp.waitForFunction(() => window.__sv.modeller.last?.faceNames.length === 6 && window.__sv.modeller.planeMeshes.length === 0, null, { timeout: 60000 }).catch(() => {});
+    const std = () => dp.evaluate(() => window.__sv.modeller.planeMeshes.map(m => m.userData.ref.std).join());
+    const gone = await std(), dim = await dp.$$eval("#mc-tree .ft-row.hid[data-id^='std:']", r => r.length);
+    await dp.click("#cm-t-features");
+    await dp.click('#mc-tools [data-c="fillet"]');
+    await dp.waitForSelector("#mc-pm .pm-step", { timeout: 10000 });
+    const fil = await dp.evaluate(() => ({ step: document.querySelector("#mc-pm .pm-step").textContent, over: document.querySelector("#mc-status").offsetWidth, tip: !!document.querySelector("#cm-tip") }));
+    const filStd = await std();
+    await dp.click("#mc-pm .pm-cancel");
+    await dp.click('#mc-tools [data-c="draft"]');
+    await dp.waitForFunction(() => window.__sv.modeller.planeMeshes.length === 3, null, { timeout: 10000 }).catch(() => {});
+    const drStd = await std();
+    await dp.click("#mc-pm .pm-cancel");
+    check(strip.w === 40 && strip.tabs >= 5 && !strip.page && gone === "" && dim === 3 && /^Click edges/.test(fil.step) && fil.over <= 1 && !fil.tip && filStd === "" && drStd.split(",").length === 3 && !errs.length,
+      `calm view 1.1043: the right panel is a strip, planes leave a part with a body and come back for a command that takes one, Fillet says what to click once (${JSON.stringify({ strip, gone, dim, fil, filStd, drStd, errs })})`);
     await ctx.close();
   }
 
