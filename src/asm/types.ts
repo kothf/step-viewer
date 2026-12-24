@@ -82,7 +82,9 @@ export interface AsmDoc {
  */
 export interface AsmPlaneRef extends MateRef { how: import("../refPlane").PlaneHow; v?: number; flip?: boolean }
 /** A reference plane of the assembly. It moves with what it stands on. */
-export interface AsmPlane { id: string; name: string; refs: AsmPlaneRef[]; hidden?: boolean; suppressed?: boolean }
+export interface AsmPlane { id: string; name: string; refs: AsmPlaneRef[]; hidden?: boolean;
+  /** Half the side of the square drawn for it (mm), when someone resized it. */
+  size?: number }
 
 /** The kernel's answer for an assembly: one mesh per shown component, and mass properties of the solved assembly. */
 export interface AsmComponentStatus { id: string; ok: boolean; message?: string }

@@ -446,7 +446,7 @@ Indicative effort for one developer with AI assistance: P0 3–4 weeks, P1 8–1
 ### 7.8 Reference geometry
 
 - **FR-REF-001** (P1, M) Origin and three standard planes (named XY/Top, XZ/Front, YZ/Right in the active language; the app's own naming shall be decided in D-6) and three axes, hidden by default except in sketch selection.
-- **FR-REF-002** (P1, M) Reference plane by: offset from plane/face (distance, flip, number of planes), angle to plane/face about an edge/axis, through three points, through a line and a point, normal to a curve at a point, mid-plane between two parallel faces/planes, tangent to a cylindrical face at an angle/through a line (P2).
+- **FR-REF-002** (P1, M) Reference plane by: offset from plane/face (distance, flip, number of planes), angle to plane/face about an edge/axis, through three points, through a line and a point (all done in 1.1040.0), normal to a curve at a point, mid-plane between two parallel faces/planes, tangent to a cylindrical face at an angle/through a line (P2).
 - **FR-REF-003** (P1, M) Reference axis by: line/edge, two points, two planes' intersection, cylinder/cone axis, point and face normal.
 - **FR-REF-004** (P1, M) Reference point by: vertex, arc/circle centre, face centre (centroid), intersection of edge and plane, point on edge at distance/ratio, projection onto face.
 - **FR-REF-005** (P2, M) Reference coordinate system by origin point and axis directions; usable as export frame (STEP/STL) and for mass properties; shared with `csys.ts`.

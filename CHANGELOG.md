@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1040.0] - 2026-12-24
+
+### Added
+
+- Plane in parts takes up to three references, as in assemblies: midway between two faces, through three corners or an edge and a corner, parallel through a point, perpendicular to an edge, tangent to a cylinder, on a round edge. Before, it knew only a distance and an angle.
+- An arrow drags a plane's distance, in the panel or with the plane selected, and Number of planes makes several at equal steps.
+- Planes show their names when they are selected, under the pointer in the tree or while a command picks a plane.
+- Drag a corner of the selected plane to resize it. Size to the model in its menu puts it back. In assemblies too.
+- Ctrl+drag a plane to pull an offset copy off it. In assemblies too.
+
+### Changed
+
+- The part tree lists Front, Top, Right, in the same order as the assembly tree.
+
 ## [1.1039.0] - 2026-12-24
 
 ### Added
@@ -7554,7 +7568,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1039.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1040.0...HEAD
+[1.1040.0]: https://github.com/kothf/step-viewer/compare/v1.1039.0...v1.1040.0
 [1.1039.0]: https://github.com/kothf/step-viewer/compare/v1.1038.0...v1.1039.0
 [1.1038.0]: https://github.com/kothf/step-viewer/compare/v1.1037.0...v1.1038.0
 [1.1037.0]: https://github.com/kothf/step-viewer/compare/v1.1036.0...v1.1037.0

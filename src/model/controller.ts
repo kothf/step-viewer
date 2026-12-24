@@ -55,7 +55,7 @@ import { applyDir as tfDir, applyPoint as tfPoint, invert as tfInvert } from "..
 import { filletCorner, fillets3d, arc3, arcAt, geoNearest, inferAxis, lineAngle, linePlaneAngle, onAxis, segPoints, solve3d } from "../sketch/sketch3d";
 import type { SkEnt, SketchPatternFeature, FeatureFolder, ThreadFeature, Sketch3dFeature, Sk3Rel, Sk3Geo, Sk3Seg, Sk3Point, CurveFeature, SweepSurfFeature, SweepPath,
   AxisFeature, ChamferFeature, CsysFeature, CircularPatternFeature, EdgeRef, ExtrudeFeature, Feature, FeatureStatus, FilletFeature, ScaleFeature, Frame, LinearPatternFeature, LineRef,
-  GlobalVar, HelixFeature, LoftFeature, RibFeature, SplitFeature, FaceRef, RecognizedHole, ImportFeature, HealFeature, DomeFeature, WrapFeature, FlexFeature, DeformFeature, HoleSink, HoleElem, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, UntrimSurfFeature, IntersectFeature, SweepFeature, HoleFeature, MirrorFeature, Num, PartDoc, PlaneFeature, PlaneRef, PointFeature, RevolveFeature, ShellFeature, DraftFeature, SketchFeature, V3, VertexRef,
+  GlobalVar, HelixFeature, LoftFeature, RibFeature, SplitFeature, FaceRef, RecognizedHole, ImportFeature, HealFeature, DomeFeature, WrapFeature, FlexFeature, DeformFeature, HoleSink, HoleElem, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, UntrimSurfFeature, IntersectFeature, SweepFeature, HoleFeature, MirrorFeature, Num, PartDoc, PlaneFeature, PlaneItem, PlaneRef, PointFeature, RevolveFeature, ShellFeature, DraftFeature, SketchFeature, V3, VertexRef,
 } from "./types";
 import { hexRgb, toRef, type MatRef } from "../tools/materials";
 import { pickMaterial } from "../materialPicker";
@@ -78,6 +78,10 @@ function holeTitle(f: HoleFeature) { return `${f.size ?? `Ø${trimNum(f.diameter
 import { evalVars, exprTargets, refreshExprs, renameEverywhere, validVarName } from "./params";
 import { changedVars, startsVarsEvent } from "../script/events";
 import { STD_FRAMES } from "../kernel/model";
+import { guessHows, HOW_ICON, HOW_LABEL, howsOf, shapeOf, type PlaneHow, type RefGeo } from "../refPlane";
+import { itemKey, planeItems, setPlaneItems } from "./planeRefs";
+import { wireClearBox } from "../boxClearUi";
+import { bindPlaneResize, cornerArt, disposeArt, planeArt, PLANE_COLORS, type SizedPlane } from "../viewer/planeArt";
 import { ellOf, ellParam, ellPts, ellSweep } from "../sketch/ellipse";
 import { entBezier } from "../sketch/conic";
 import { bezPts } from "../sketch/spline";
@@ -233,7 +237,10 @@ type Mode =
 /** Features that take a Feature scope (FR-FT-007). */
 type ScopedFeature = ExtrudeFeature | RevolveFeature | SweepFeature | LoftFeature | HoleFeature;
 const isScoped = (f: Feature): f is ScopedFeature => f.type === "extrude" || f.type === "revolve" || f.type === "sweep" || f.type === "loft" || f.type === "hole";
-type Focus = "wbodies" | "wbound" | "wfaces" | "wf1" | "wf2" | "tsurf" | "ttool" | "keep" | "fs1" | "fs2" | "fc" | "main" | "bodies" | "base" | "axis" | "upto" | "start" | "origin" | "cx" | "cz" | "seeds" | "psketch" | "hupto" | "upbody" | "upto2" | "upbody2" | "mthick" | "dir" | "dir2" | "mplane" | "faces" | "hplane" | "hsketch" | "pts" | "nplane" | "sbv" | "contours" | "skip" | "pref" | "pref2" | "scope" | "smvertex" | "cpath" | "fregion" | "hold" | "dfrom" | "dtool";
+/** The Plane panel's boxes and conditions (shared words with the assembly's Plane command). */
+const STD_LABEL = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" } as const;
+const PLANE_SLOTS = ["First reference", "Second reference", "Third reference"];
+type Focus = "pr1" | "pr2" | "wbodies" | "wbound" | "wfaces" | "wf1" | "wf2" | "tsurf" | "ttool" | "keep" | "fs1" | "fs2" | "fc" | "main" | "bodies" | "base" | "axis" | "upto" | "start" | "origin" | "cx" | "cz" | "seeds" | "psketch" | "hupto" | "upbody" | "upto2" | "upbody2" | "mthick" | "dir" | "dir2" | "mplane" | "faces" | "hplane" | "hsketch" | "pts" | "nplane" | "sbv" | "contours" | "skip" | "pref" | "pref2" | "scope" | "smvertex" | "cpath" | "fregion" | "hold" | "dfrom" | "dtool";
 type CopyFeature = MirrorFeature | LinearPatternFeature | CircularPatternFeature | SketchPatternFeature;
 type BodyFeature = IntersectFeature | CombineFeature | IndentFeature | SplitBodyFeature | DeleteBodyFeature | MoveBodyFeature | ScaleFeature | FlexFeature;
 /** A fillet or chamfer has what it needs to preview: edges, or the face sets of a face fillet / full round. */
@@ -2368,7 +2375,10 @@ export class ModelController {
       draft = rv;
     } else if (type === "plane") {
       const selPlane = this.selected?.startsWith("std:") ? { std: this.selected.slice(4) as "XY" } : this.selected && this.store.feature(this.selected)?.type === "plane" ? { plane: this.selected } : null;
-      const base: PlaneRef = (preFace != null ? this.planeOfFace(preFace) : null) ?? selPlane ?? { std: "XY" };
+      const pre = (preFace != null ? this.planeOfFace(preFace) : null) ?? selPlane, base: PlaneRef = pre ?? { std: "XY" };
+      this.planeFresh = pre ? null : id;
+      this.planeTouched = null;
+      this.planeCount = 1;
       draft = { id, type: "plane", name: nextName(d, "plane"), base, mode: "offset", offset: { v: 10 } } satisfies PlaneFeature;
     } else if (type === "axis") {
       const a: AxisFeature = { id, type: "axis", name: nextName(d, "axis"), mode: "edge" };
@@ -2534,7 +2544,7 @@ export class ModelController {
     if ((draft.type === "extrude" || draft.type === "revolve") && pick?.type === "sketch" && !draft.thin && openProfile(pick, draft.type === "revolve" ? draft.axis || undefined : undefined)) draft.thin = { t: { v: 2 }, mode: "inside" };
     // The flat pattern stays last (a CAD app): new features go in before it.
     const index = d.features[end - 1]?.type === "smflat" ? end - 1 : end;
-    const focus: Focus | undefined = type === "plane" ? "base" : type === "shell" || type === "delface" || type === "moveface" || type === "dome" || type === "offsurf" || (type === "wrap" && !(draft as WrapFeature).face) || (type === "deform" && !(draft as DeformFeature).face) ? "faces" : type === "trimsurf" ? ((draft as TrimSurfFeature).surface ? "ttool" : "tsurf") : type === "draft" ? ((draft as DraftFeature).plane ? "faces" : "nplane") : type === "hole" ? ((draft as HoleFeature).plane ? "pts" : "hplane")
+    const focus: Focus | undefined = type === "plane" ? (this.planeFresh ? "base" : "pr1") : type === "shell" || type === "delface" || type === "moveface" || type === "dome" || type === "offsurf" || (type === "wrap" && !(draft as WrapFeature).face) || (type === "deform" && !(draft as DeformFeature).face) ? "faces" : type === "trimsurf" ? ((draft as TrimSurfFeature).surface ? "ttool" : "tsurf") : type === "draft" ? ((draft as DraftFeature).plane ? "faces" : "nplane") : type === "hole" ? ((draft as HoleFeature).plane ? "pts" : "hplane")
       : type === "mirror" ? ((draft as MirrorFeature).features.length ? "mplane" : "seeds")
       : type === "lpattern" || type === "cpattern" ? ((draft as CopyFeature).features.length ? "dir" : "seeds")
       : type === "spattern" ? ((draft as SketchPatternFeature).sketch || (draft as CopyFeature).features.length ? "seeds" : "psketch")
@@ -2721,7 +2731,6 @@ export class ModelController {
     if (f.type === "extrude" && (f.end === "upto" || f.end === "offset") && !f.upTo) { toast(t("Pick the face or plane the extrusion goes up to."), true); return; }
     if (f.type === "extrude" && f.end === "vertex" && !f.upToVertex) { toast(t("Pick the vertex the extrusion goes up to."), true); return; }
     if (f.type === "extrude" && ((f.start === "surface" && !f.startRef) || (f.start === "vertex" && !f.startVertex))) { toast(t("Pick where the extrusion starts."), true); return; }
-    if (f.type === "plane" && f.mode === "angle" && !f.axis && !f.about) { toast(t("Pick a straight edge to turn the plane about."), true); return; }
     if (f.type === "axis" && !(f.mode === "edge" ? f.edge : f.mode === "cylinder" ? f.face : (f.planes?.length ?? 0) >= 2)) { toast(t(f.mode === "planes" ? "Pick two planes or flat faces." : f.mode === "edge" ? "Pick a straight edge." : "Pick a cylindrical or conical face."), true); return; }
     if (f.type === "thread" && !f.edge) { toast(t("Pick a round edge of a cylinder."), true); return; }
     if (f.type === "hole" && f.end === "upto" && !f.upTo) { toast(t("Pick the face or plane the hole goes up to."), true); return; }
@@ -2791,6 +2800,11 @@ export class ModelController {
     this.store!.change(m.isNew ? `Add ${f.name}` : `Edit ${f.name}`, d => {
       if (m.isNew) d.features.splice(m.index, 0, f); else d.features[m.index] = f;
       if (m.isNew && d.rollback != null) d.rollback++;
+      // Number of planes: the others at equal steps, all one undo step.
+      if (m.isNew && f.type === "plane" && f.mode === "offset") for (let k = 2; k <= this.planeCount; k++) {
+        d.features.splice(m.index + k - 1, 0, { ...structuredClone(f), id: uid("f"), name: nextName(d, "plane"), offset: { v: f.offset.v * k, ...(f.offset.expr ? { expr: `(${f.offset.expr})*${k}` } : {}) } });
+        if (d.rollback != null) d.rollback++;
+      }
     });
     // A hole and the position sketch made or edited in its command are one undo step.
     if (f.type === "hole" && this.holeCmd?.id === f.id) { this.store!.collapse(this.holeCmd.mark, m.isNew ? `Add ${f.name}` : `Edit ${f.name}`); }
@@ -3883,6 +3897,7 @@ export class ModelController {
     vp.addEventListener("pointermove", e => { this.pointer = { x: e.clientX, y: e.clientY }; this.pointerIn = e.target === this.host.viewer.renderer.domElement; }, true);
     vp.addEventListener("pointerleave", () => { this.pointerIn = false; });
     // Box selection (FR-SEL-008): a left drag from empty space draws a box instead of orbiting.
+    this.bindPlaneDrags();
     window.addEventListener("pointerdown", e => this.boxDown(e), true);
     window.addEventListener("pointermove", e => this.boxMove(e), true);
     window.addEventListener("pointerup", e => this.boxUp(e), true);
@@ -3953,8 +3968,7 @@ export class ModelController {
       else if (m.kind === "feature" && isScoped(m.draft) && m.focus === "scope") this.pickScope(e, m.draft);
       else if (m.kind === "feature" && hasContours(m.draft) && m.focus === "contours") this.pickContour(e, m.draft);
       else if (m.kind === "feature" && m.draft.type === "plane") {
-        if (m.focus === "axis") this.pickAxis(e);
-        else { const r = this.pickRef(e); if (r) { m.draft.base = r; if (m.draft.mode === "angle" && !m.draft.axis && !m.draft.about) m.focus = "axis"; this.draftChanged(); } }
+        this.pickPlaneItem(e, m.draft);
       } else if (m.kind === "feature" && m.draft.type === "extrude" && this.extrudeTarget(m.draft, m.focus)) {
         const f = m.draft, tg = this.extrudeTarget(f, m.focus)!;
         if (tg === "body") {
@@ -4194,29 +4208,159 @@ export class ModelController {
     return ph ? (ph.object.userData.ref as PlaneRef) : null;
   }
 
-  /** Angle plane: the straight edge it turns about. */
-  /** Plane at angle (FR-REF-002): turn about a picked edge, a standard axis or a reference axis before the plane. */
-  private aboutField(f: PlaneFeature, focus: boolean): string {
-    const at = this.doc.features.findIndex(x => x.id === f.id);
-    const axes = this.doc.features.slice(0, at < 0 ? this.doc.features.length : at).filter(x => x.type === "axis" && !x.suppressed);
-    const cur = f.about?.std ?? (f.about?.axis ? `axis:${f.about.axis}` : "edge");
-    const opt = (v: string, label: string, raw = false) => `<option value="${esc(v)}"${cur === v ? " selected" : ""}${raw ? ' translate="no"' : ""}>${esc(label)}</option>`;
-    return `<label class="pm-field"><span>${esc(t("Axis"))}</span><select data-k="about">${opt("edge", t("Straight edge"))}${opt("X", t("X axis"))}${opt("Y", t("Y axis"))}${opt("Z", t("Z axis"))}${axes.map(a => opt(`axis:${a.id}`, featureLabel(a.name), true)).join("")}</select></label>`
-      + (f.about ? "" : `<div class="pm-field"><span>${esc(t("Edge"))}</span><button class="pm-box${focus ? " focus" : ""}" data-k="focus-axis">${esc(f.axis ? t("Edge picked") : t("None"))}</button></div>`);
+  // ---------- Plane: up to three references (FR-REF-002) ----------
+
+  /** The plane draft whose conditions someone set by hand (its id): picks no longer change them. */
+  private planeTouched: string | null = null;
+  /** The plane a new draft starts from only because it needs one (its id): the first pick replaces it. */
+  private planeFresh: string | null = null;
+  /** How many planes ✓ makes, at equal steps (a new plane at a distance from one other). */
+  private planeCount = 1;
+
+  /** Where a plane's reference is now, as the shown model has it; null when it is gone. */
+  private planeItemGeo(i: PlaneItem): RefGeo | null {
+    const data = this.host.viewer.parts[0]?.data, names = this.last?.faceNames ?? [];
+    const face = (r: FaceRef) => {
+      let best: FaceInfo | null = null, bd = Infinity;
+      names.forEach((n, k) => { const f = data?.faces[k]; if (n !== r.name || !f) return; const d = r.hint ? Math.hypot(f.centroid[0] - r.hint[0], f.centroid[1] - r.hint[1], f.centroid[2] - r.hint[2]) : 0; if (d < bd) { bd = d; best = f; } });
+      return best as FaceInfo | null;
+    };
+    const frame = (f: Frame | undefined): RefGeo | null => (f ? { k: "plane", p: f.o, n: f.n, x: f.x } : null);
+    if (i.plane) {
+      const p = i.plane;
+      if ("std" in p) return frame(STD_FRAMES[p.std]);
+      if ("plane" in p) return frame(this.last?.frames[p.plane]);
+      if ("ctx" in p) return { k: "plane", p: p.ctx.p, n: p.ctx.n };
+      const f = face(p.face);
+      return f?.normal ? { k: "plane", p: f.centroid, n: f.normal } : null;
+    }
+    if (i.point) {
+      if ("point" in i.point) { const f = this.last?.frames[i.point.point]; return f ? { k: "point", p: f.o } : null; }
+      return { k: "point", p: i.point.at };
+    }
+    const l = i.line;
+    if (l?.std) return { k: "axis", p: [0, 0, 0], d: l.std === "X" ? [1, 0, 0] : l.std === "Y" ? [0, 1, 0] : [0, 0, 1], r: 0 };
+    if (l?.axis) { const f = this.last?.frames[l.axis]; return f ? { k: "axis", p: f.o, d: f.n, r: 0 } : null; }
+    if (l?.edge) {
+      const e = this.edgeOf(l.edge);
+      if (e?.type === "line" && e.dir) return { k: "axis", p: e.mid, d: e.dir, r: 0 };
+      return e && (e.type === "circle" || e.type === "arc") && e.center && e.axis ? { k: "axis", p: e.center, d: e.axis, r: e.radius ?? 0, c: true } : null;
+    }
+    if (l?.face) {
+      const f = face(l.face);
+      if (f?.type === "cylinder" && f.axis) return { k: "axis", p: f.center, d: f.axis, r: f.radius ?? 0 };
+      return f?.cone ? { k: "axis", p: f.cone.o, d: f.cone.a, r: 0 } : null;
+    }
+    return null;
   }
 
-  private pickAxis(e: PointerEvent) {
+  private setPlane(f: PlaneFeature, items: PlaneItem[]) {
+    setPlaneItems(f, items, i => { const g = this.planeItemGeo(i); return g?.k === "axis" && !g.c; });
+  }
+  private planeSlot(focus: Focus | undefined) { return focus === "pr2" ? 2 : focus === "pr1" ? 1 : 0; }
+
+  /** A reference picked for the open plane: into the box in focus, or out again when it is in one. */
+  private takePlaneItem(f: PlaneFeature, item: Omit<PlaneItem, "how">) {
     const m = this.mode;
-    if (m.kind !== "feature" || m.draft.type !== "plane") return;
-    const hit = this.host.edgeAt(e.clientX, e.clientY);
-    if (!hit?.edge) { toast(t("Pick a straight edge to turn the plane about.")); return; }
-    if (hit.edge.type !== "line") { toast(t("The plane turns about a straight edge."), true); return; }
-    const ref = this.refOfEdge(hit.edge);
-    if (!ref) return;
-    m.draft.axis = ref;
-    delete m.draft.about;
-    m.focus = "base";
+    if (m.kind !== "feature") return;
+    let items = this.planeFresh === f.id ? [] : planeItems(f);
+    this.planeFresh = null;
+    const it: PlaneItem = { ...item, how: "coincident" }, geo = this.planeItemGeo(it);
+    if (!geo) { toast(t("Pick a plane, a flat or round face, a straight or round edge, or a vertex."), true); return; }
+    const same = items.findIndex(x => itemKey(x) === itemKey(it)), slot = Math.min(this.planeSlot(m.focus), items.length);
+    if (same >= 0) items.splice(same, 1);
+    else if (items.length < 3 && slot >= items.length) items.push(it);
+    else items[slot] = it;
+    const at = items.indexOf(it), gs = items.map(x => this.planeItemGeo(x));
+    if (gs.every(g => g)) {
+      const hows = guessHows(gs as RefGeo[]);
+      items = items.map((x, k) => (this.planeTouched === f.id && k !== at ? x : { ...x, how: hows[k], flip: hows[k] === x.how ? x.flip : undefined }));
+    }
+    if (items.length > 1) this.planeCount = 1;
+    this.setPlane(f, items);
+    m.focus = (["base", "pr1", "pr2"] as Focus[])[Math.min(items.length, 2)];
     this.draftChanged();
+  }
+
+  /** A click in the view: a vertex or an edge right under the pointer, else what a plane pick takes, else a round face. */
+  private pickPlaneItem(e: PointerEvent, f: PlaneFeature) {
+    const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect(), ed = this.host.edgeAt(e.clientX, e.clientY)?.edge;
+    if (ed) {
+      const scr = (p: V3): [number, number] => { const q = v.parts[0] ? v.toWorld(v.parts[0], p).project(v.camera) : new THREE.Vector3(...p).project(v.camera); return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height]; };
+      const away = (p: V3) => { const s = scr(p); return Math.hypot(s[0] - e.clientX, s[1] - e.clientY); };
+      const ref = this.refOfEdge(ed);
+      if (ref && !ed.closed && Math.min(away(ed.start), away(ed.end)) <= 7) { this.takePlaneItem(f, { point: { edge: ref, at: away(ed.start) <= away(ed.end) ? ed.start : ed.end } }); return; }
+      let near = Infinity;
+      for (let k = 0; k + 5 < ed.pts.length; k += 3) {
+        const a = scr([ed.pts[k], ed.pts[k + 1], ed.pts[k + 2]]), b = scr([ed.pts[k + 3], ed.pts[k + 4], ed.pts[k + 5]]), dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
+        const u = L ? Math.max(0, Math.min(1, ((e.clientX - a[0]) * dx + (e.clientY - a[1]) * dy) / L)) : 0;
+        near = Math.min(near, Math.hypot(a[0] + u * dx - e.clientX, a[1] + u * dy - e.clientY));
+      }
+      if (ref && near <= 4 && (ed.type === "line" || ed.type === "circle" || ed.type === "arc")) { this.takePlaneItem(f, { line: { edge: ref } }); return; }
+    }
+    const h = this.host.faceAt(e.clientX, e.clientY), fi = h ? v.parts[0]?.data.faces[h.faceId] : undefined, fr = h && fi && (fi.type === "cylinder" || fi.cone) ? this.faceRef(h.faceId) : null;
+    if (fr) { this.takePlaneItem(f, { line: { face: fr } }); return; }
+    const p = this.pickRef(e);
+    if (p) this.takePlaneItem(f, { plane: p });
+  }
+
+  private planeItemText(i: PlaneItem): string {
+    if (i.plane) return this.refLabel(i.plane);
+    if (i.point) return "point" in i.point ? featureLabel(this.store?.feature(i.point.point)?.name ?? "?") : t("Vertex");
+    if (i.line?.std) return t(`${i.line.std} axis`);
+    if (i.line?.axis) return featureLabel(this.store?.feature(i.line.axis)?.name ?? "?");
+    const g = this.planeItemGeo(i), sh = g ? shapeOf(g) : null;
+    return i.line?.edge ? (sh === "circle" ? t("Circular edge") : t("Straight edge")) : sh === "cylinder" ? t("Cylindrical face") : t("Conical face");
+  }
+
+  /** The Plane panel's boxes: each reference with its condition, value and side, and the next empty one. */
+  private planePanel(f: PlaneFeature, focus: Focus | undefined, isNew: boolean, group: (l: string, inner: string, extra?: string) => string, numField: (key: string, label: string, n: Num, q: "length" | "angle") => string): string {
+    const items = planeItems(f), st = this.last?.statuses.find(x => x.id === f.id), on = Math.min(this.planeSlot(focus), items.length);
+    const more = !items.length || st?.code === "E-PLN-MORE";
+    const state = !items.length ? t("Click a face, an edge, a vertex or a plane in the view or the tree.") : more ? t("These references leave the plane free: add another one.") : st?.ok ? t("The plane is fully defined.") : "";
+    const slot = (k: number) => {
+      const it = items[k], g = it && this.planeItemGeo(it), text = it ? this.planeItemText(it) : "";
+      const how = (h: PlaneHow) => `<button type="button" class="btn small${it.how === h ? " on" : ""}" data-how="${h}" data-i="${k}" aria-pressed="${it.how === h}"><span aria-hidden="true">${icon(HOW_ICON[h])}</span> ${esc(t(HOW_LABEL[h]))}</button>`;
+      return group(t(PLANE_SLOTS[k]), `<div class="pm-field pm-wide"><button type="button" class="pm-box${on === k ? " focus" : ""}" data-pref="${k}" aria-label="${esc(t(PLANE_SLOTS[k]))}${text ? `: ${esc(text)}` : ""}" translate="no">${esc(text)}</button></div>`
+        + (it && g ? `<div class="pm-mates" role="group" aria-label="${esc(t("Condition"))}">${howsOf(g).map(how).join("")}</div>` : "")
+        + (it?.how === "offset" ? numField("offset", t("Distance"), f.offset, "length") : it?.how === "angle" ? numField("angle", t("Angle"), f.angle ?? { v: Math.PI / 4 }, "angle") : "")
+        + (it && ["offset", "angle", "tangent", "mid"].includes(it.how) && !(it.how === "mid" && k > 0) ? `<label class="chk pm-chk"><input type="checkbox" data-pflip="${k}"${it.flip ? " checked" : ""} />${esc(t("Reverse"))}</label>` : "")
+        + (isNew && k === 0 && items.length === 1 && it.how === "offset" ? `<label class="pm-field"><span>${esc(t("Number of planes"))}</span><input type="number" min="1" max="100" step="1" data-pcount value="${this.planeCount}" /></label>` : "")
+        + (!it ? `<label class="pm-field"><span>${esc(t("Or an axis"))}</span><select data-paxis><option value=""></option>${(["X", "Y", "Z"] as const).map(a => `<option value="${a}">${esc(t(`${a} axis`))}</option>`).join("")}</select></label>` : ""));
+    };
+    return (state ? `<p class="pm-help" role="status" data-v="plstate">${esc(state)}</p>` : "") + [0, 1, 2].filter(k => k <= items.length).map(slot).join("");
+  }
+
+  private bindPlanePanel(pm: HTMLElement, f: PlaneFeature) {
+    const m = this.mode;
+    if (m.kind !== "feature") return;
+    const put = (items: PlaneItem[]) => { this.planeFresh = null; this.setPlane(f, items); this.draftChanged(); };
+    pm.querySelectorAll<HTMLElement>("[data-pref]").forEach(b => {
+      const k = Number(b.dataset.pref), go = () => { m.focus = (["base", "pr1", "pr2"] as Focus[])[k]; this.renderPanel(); };
+      b.addEventListener("click", go);
+      wireClearBox(b, { key: `pl${k}`, name: t(PLANE_SLOTS[k]), filled: k < planeItems(f).length, clear: () => { const l = planeItems(f); l.splice(k, 1); m.focus = (["base", "pr1", "pr2"] as Focus[])[Math.min(k, l.length)]; put(l); }, pick: go });
+    });
+    pm.querySelectorAll<HTMLElement>("[data-how]").forEach(b => b.addEventListener("click", () => {
+      const l = planeItems(f), k = Number(b.dataset.i), was = l[k].how, how = b.dataset.how as PlaneHow;
+      this.planeTouched = f.id;
+      l[k] = { ...l[k], how, flip: undefined };
+      // A mid plane is a condition on both; leaving it, the other reference keeps the plane's direction.
+      const o = l.findIndex((x, j) => j !== k && x.plane);
+      if (o >= 0 && how === "mid") l[o] = { ...l[o], how: "mid" };
+      else if (o >= 0 && was === "mid") {
+        const a = this.planeItemGeo(l[k]), c = this.planeItemGeo(l[o]);
+        const par = a?.k === "plane" && c?.k === "plane" && Math.abs(a.n[0] * c.n[0] + a.n[1] * c.n[1] + a.n[2] * c.n[2]) > 1 - 1e-6;
+        l[o] = { ...l[o], how: par ? "parallel" : "perpendicular" };
+      }
+      put(l);
+    }));
+    pm.querySelectorAll<HTMLInputElement>("[data-pflip]").forEach(b => b.addEventListener("change", () => { const l = planeItems(f), k = Number(b.dataset.pflip); l[k] = { ...l[k], flip: b.checked || undefined }; put(l); }));
+    pm.querySelector<HTMLInputElement>("[data-pcount]")?.addEventListener("change", e => {
+      const i = e.target as HTMLInputElement, n = Number(i.value);
+      if (!Number.isInteger(n) || n < 1 || n > 100) { i.setAttribute("aria-invalid", "true"); toast(t("Type a whole number from 1 to 100."), true); return; }
+      this.planeCount = n; this.drawDecor();
+    });
+    pm.querySelector<HTMLSelectElement>("[data-paxis]")?.addEventListener("change", e => { const v = (e.target as HTMLSelectElement).value; if (v) this.takePlaneItem(f, { line: { std: v as "X" } }); });
   }
 
   /** The open feature's draft changed: panel, decorations and preview. */
@@ -4382,7 +4526,8 @@ export class ModelController {
   private boxFlow(d: Feature): { focus: Focus; filled: boolean; one: boolean }[] {
     const seeds = (f: CopyFeature) => f.copy === "faces" ? !!f.faces?.length : f.copy === "bodies" ? !!f.bodies?.length : f.features.length > 0;
     switch (d.type) {
-      case "plane": return [{ focus: "base", filled: !!d.base, one: true }, ...(d.mode === "angle" ? [{ focus: "axis" as Focus, filled: !!(d.axis || d.about), one: true }] : [])];
+      // The boxes fill in order by themselves (`takePlaneItem`).
+      case "plane": return [];
       case "draft": return [{ focus: "nplane", filled: !!d.plane, one: true }, { focus: "faces", filled: d.kind === "parting" ? !!d.parting?.length : d.faces.length > 0, one: false }];
       case "hole": return [{ focus: "hplane", filled: !!d.plane, one: true }, ...(d.end === "upto" || d.end === "offset" ? [{ focus: "hupto" as Focus, filled: !!d.upTo, one: true }] : d.end === "vertex" ? [{ focus: "hupto" as Focus, filled: !!d.upToVertex, one: true }] : []), { focus: "pts", filled: holeCount(d) > 0, one: false }];
       case "mirror": return [{ focus: "mplane", filled: !!d.plane, one: true }, { focus: "seeds", filled: seeds(d), one: false }];
@@ -5124,6 +5269,37 @@ export class ModelController {
     if (rc.intersectObjects(this.planeMeshes.filter(m => m.visible), false).length) return false;
     const h = this.host.edgeAt(x, y);
     return !h || (!h.edge && h.faceId == null);
+  }
+
+  /** A selected plane's corners resize it; Ctrl+drag on a plane pulls a new one off it, as in other CAD apps. */
+  private bindPlaneDrags() {
+    const v = this.host.viewer, canvas = v.renderer.domElement;
+    bindPlaneResize(v, () => (this.store && this.mode.kind === "none" ? this.sized : null),
+      (id, half) => { this.resizing = half === null ? null : { id, half }; this.drawDecor(); },
+      (id, half) => this.store?.change("Resize plane", d => { const f = d.features.find(x => x.id === id); if (f?.type === "plane") f.size = half; }));
+    let from: { x: number; y: number; id: string } | null = null;
+    window.addEventListener("pointerdown", e => {
+      from = null;
+      if (e.button !== 0 || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.target !== canvas || !this.store || this.mode.kind !== "none" || !document.getElementById("app")?.classList.contains("model") || !this.planeMeshes.length) return;
+      const r = canvas.getBoundingClientRect(), ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), rc = new THREE.Raycaster();
+      if (v.pickMeshes(ndc)) return;
+      rc.setFromCamera(ndc, v.camera);
+      const ref = rc.intersectObjects(this.planeMeshes, false)[0]?.object.userData.ref as PlaneRef | undefined;
+      if (!ref || !("std" in ref || "plane" in ref)) return;
+      e.stopImmediatePropagation(); e.preventDefault();
+      v.controls.enabled = false;
+      from = { x: e.clientX, y: e.clientY, id: "std" in ref ? `std:${ref.std}` : ref.plane };
+    }, true);
+    window.addEventListener("pointermove", e => {
+      if (!from || Math.hypot(e.clientX - from.x, e.clientY - from.y) < 4) return;
+      this.selected = from.id;
+      from = null;
+      this.startFeature("plane");
+      this.drawDecor();
+      // The new plane's arrow is held from here on: the distance follows the pointer from 0.
+      if (this.arrow?.key === "offset") this.arrowDrag = { start: this.axisParam(e), depth: 0, moved: false, key: "offset" };
+    }, true);
+    window.addEventListener("pointerup", () => { if (from || this.arrowDrag?.key === "offset") v.controls.enabled = true; from = null; }, true);
   }
 
   private boxMove(e: PointerEvent) {
@@ -6292,6 +6468,7 @@ export class ModelController {
     this.shownBox.makeEmpty();
     for (const c of [...this.decor.children]) {
       const o = c as THREE.Mesh;
+      if (c.userData.planeArt) disposeArt(c);
       o.geometry?.dispose();
       ((o.material as THREE.MeshBasicMaterial)?.map)?.dispose?.();
       (o.material as THREE.Material)?.dispose?.();
@@ -6301,6 +6478,7 @@ export class ModelController {
     this.arrows = [];
     document.getElementById("mc-layer")?.replaceChildren();
     this.planeMeshes = [];
+    this.sized = null;
     this.lineMats = [];
     this.host.viewer.invalidate();
   }
@@ -6398,7 +6576,7 @@ export class ModelController {
         if (pos.length) this.lines(pos, up ? 0x2f9e44 : 0xc2255c, 1.6);
       }
     }
-    const picksPlanes = m.kind === "plane" || (m.kind === "feature" && ((m.draft.type === "plane" && m.focus !== "axis") || (m.draft.type === "extrude" && ["upto", "upto2", "start-surface"].includes(this.extrudeTarget(m.draft, m.focus) ?? "")) || (m.draft.type === "revolve" && m.draft.end === "upto") || (m.draft.type === "lpattern" && (m.focus === "pref" || m.focus === "pref2"))));
+    const picksPlanes = m.kind === "plane" || (m.kind === "feature" && (m.draft.type === "plane" || (m.draft.type === "extrude" && ["upto", "upto2", "start-surface"].includes(this.extrudeTarget(m.draft, m.focus) ?? "")) || (m.draft.type === "revolve" && m.draft.end === "upto") || (m.draft.type === "lpattern" && (m.focus === "pref" || m.focus === "pref2"))));
     this.drawPlanes(picksPlanes);
     this.drawHoles();
     this.drawThreads();
@@ -6422,8 +6600,8 @@ export class ModelController {
       const ed = this.edgeOf(m.draft.edge);
       if (ed) { const pos: number[] = []; pushEdge(pos, ed); this.lines(pos, 0xf08c00, 4); }
     }
-    if (m.kind === "feature" && m.draft.type === "plane" && m.draft.axis) {
-      const ed = this.edgeOf(m.draft.axis);
+    if (m.kind === "feature" && m.draft.type === "plane") for (const it of planeItems(m.draft)) {
+      const ed = it.line?.edge ? this.edgeOf(it.line.edge) : null;
       if (ed) { const pos: number[] = []; pushEdge(pos, ed); this.lines(pos, 0xf08c00, 4); }
     }
     this.drawArrow();
@@ -7069,27 +7247,32 @@ export class ModelController {
     if (marks.length) this.lines(marks, 0xf08c00, 2);
   }
 
+  /** The selected plane, when its corners can be dragged, and the size it is dragged to. */
+  private sized: SizedPlane | null = null;
+  private resizing: { id: string; half: number } | null = null;
+
+  /** Where and how big a plane is drawn, with its name: a standard plane's row or a plane feature's. */
+  private planeOf(id: string): (SizedPlane & { name: string }) | null {
+    const v = this.host.viewer, b = v.parts.length ? v.bounds : null, ok = !!b && !b.isEmpty();
+    const s = ok ? Math.max(b!.getSize(new THREE.Vector3()).length() * 0.45, 20) : 60;
+    if (id.startsWith("std:")) { const k = id.slice(4) as "XY" | "XZ" | "YZ", f = STD_FRAMES[k]; return f ? { id, frame: f, centre: new THREE.Vector3(), half: s, name: t(STD_LABEL[k]) } : null; }
+    const f = this.store?.feature(id), fr = this.last?.frames[id];
+    if (f?.type !== "plane" || !fr) return null;
+    const c = ok ? b!.getCenter(new THREE.Vector3()) : new THREE.Vector3(), n = new THREE.Vector3(...fr.n);
+    return { id, frame: fr, centre: c.clone().addScaledVector(n, new THREE.Vector3(...fr.o).sub(c).dot(n)), half: f.size ?? s, name: featureLabel(f.name) };
+  }
+
   private drawPlanes(std: boolean) {
     const v = this.host.viewer;
     const b = v.parts.length ? v.bounds : null;
     const s = b && !b.isEmpty() ? Math.max(b.getSize(new THREE.Vector3()).length() * 0.45, 20) : 60;
     const m = this.mode;
-    const square = (f: Frame, color: number, ref: PlaneRef, opacity: number, pick: boolean, centre?: THREE.Vector3, depth = false) => {
-      const o = centre ?? new THREE.Vector3(...f.o);
-      const c = (u: number, w: number) => o.clone().addScaledVector(new THREE.Vector3(...f.x), u * s).addScaledVector(new THREE.Vector3(...f.y), w * s);
-      const p = [c(-1, -1), c(1, -1), c(1, 1), c(-1, 1)];
-      if (pick) {
-        const g = new THREE.BufferGeometry().setFromPoints(p);
-        g.setIndex([0, 1, 2, 0, 2, 3]);
-        const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false }));
-        mesh.userData.ref = ref;
-        mesh.renderOrder = 2400;
-        this.decor.add(mesh);
-        this.planeMeshes.push(mesh);
-      }
-      const pos: number[] = [];
-      for (let i = 0; i < 4; i++) pos.push(...p[i].toArray(), ...p[(i + 1) % 4].toArray());
-      this.lines(pos, color, 1.2, false, depth);
+    const square = (f: Frame, color: number, ref: PlaneRef, opacity: number, pick: boolean, centre?: THREE.Vector3, depth = false, name?: string, half = s) => {
+      const art = planeArt(v, f, { centre: centre ?? new THREE.Vector3(...f.o), half: [half, half], color, opacity, depth, name, width: name && !std ? 2 : 1.2 });
+      art.userData.planeArt = true;
+      this.decor.add(art);
+      const mesh = art.children[0] as THREE.Mesh;
+      if (pick) { mesh.userData.ref = ref; this.planeMeshes.push(mesh); }
     };
     // Standard planes: always while picking a plane; otherwise unless hidden, fainter, and clickable (context bar).
     const colors = { XY: 0x2f6fed, XZ: 0x2f9e44, YZ: 0xe8590c };
@@ -7098,7 +7281,7 @@ export class ModelController {
     const plot = !std && !!this.simHook?.plotting();
     for (const k of ["XY", "XZ", "YZ"] as const) {
       const sel = this.selected === `std:${k}`;
-      if (std || sel || (!plot && !hiddenStd.includes(k) && viewItemShown("planes"))) square(STD_FRAMES[k], sel ? 0xf08c00 : colors[k], { std: k }, std ? 0.12 : sel ? 0.14 : 0.05, true, undefined, !std && !sel);
+      if (std || sel || (!plot && !hiddenStd.includes(k) && viewItemShown("planes"))) square(STD_FRAMES[k], sel ? 0xf08c00 : colors[k], { std: k }, std ? 0.12 : sel ? 0.14 : 0.05, true, undefined, !std && !sel, std || sel ? t(STD_LABEL[k]) : undefined);
     }
     // Reference planes, centred where the model's centre projects onto them.
     const centre = b && !b.isEmpty() ? b.getCenter(new THREE.Vector3()) : new THREE.Vector3();
@@ -7108,9 +7291,21 @@ export class ModelController {
     this.doc.features.slice(0, end).forEach(f => {
       if (f.type !== "plane" || f.suppressed || f.hidden || f.id === draftId || (!std && (plot || !viewItemShown("planes")) && this.selected !== f.id)) return;
       const fr = this.last?.frames[f.id];
-      if (fr) square(fr, this.selected === f.id ? 0xf08c00 : 0x7c8594, { plane: f.id }, this.selected === f.id ? 0.16 : 0.08, true, onPlane(fr));
+      if (!fr) return;
+      const sel = this.selected === f.id, at = onPlane(fr), half = this.resizing?.id === f.id ? this.resizing.half : f.size ?? s;
+      square(fr, sel ? PLANE_COLORS.on : PLANE_COLORS.other, { plane: f.id }, sel ? 0.16 : 0.08, true, at, false, sel || std ? featureLabel(f.name) : undefined, half);
+      // The selected plane's corners resize it.
+      if (sel && m.kind === "none") { this.sized = { id: f.id, frame: fr, centre: at, half }; const c = cornerArt(this.sized); this.decor.add(c); }
     });
-    if (draftId) { const fr = this.last?.frames[draftId]; if (fr) square(fr, 0xf08c00, { plane: draftId }, 0.18, false, onPlane(fr)); }
+    if (draftId && m.kind === "feature") {
+      const fr = this.last?.frames[draftId], f = m.draft as PlaneFeature;
+      if (fr) {
+        const at = onPlane(fr);
+        square(fr, PLANE_COLORS.on, { plane: draftId }, 0.18, false, at, false, featureLabel(f.name), f.size ?? s);
+        // The other planes of Number of planes, at equal steps.
+        if (m.isNew && f.mode === "offset") for (let k = 2; k <= Math.min(this.planeCount, 40); k++) square(fr, PLANE_COLORS.on, { plane: draftId }, 0.05, false, at.clone().addScaledVector(new THREE.Vector3(...fr.n), (f.flip ? -1 : 1) * f.offset.v * (k - 1)));
+      }
+    }
     // Coordinate systems: a red/green/blue triad.
     const openCs = m.kind === "feature" && m.draft.type === "csys" ? m.draft.id : null;
     const css = this.doc.features.slice(0, end).filter(f => f.type === "csys" && !f.suppressed && !f.hidden && (viewItemShown("csys") || this.selected === f.id) && f.id !== openCs).map(f => f.id);
@@ -7148,11 +7343,11 @@ export class ModelController {
   // ---------- extrude depth arrow (FR-FT-017, FR-UI-027) ----------
 
   /** The extrude or revolve being edited, or the one selected in the tree (dragging it edits it at once). */
-  private arrowFeature(): ExtrudeFeature | RevolveFeature | EndCapFeature | GussetFeature | SmFlangeFeature | SmHemFeature | SmBaseFeature | FlexFeature | DeformFeature | LinearPatternFeature | null {
+  private arrowFeature(): ExtrudeFeature | RevolveFeature | EndCapFeature | GussetFeature | SmFlangeFeature | SmHemFeature | SmBaseFeature | FlexFeature | DeformFeature | LinearPatternFeature | PlaneFeature | null {
     const m = this.mode;
     // Sheet metal flanges show their arrow while folded only (the flat pattern hides where the flange stands).
     const folded = () => !this.doc.features.some(x => x.type === "smflat" && !x.suppressed);
-    const ok = (f: Feature | undefined): f is ExtrudeFeature | RevolveFeature | EndCapFeature | GussetFeature | SmFlangeFeature | SmHemFeature | SmBaseFeature | FlexFeature | DeformFeature => f?.type === "revolve" || (f?.type === "extrude" && (f.end === "blind" || f.end === "mid" || dir2Blind(f)))
+    const ok = (f: Feature | undefined): f is ExtrudeFeature | RevolveFeature | EndCapFeature | GussetFeature | SmFlangeFeature | SmHemFeature | SmBaseFeature | FlexFeature | DeformFeature | PlaneFeature => (f?.type === "plane" && planeItems(f).some(x => x.how === "offset")) || f?.type === "revolve" || (f?.type === "extrude" && (f.end === "blind" || f.end === "mid" || dir2Blind(f)))
       || (f?.type === "endcap" && f.faces.length > 0) || (f?.type === "gusset" && !!f.face1 && !!f.face2) || ((f?.type === "smflange" || f?.type === "smhem") && f.edges.length > 0 && folded() && !(f.type === "smflange" && f.end === "vertex"))
       || (f?.type === "smbase" && folded() && this.smOpenBase(f))
       || (f?.type === "flex" && (this.last?.frames[f.id]?.len?.length ?? 0) >= 6)
@@ -7187,6 +7382,7 @@ export class ModelController {
     if (f.type === "smflange" || f.type === "smhem") { this.drawFlangeArrow(f); return; }
     if (f.type === "smbase") { this.drawBaseArrow(f); return; }
     if (f.type === "flex") { this.drawFlexArrows(f); return; }
+    if (f.type === "plane") { this.drawPlaneArrow(f); return; }
     if (f.type === "deform" && f.kind === "freeform") {
       // The picked control point moves along the face's normal there; X/Y/Z moves stay in the panel.
       const s = this.ffPick(f)!, fr = this.last!.frames[f.id];
@@ -7228,6 +7424,17 @@ export class ModelController {
       this.placeArrow(base.clone(), dir.clone().negate(), f.depth2!.v, false, "depth2");
       this.handleLabel(f.id, "depth2", t("Drag the arrow to change the depth in direction 2; click to type it"));
     }
+  }
+
+  /** The distance arrow of a plane: from the reference it is offset from to the plane. */
+  private drawPlaneArrow(f: PlaneFeature) {
+    const it = planeItems(f).find(x => x.how === "offset"), g = it && this.planeItemGeo(it), pl = this.planeOf(f.id);
+    if (!it || g?.k !== "plane") return;
+    const dir = new THREE.Vector3(...g.n).normalize().multiplyScalar(it.flip ? -1 : 1), v = this.host.viewer;
+    const c = pl?.centre ?? (v.parts.length && !v.bounds.isEmpty() ? v.bounds.getCenter(new THREE.Vector3()) : new THREE.Vector3());
+    const base = c.clone().addScaledVector(dir, new THREE.Vector3(...g.p).sub(c).dot(dir));
+    this.placeArrow(base, dir, f.offset.v, false, "offset");
+    this.handleLabel(f.id, "offset", t("Drag the arrow to change the distance; click to type it"));
   }
 
   /** The thickness arrow of an end cap (FR-FT-121): from the first capped face, outwards (or into the member). */
@@ -7611,7 +7818,7 @@ export class ModelController {
     const m = this.mode, d = this.arrowDrag, a = this.arrow;
     if (m.kind === "feature" && m.draft.type === "revolve" && d && a?.ang) { this.moveAngle(e, m.draft, d); return; }
     if (m.kind === "feature" && m.draft.type === "moveface" && d?.key === "push" && a) { this.movePush(e, m.draft, d); return; }
-    if (m.kind !== "feature" || (m.draft.type !== "extrude" && m.draft.type !== "endcap" && m.draft.type !== "gusset" && m.draft.type !== "smflange" && m.draft.type !== "smhem" && m.draft.type !== "smbase" && m.draft.type !== "flex" && m.draft.type !== "deform" && m.draft.type !== "lpattern") || !d || !a) return;
+    if (m.kind !== "feature" || (m.draft.type !== "extrude" && m.draft.type !== "endcap" && m.draft.type !== "gusset" && m.draft.type !== "smflange" && m.draft.type !== "smhem" && m.draft.type !== "smbase" && m.draft.type !== "flex" && m.draft.type !== "deform" && m.draft.type !== "lpattern" && m.draft.type !== "plane") || !d || !a) return;
     // Up to reference: the spacing follows the plane; the arrow only reverses on a click.
     if (m.draft.type === "lpattern" && (a.key === "spacing" ? m.draft.upTo : m.draft.upTo2)) return;
     const key = a.key;
@@ -7658,7 +7865,7 @@ export class ModelController {
       const other = (key === "trim1" ? m.draft.trim2 : m.draft.trim1)?.v ?? 0;
       const room = len && len.length >= 6 ? len[5] - len[4] - other - step / fu : Infinity;
       v = Math.max(0, Math.min(v, room));
-    } else if (!(v > 1e-6)) v = step / fu;
+    } else if (!(v > 1e-6) && m.draft.type !== "plane") v = step / fu;
     const draft = m.draft as unknown as Record<string, Num | undefined>;
     if (Math.abs(v - (draft[key]?.v ?? 0)) < 1e-12) return;
     d.moved = true;
@@ -7693,6 +7900,13 @@ export class ModelController {
 
   private endArrowDrag() {
     const m = this.mode, d = this.arrowDrag;
+    // Dragged past its reference: the plane is on the other side (Reverse), the distance stays positive.
+    if (m.kind === "feature" && m.draft.type === "plane" && m.draft.offset.v < 0) {
+      const f = m.draft;
+      f.offset = { v: -f.offset.v };
+      this.setPlane(f, planeItems(f).map(x => (x.how === "offset" ? { ...x, flip: x.flip ? undefined : true } : x)));
+      if (!m.instant) { this.arrowDrag = null; this.draftChanged(); }
+    }
     this.arrowDrag = null;
     this.host.viewer.renderer.domElement.style.cursor = "";
     if (d?.key === "push") {
@@ -7800,6 +8014,7 @@ export class ModelController {
   private drawHover() {
     for (const c of [...this.hoverGroup.children]) {
       this.hoverGroup.remove(c);
+      if (c.userData.planeArt) disposeArt(c);
       const m = c as THREE.Mesh;
       m.geometry?.dispose();
       (m.material as THREE.Material | undefined)?.dispose();
@@ -7812,6 +8027,9 @@ export class ModelController {
     if (id && this.hoverFrom === "tree" && id !== this.selected) {
       const mesh = this.featureFaceMesh(id, 0x74c0fc, 0.3);
       if (mesh) this.hoverGroup.add(mesh);
+      // A plane's row shows the plane faintly with its name, also while it is hidden.
+      const pl = this.planeOf(id);
+      if (pl) { const art = planeArt(this.host.viewer, pl.frame, { centre: pl.centre, half: [pl.half, pl.half], color: 0x74c0fc, opacity: 0.12, name: pl.name }); art.userData.planeArt = true; this.hoverGroup.add(art); }
     }
     this.host.viewer.invalidate();
   }
@@ -8973,7 +9191,7 @@ export class ModelController {
     html += row("material", ICONS.material, d.material ? t(d.material.name) : t("Material <not specified>"), "", " ft-plane");
     html += row("configs", icon("config"), t("Configuration: {name}", { name: d.config ?? "Default" }), "", " ft-plane");
     html += row("equations", icon("equations"), d.vars?.length ? t("Equations ({n})", { n: d.vars.length }) : t("Equations"), "", " ft-plane");
-    for (const std of ["XY", "XZ", "YZ"] as const) {
+    for (const std of ["XZ", "XY", "YZ"] as const) {
       const hid = (d.stdHidden ?? []).includes(std);
       html += row(`std:${std}`, icon(`plane${std}`), t(STD_NAMES[std]), `<span class="ft-tools">${eyeButton(hid, t(STD_NAMES[std]))}</span>`, ` ft-plane${hid ? " hid" : ""}`);
     }
@@ -9137,7 +9355,13 @@ export class ModelController {
         if (mm.kind === "plane" && this.store!.feature(id)?.type === "plane") { this.planePicked({ plane: id }); return; }
         // Planes picked from the tree while a command needs one.
         const asRef: PlaneRef | null = id.startsWith("std:") ? { std: id.slice(4) as "XY" } : this.store!.feature(id)?.type === "plane" ? { plane: id } : null;
-        if (mm.kind === "feature" && asRef && mm.draft.type === "plane" && mm.focus !== "axis" && mm.draft.id !== id) { mm.draft.base = asRef; this.draftChanged(); return; }
+        if (mm.kind === "feature" && mm.draft.type === "plane" && mm.draft.id !== id) {
+          const ty = this.store!.feature(id)?.type, item = asRef ? { plane: asRef } : ty === "axis" ? { line: { axis: id } } : ty === "point" ? { point: { point: id } } : null;
+          if (item && !asRef || item && this.doc.features.findIndex(x => x.id === id) < mm.index) {
+            if (this.doc.features.findIndex(x => x.id === id) >= mm.index) { toast(t("A plane can only stand on planes above it in the tree."), true); return; }
+            this.takePlaneItem(mm.draft, item!); return;
+          }
+        }
         if (mm.kind === "feature" && mm.draft.type === "extrude") {
           const tg = this.extrudeTarget(mm.draft, mm.focus), pt = this.store!.feature(id)?.type === "point" ? { point: id } : null;
           if (asRef && tg === "start-surface") { mm.draft.startRef = asRef; mm.focus = "upto"; this.draftChanged(); return; }
@@ -9363,6 +9587,7 @@ export class ModelController {
       items.push([f.comment ? t("Edit comment…") : t("Add comment…"), () => void this.editComment(f.id)]);
       items.push([f.suppressed ? t("Unsuppress") : t("Suppress"), () => this.toggleSuppress(f.id)]);
       if (f.type === "plane" || f.type === "axis" || f.type === "point" || f.type === "csys" || f.type === "helix" || f.type === "curve" || f.type === "sketch3d") items.push([f.hidden ? t("Show") : t("Hide"), () => this.toggleHidden(f.id)]);
+      if (f.type === "plane" && f.size) items.push([t("Size to the model"), () => this.store!.change("Resize plane", d => { const q = d.features.find(x => x.id === f.id); if (q?.type === "plane") delete q.size; })]);
       if (f.type === "csys") items.push(csys.active?.src === f.id ? [t("Back to the global coordinate system"), () => this.useCsys(null)] : [t("Use for measurements and export"), () => this.useCsys(f.id)]);
       items.push(null);
       items.push(...this.rollItems(i, end));
@@ -10246,12 +10471,7 @@ export class ModelController {
     }
     if (f.type === "plane") {
       title = t("Plane");
-      body = group(t("First reference"), `<button class="pm-box${m.focus !== "axis" ? " focus" : ""}" data-k="focus-base" translate="no">${esc(this.refLabel(f.base))}</button>`)
-        + group(t("Placement"), `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="mode"><option value="offset"${f.mode === "offset" ? " selected" : ""}>${esc(t("Offset distance"))}</option><option value="angle"${f.mode === "angle" ? " selected" : ""}>${esc(t("At angle about an edge or axis"))}</option></select></label>`
-          + (f.mode === "offset" ? numField("offset", t("Distance"), f.offset, "length")
-            : this.aboutField(f, m.focus === "axis") + numField("angle", t("Angle"), f.angle ?? { v: Math.PI / 4 }, "angle"))
-          + chk("flip", f.flip, t("Flip")))
-        + `<p class="pm-help muted">${esc(m.focus === "axis" ? t("Click a straight edge of the model.") : t("Click a plane or a flat face in the view or the tree."))}</p>`;
+      body = this.planePanel(f, m.focus, m.isNew, group, numField);
     }
     // CAD app habit: ✓ and ✕ at the top of the panel, then the message box, then the groups.
     // A rebuild re-renders the panel; keep what is being typed (and the caret) instead of the stored value.
@@ -10396,15 +10616,6 @@ export class ModelController {
           }, true);
           return;
         }
-        if (k === "about" && f.type === "plane") {
-          upd(() => {
-            const v = String(val);
-            if (v === "edge") { delete f.about; if (!f.axis) m.focus = "axis"; }
-            else { f.about = v.startsWith("axis:") ? { axis: v.slice(5) } : { std: v as "X" | "Y" | "Z" }; delete f.axis; m.focus = "base"; }
-          }, true);
-          return;
-        }
-        if (k === "mode" && f.type === "plane") { upd(() => { f.mode = val as "offset" | "angle"; if (f.mode === "angle") { f.angle ??= { v: Math.PI / 4 }; if (!f.axis && !f.about) m.focus = "axis"; } else m.focus = "base"; }, true); return; }
         if (k === "dkind" && f.type === "draft") { upd(() => { if (val === "parting") { f.kind = "parting"; f.parting ??= []; f.faces = []; } else { delete f.kind; delete f.parting; delete f.other; } m.focus = f.plane ? "faces" : "nplane"; }, true); return; }
         if (k === "endTan" && f.type === "sweep") { upd(() => { if (val === "path") f.endTangent = true; else delete f.endTangent; }, true); return; }
         if (k === "startTan" && f.type === "sweep") { upd(() => { if (val === "path") f.startTangent = true; else delete f.startTangent; }, true); return; }
@@ -10920,7 +11131,7 @@ export class ModelController {
     pm.querySelector<HTMLInputElement>("[data-ui=tangent]")?.addEventListener("change", e => { this.tangentProp = (e.target as HTMLInputElement).checked; });
     pm.querySelector("[data-k=clearContours]")?.addEventListener("click", () => { if (hasContours(f)) { delete f.contours; this.draftChanged(); } });
     pm.querySelector("[data-k=clear]")?.addEventListener("click", () => { if (f.type === "fillet" || f.type === "chamfer") { f.edges = []; this.drawDecor(); this.renderPanel(); void this.rebuild(); } });
-    pm.querySelector("[data-k=focus-base]")?.addEventListener("click", () => { if (m.kind === "feature") { m.focus = "base"; this.renderPanel(); this.drawDecor(); } });
+    if (f.type === "plane") this.bindPlanePanel(pm, f);
     pm.querySelector("[data-k=focus-axis]")?.addEventListener("click", () => { if (m.kind === "feature") { m.focus = "axis"; this.renderPanel(); this.drawDecor(); } });
     pm.querySelectorAll<HTMLElement>("[data-focus]").forEach(b => b.addEventListener("click", () => { if (m.kind === "feature") { m.focus = b.dataset.focus as Focus; this.renderPanel(); this.drawDecor(); } }));
     // Hole favourites (FR-FT-056): a saved definition (type, size, diameters, end) applied in one go; kept in this browser.

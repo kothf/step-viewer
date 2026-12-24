@@ -1,6 +1,7 @@
 // Where a reference plane lies from up to three references (FR-REF-002), as in other CAD apps: each reference is a
 // plane, a straight line, a cylinder, a circle or a point with one condition (Coincident, Parallel, Perpendicular,
 // Tangent, At angle, Offset, Mid plane). Pure sums shared by the assembly's planes and a part's plane feature.
+import type { IconName } from "./icons";
 import type { V3 } from "./model/types";
 
 export type RefGeo =
@@ -11,6 +12,9 @@ export type RefGeo =
 
 export const PLANE_HOWS = ["coincident", "parallel", "perpendicular", "tangent", "angle", "offset", "mid"] as const;
 export type PlaneHow = (typeof PLANE_HOWS)[number];
+/** The conditions in words and pictures, the same in the part's and the assembly's Plane panel. */
+export const HOW_LABEL: Record<PlaneHow, string> = { coincident: "Coincident", parallel: "Parallel", perpendicular: "Perpendicular", tangent: "Tangent", angle: "At angle", offset: "Offset distance", mid: "Midway" };
+export const HOW_ICON: Record<PlaneHow, IconName> = { coincident: "mCoincident", parallel: "mParallel", perpendicular: "mPerpendicular", tangent: "mTangent", angle: "mAngle", offset: "mDistance", mid: "mSymmetric" };
 /** One reference with its condition: `v` = distance (mm) or angle (rad), `flip` = the other side. */
 export interface PlaneCond { g: RefGeo; how: PlaneHow; v?: number; flip?: boolean }
 export interface PlanePlace { o: V3; x: V3; y: V3; n: V3 }

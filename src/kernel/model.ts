@@ -14,7 +14,8 @@ import { expandCustom, foldStatuses, hasCustom } from "../model/custom";
 import { FEATURE_KERNEL_FAILED, occtText } from "./kernelError";
 import { areaOf, joinMass, massOf, optimalBox, seedMass, stateAt } from "./memo";
 import type { V2, SkEnt } from "../model/types";
-import type { RouteFeature, FlexFeature, DeformFeature, WrapFeature, DomeFeature, HealFeature, RecognizedHole, RecognizedBlends, SketchPatternFeature, CopySource, UntrimSurfFeature, IntersectFeature, IntersectRegion, PatternSpot, Sketch3dFeature, Sk3Geo, Sk3Rel, CurveFeature, SweepSurfFeature, SweepPath, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, ScaleFeature, ImportFeature, FilletFeature, ChamferFeature, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, SplitFeature, RibFeature, HelixFeature, LoftFeature, SweepFeature, AxisFeature, BodyProps, CsysFeature, CircularPatternFeature, EdgeRef, RefSig, HoleFeature, HoleSink, FaceRef, Feature, FeatureStatus, Frame, LinearPatternFeature, LineRef, MirrorFeature, PartDoc, PlaneFeature, PlaneRef, PointFeature, ShellFeature, DraftFeature, Num, SketchFeature, ThreadFeature, V3, VertexRef, ExtrudeFeature } from "../model/types";
+import { placePlane, PlaneError, type PlaneCond, type RefGeo } from "../refPlane";
+import type { RouteFeature, FlexFeature, DeformFeature, WrapFeature, DomeFeature, HealFeature, RecognizedHole, RecognizedBlends, SketchPatternFeature, CopySource, UntrimSurfFeature, IntersectFeature, IntersectRegion, PatternSpot, Sketch3dFeature, Sk3Geo, Sk3Rel, CurveFeature, SweepSurfFeature, SweepPath, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, ScaleFeature, ImportFeature, FilletFeature, ChamferFeature, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, SplitFeature, RibFeature, HelixFeature, LoftFeature, SweepFeature, AxisFeature, BodyProps, CsysFeature, CircularPatternFeature, EdgeRef, RefSig, HoleFeature, HoleSink, FaceRef, Feature, FeatureStatus, Frame, LinearPatternFeature, LineRef, MirrorFeature, PartDoc, PlaneFeature, PlaneItem, PlaneRef, PointFeature, ShellFeature, DraftFeature, Num, SketchFeature, ThreadFeature, V3, VertexRef, ExtrudeFeature } from "../model/types";
 import { dir2Apart, dir2Feature, threadThrough, holeExits, headKind } from "../model/types";
 import { featureRefs } from "../model/doc";
 import { applyRefFixes, type RefFix } from "../model/refFix";
@@ -131,7 +132,7 @@ const HOLD_SHORT = 1e-4;
 
 /** A feature as its rebuild chain key sees it: its comment, who suppressed it and its own name change nothing built. */
 function chainPart(f: object): string {
-  return JSON.stringify(f, function (this: unknown, k, v) { return this === f && (k === "comment" || k === "supBy" || k === "name") ? undefined : v; });
+  return JSON.stringify(f, function (this: Partial<Feature>, k, v) { return this === f && (k === "comment" || k === "supBy" || k === "name" || (k === "size" && this.type === "plane")) ? undefined : v; });
 }
 
 export class Modeller {
@@ -676,6 +677,11 @@ export class Modeller {
 
   /** A reference plane: offset along the base's normal, or turned about a straight edge. */
   private refPlane(f: PlaneFeature, body: Named | null, frames: Record<string, Frame>): Frame {
+    if (f.mode === "refs") {
+      const conds = (f.refs ?? []).map((r): PlaneCond => ({ g: this.planeRefGeo(r, body, frames), how: r.how, v: r.how === "angle" ? f.angle?.v : f.offset.v, flip: r.flip }));
+      try { return placePlane(conds); }
+      catch (e) { if (e instanceof PlaneError) throw new FeatureError(e.code, e.message); throw e; }
+    }
     const base = this.planeFrame(f.base, body, frames);
     const sg = f.flip ? -1 : 1;
     if (f.mode === "offset") {
@@ -700,6 +706,22 @@ export class Modeller {
     const x = rot(base.x);
     // Through the edge: the origin is the world origin's projection onto the turned plane.
     return frameFrom(mul(n, dot(p, n)), x, n);
+  }
+
+  /** What one reference of a plane is: a plane, a line, a cylinder or circle about its axis, or a point. */
+  private planeRefGeo(r: PlaneItem, body: Named | null, frames: Record<string, Frame>): RefGeo {
+    if (r.plane) { const fr = this.planeFrame(r.plane, body, frames); return { k: "plane", p: fr.o, n: fr.n, x: fr.x }; }
+    if (r.point) return { k: "point", p: this.vertexPos(r.point, body, frames) };
+    const { o, d } = this.lineOf(r.line, body, frames, "a line, an axis or a round face");
+    const oc = this.oc;
+    if (r.line?.edge) {
+      const ad = new oc.BRepAdaptor_Curve_2(this.resolveEdge(body, r.line.edge));
+      if (ad.GetType() === oc.GeomAbs_CurveType.GeomAbs_Circle) return { k: "axis", p: o, d, r: ad.Circle().Radius(), c: true };
+    } else if (r.line?.face) {
+      const ad = new oc.BRepAdaptor_Surface_2(this.resolveFace(body, r.line.face), true);
+      if (ad.GetType() === oc.GeomAbs_SurfaceType.GeomAbs_Cylinder) return { k: "axis", p: o, d, r: ad.Cylinder().Radius() };
+    }
+    return { k: "axis", p: o, d, r: 0 };
   }
 
   /** A reference axis as a frame: `o` a point on it, `n` its direction. */

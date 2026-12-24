@@ -2,15 +2,15 @@
 // on its row means, and the command that makes or edits one from up to three references with a live preview.
 import * as THREE from "three";
 import { t } from "../i18n";
-import { icon, type IconName } from "../icons";
+import { icon } from "../icons";
 import { wireClearBox } from "../boxClearUi";
 import { keepPlace } from "../keepFocus";
 import { autoStep } from "../sketch/grid";
-import { arrowArt, disposeArt, planeArt, PLANE_COLORS } from "../viewer/planeArt";
+import { arrowArt, bindPlaneResize, cornerArt, disposeArt, planeArt, PLANE_COLORS, type SizedPlane } from "../viewer/planeArt";
 import type { Viewer } from "../viewer/Viewer";
 import { toast } from "../ui";
 import { viewItemShown } from "../viewItems";
-import { guessHows, howsOf, type PlaneHow, type PlanePlace, type RefGeo } from "../refPlane";
+import { guessHows, HOW_ICON, HOW_LABEL, howsOf, type PlaneHow, type PlanePlace, type RefGeo } from "../refPlane";
 import type { V3 } from "../model/types";
 import { ASM_HOME, frameOfGeo, planeIdOf, planeName, placePlanes, planeRef, stdPlace, STD_PLANES, worldRef, type PartGeo, type PlacedPlane } from "./planes";
 import { originOf, refKind } from "./refGeo";
@@ -21,8 +21,6 @@ const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;
 const uid = () => `pl_${Math.random().toString(36).slice(2, 10)}`;
 const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
 
-export const HOW_LABEL: Record<PlaneHow, string> = { coincident: "Coincident", parallel: "Parallel", perpendicular: "Perpendicular", tangent: "Tangent", angle: "At angle", offset: "Offset distance", mid: "Midway" };
-const HOW_ICON: Record<PlaneHow, IconName> = { coincident: "mCoincident", parallel: "mParallel", perpendicular: "mPerpendicular", tangent: "mTangent", angle: "mAngle", offset: "mDistance", mid: "mSymmetric" };
 const SLOTS = ["First reference", "Second reference", "Third reference"];
 /** One reference in the panel; `auto`: its condition still follows from the picks. */
 type DraftRef = AsmPlaneRef & { auto?: boolean };
@@ -46,6 +44,10 @@ export interface PlaneHost {
   shown(comp: string): number[];
   renderPanel(): void;
   close(): void;
+  /** No command is open: planes can be resized and pulled. */
+  free(): boolean;
+  /** Opens the Plane command with a first reference. */
+  startFrom(r: MateRef): void;
 }
 
 /** A tree row's reference: `std:XY`, `origin`, a plane's id, or `cp:<component>|<face>` for a component's own planes. */
@@ -76,9 +78,15 @@ export class PlaneTool {
   private group = new THREE.Group();
   private arrow: { obj: THREE.Group; base: THREE.Vector3; dir: THREE.Vector3; ref: DraftRef; sign: number } | null = null;
   private drag: { from: number; v: number } | null = null;
+  private sized: SizedPlane | null = null;
+  private resizing: { id: string; half: number } | null = null;
+  /** Ctrl+pressed plane: a drag pulls a new plane off it. */
+  private pull: { x: number; y: number; key: string } | null = null;
 
   constructor(private host: PlaneHost) {
     host.viewer.scene.add(this.group);
+    bindPlaneResize(host.viewer, () => (host.doc() && host.free() ? this.sized : null), (id, half) => { this.resizing = half === null ? null : { id, half }; this.draw(); },
+      (id, half) => host.change(d => { const p = d.planes?.find(x => x.id === id); if (p) p.size = half; }));
     window.addEventListener("pointerdown", e => this.down(e), true);
     window.addEventListener("pointermove", e => this.move(e), true);
     window.addEventListener("pointerup", e => this.up(e), true);
@@ -112,6 +120,7 @@ export class PlaneTool {
   clear() {
     for (const o of [...this.group.children]) { this.group.remove(o); disposeArt(o); }
     this.arrow = null;
+    this.sized = null;
   }
 
   /** Draws the planes that show now: the ones turned on, the selected or hovered row's, the picks and the draft. `tfs` = where a drag has the components. */
@@ -138,7 +147,9 @@ export class PlaneTool {
     const placed = doc.planes?.length ? placePlanes(doc, this.host.geo, find) : new Map<string, PlacedPlane>();
     for (const p of doc.planes ?? []) {
       const w = placed.get(p.id)?.world;
-      if (w && p.id !== this.draft?.edit) add(p.id, w, p.name, on && !p.hidden, PLANE_COLORS.other, onPlane(w));
+      if (w && p.id !== this.draft?.edit) add(p.id, w, p.name, on && !p.hidden, PLANE_COLORS.other, onPlane(w), this.resizing?.id === p.id ? this.resizing.half : p.size ?? S);
+      // The selected plane's corners resize it.
+      if (w && sel === p.id && !this.draft) { this.sized = { id: p.id, frame: w, centre: onPlane(w), half: this.resizing?.id === p.id ? this.resizing.half : p.size ?? S }; this.group.add(cornerArt(this.sized)); }
     }
     // A component's own planes show only while their row is selected, hovered or picked; sized to the component.
     for (const key of new Set([sel, this.hover, ...marks.keys()])) {
@@ -201,6 +212,11 @@ export class PlaneTool {
   }
 
   private down(e: PointerEvent) {
+    this.pull = null;
+    if (e.button === 0 && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.target === this.host.viewer.renderer.domElement && this.host.doc() && this.host.free()) {
+      const key = this.planeAt(e.clientX, e.clientY);
+      if (key) { e.stopImmediatePropagation(); e.preventDefault(); this.host.viewer.controls.enabled = false; this.pull = { x: e.clientX, y: e.clientY, key }; return; }
+    }
     if (!this.arrow || !this.draft || e.button !== 0 || e.target !== this.host.viewer.renderer.domElement) return;
     const pick = this.arrow.obj.userData.pick as THREE.Mesh;
     pick.updateWorldMatrix(true, false);
@@ -214,6 +230,14 @@ export class PlaneTool {
   }
 
   private move(e: PointerEvent) {
+    const q = this.pull;
+    if (q && Math.hypot(e.clientX - q.x, e.clientY - q.y) >= 4) {
+      this.pull = null;
+      this.host.startFrom(rowRef(this.host.doc()!, q.key)!);
+      // The new plane's arrow is held from here on: the distance follows the pointer from 0.
+      const at = this.arrow ? this.along(e) : null;
+      if (at != null) this.drag = { from: at, v: 0 };
+    }
     const d = this.drag, a = this.arrow;
     if (!d || !a) return;
     e.stopPropagation();
@@ -231,6 +255,7 @@ export class PlaneTool {
   }
 
   private up(e: PointerEvent) {
+    if (this.pull) { this.pull = null; this.host.viewer.controls.enabled = true; }
     if (!this.drag) return;
     e.stopPropagation();
     this.drag = null;

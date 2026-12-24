@@ -96,3 +96,52 @@ export function disposeArt(g: THREE.Object3D) {
     mt?.dispose?.();
   });
 }
+
+/** The plane whose corners can be dragged now: the selected one. */
+export interface SizedPlane { id: string; frame: PlanePlace; centre: THREE.Vector3; half: number }
+
+/** The four corner dots of a selected plane, drawn over the model. */
+export function cornerArt(p: SizedPlane): THREE.Points {
+  const g = new THREE.BufferGeometry().setFromPoints(cornersOf(p));
+  const o = new THREE.Points(g, new THREE.PointsMaterial({ color: PLANE_COLORS.on, size: 9, sizeAttenuation: false, depthTest: false, transparent: true }));
+  o.renderOrder = 2610;
+  return o;
+}
+function cornersOf(p: SizedPlane): THREE.Vector3[] {
+  const x = new THREE.Vector3(...p.frame.x), y = new THREE.Vector3(...p.frame.y);
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, w]) => p.centre.clone().addScaledVector(x, u * p.half).addScaledVector(y, w * p.half));
+}
+
+/**
+ * Dragging a selected plane's corner resizes it, as in other CAD apps. `get` = the plane that can be resized now, `show`
+ * draws it at another size while dragging, `done` keeps the size (absent when the drag was given up with Esc).
+ */
+export function bindPlaneResize(v: Viewer, get: () => SizedPlane | null, show: (id: string, half: number | null) => void, done: (id: string, half: number) => void) {
+  const canvas = v.renderer.domElement;
+  let drag: { p: SizedPlane; half: number } | null = null;
+  const px = (q: THREE.Vector3) => { const r = canvas.getBoundingClientRect(), s = q.clone().project(v.camera); return [r.left + ((s.x + 1) / 2) * r.width, r.top + ((1 - s.y) / 2) * r.height]; };
+  const onCorner = (e: PointerEvent, p: SizedPlane) => cornersOf(p).some(c => { const s = px(c); return Math.hypot(s[0] - e.clientX, s[1] - e.clientY) <= 8; });
+  window.addEventListener("pointerdown", e => {
+    if (e.button !== 0 || e.target !== canvas) return;
+    const p = get();
+    if (!p || !onCorner(e, p)) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    v.controls.enabled = false;
+    drag = { p, half: p.half };
+  }, true);
+  window.addEventListener("pointermove", e => {
+    if (!drag) return;
+    e.stopImmediatePropagation();
+    const r = canvas.getBoundingClientRect(), rc = new THREE.Raycaster(), { p } = drag;
+    rc.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), v.camera);
+    const n = new THREE.Vector3(...p.frame.n), hit = rc.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, p.centre), new THREE.Vector3());
+    if (!hit) return;
+    hit.sub(p.centre);
+    const half = Math.max(Math.abs(hit.dot(new THREE.Vector3(...p.frame.x))), Math.abs(hit.dot(new THREE.Vector3(...p.frame.y))), v.pxWorld(p.centre) * 12);
+    drag.half = Math.round(half * 100) / 100;
+    show(p.id, drag.half);
+  }, true);
+  const end = (keep: boolean) => { const d = drag; drag = null; v.controls.enabled = true; if (!d) return; show(d.p.id, null); if (keep && d.half !== d.p.half) done(d.p.id, d.half); };
+  window.addEventListener("pointerup", e => { if (drag) { e.stopImmediatePropagation(); end(true); } }, true);
+  window.addEventListener("keydown", e => { if (drag && e.key === "Escape") { e.stopImmediatePropagation(); e.preventDefault(); end(false); } }, true);
+}

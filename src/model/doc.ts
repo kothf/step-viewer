@@ -218,7 +218,7 @@ export function featureRefs(f: Feature): { faces: string[]; features: string[] }
     for (const r of f.rels) if (r.ext?.sk && !features.includes(r.ext.sk.sketch)) features.push(r.ext.sk.sketch);
   }
   if (f.type === "sketch3d") for (const q of f.pts) if (q.at) features.push(q.at.sketch);
-  if (f.type === "plane") { plane(f.base); if (f.axis) faces.push(...f.axis.faces); }
+  if (f.type === "plane" && f.mode !== "refs") { plane(f.base); if (f.axis) faces.push(...f.axis.faces); }
   if (f.type === "axis" || f.type === "point") { if (f.edge) faces.push(...f.edge.faces); if (f.face) faces.push(f.face.name); }
   if (f.type === "axis") for (const p of f.planes ?? []) plane(p);
   if (f.type === "csys" && f.origin) { if ("point" in f.origin) features.push(f.origin.point); else faces.push(...f.origin.edge.faces); }
@@ -235,7 +235,10 @@ export function featureRefs(f: Feature): { faces: string[]; features: string[] }
   };
   if (f.type === "revolve" || f.type === "revsurf") line(f.axisRef);
   if (f.type === "csys") { line(f.x); line(f.z); }
-  if (f.type === "plane") line(f.about);
+  if (f.type === "plane") {
+    line(f.about);
+    for (const r of f.refs ?? []) { plane(r.plane); line(r.line); if (r.point) { if ("point" in r.point) features.push(r.point.point); else faces.push(...r.point.edge.faces); } }
+  }
   if (f.type === "moveface") line(f.axis);
   if (f.type === "wrap") { features.push(f.sketch); if (f.face) faces.push(f.face.name); }
   if (f.type === "hole") { if (f.sketch) features.push(f.sketch); else plane(f.plane); if (f.end === "upto") plane(f.upTo); }
