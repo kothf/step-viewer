@@ -5,8 +5,7 @@
 // The document (DocStore) is the source of truth; every rebuild sends it to the
 // kernel worker and shows the returned body with the viewer's own pipeline, so
 // the measuring tools work on modelled parts unchanged.
-import { joinPart, mayJoin } from "./joined";
-import { cacheGet, cacheKey, cacheOn, cachePut } from "../buildCache";
+import { canJoin } from "./joined";
 import { icon, iconSet, same } from "../icons";
 import { menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
@@ -1723,32 +1722,17 @@ export class ModelController {
     const store = this.store, doc = store?.doc;
     if (!store || !doc || this.mode.kind !== "none" || this.instantDoc) return;
     this.joinTry = false;
-    const merging = new Set(["extrude", "revolve", "sweep", "loft", "rib", "mirror", "lpattern", "cpattern", "spattern"]);
-    // Rolled back, not everything is built; other configurations could come out differently.
-    if ((doc.naming ?? 0) >= 4 || doc.joinFaces !== undefined || doc.rollback != null || (doc.configs?.length ?? 0) > 1 || !shown.data
-      || doc.features.filter(f => merging.has(f.type) && !f.suppressed).length < 2) return;
+    if (!shown.data || !canJoin(doc)) return;
     const was = JSON.stringify(doc), gen = this.rebuildGen;
-    const same = () => gen === this.rebuildGen && JSON.stringify(store.doc) === was;
-    // A part found to have nothing to join (or something that needs its seams) is not tried again at every opening.
-    const known = cacheOn() ? await cacheKey("part", doc, "nojoin") : null;
-    const no = known ? await cacheGet<boolean>(known) : undefined;
-    if (this.store !== store) return;
-    if (!same()) { this.joinTry = true; return; }
-    if (no) return;
     this.kernel.flushStore();
-    const build = (d: PartDoc) => this.kernel.rebuild(d, d.color ?? DEFAULT_COLOR, qualityFactor(getPref("quality")), undefined, getPref("verify"), true);
-    const r = await build({ ...doc, joinFaces: {} });
+    let got: PartDoc | null;
+    try { got = await this.kernel.joinOlder(JSON.parse(was) as PartDoc); } catch { return; }
     if (this.store !== store) return;
     // Edited meanwhile: looked at again after the rebuild that follows.
-    if (!r || !same()) { this.joinTry = true; return; }
-    if (mayJoin(doc, shown, r)) {
-      store.amendQuiet(d => { for (const f of d.features) fixRefsIn(f, r.refs?.[f.id] ?? []); joinPart(d, r.joins!); });
-      void this.rebuild();
-    } else {
-      if (known) void cachePut(known, true);
-      // The kernel goes back to the part as the document has it; the view shows it already.
-      void build(doc);
-    }
+    if (gen !== this.rebuildGen || JSON.stringify(store.doc) !== was) { this.joinTry = true; return; }
+    if (!got) return;
+    store.amendQuiet(d => { Object.assign(d, got); });
+    void this.rebuild();
   }
 
   /**

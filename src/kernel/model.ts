@@ -22,7 +22,7 @@ import { joinMap } from "../model/joined";
 import { recognizedHoleFeatures, TAPER } from "../model/holes";
 import { holeSketchPoints } from "../model/holePos";
 import { advProfile, captiveStack } from "../model/advHole";
-import { ctxFrame } from "../model/context";
+import { ctxFrame, type CtxEdgeSeen } from "../model/context";
 import { loopPolygon, polyArea, sketchCurves, sketchPath, sketchProfile, type ProfileFace, type Seg } from "../sketch/profile";
 import { splineBezierN } from "../sketch/spline";
 import { segSpline } from "../sketch/wrap";
@@ -54,7 +54,9 @@ export interface Named { shape: any; faces: any[]; names: string[] }
 type Tool = { shape: Named; op: "fuse" | "cut" };
 /** A curve feature's result (helix): the OCCT wire and points along it for the view. */
 interface Curve { wire: any; pts: V3[] }
-interface CacheEntry { joins?: [string, string][]; key: string; alt?: string; fixed?: Feature; fixes?: RefFix[]; body: Named | null; sheets: Named | null; status: FeatureStatus; frame?: Frame; tools?: Tool[]; sketch?: SketchFeature; curve?: Curve; regions?: IntersectRegion[]; spots?: PatternSpot[]; sm?: SheetState | null }
+/** How near an edge's middle must lie to a noted seam to be part of it, mm. */
+const SEAM_NEAR = 1e-5;
+interface CacheEntry { joins?: [string, string][]; seams?: any[]; oldEdges?: CtxEdgeSeen[]; key: string; alt?: string; fixed?: Feature; fixes?: RefFix[]; body: Named | null; sheets: Named | null; status: FeatureStatus; frame?: Frame; tools?: Tool[]; sketch?: SketchFeature; curve?: Curve; regions?: IntersectRegion[]; spots?: PatternSpot[]; sm?: SheetState | null }
 
 export interface ModelMesh {
   name: string;
@@ -235,6 +237,12 @@ export class Modeller {
   private flatNaming = false;
   /** Face naming version 4: faces a merged boss or a cut leaves flush with the body's are joined (no seam). */
   private joinNaming = false;
+  /** The feature being built comes before the place where an older part's seams are joined (PartDoc.joinAfter): its seams are only noted. */
+  private joinLater = false;
+  /** Those seams: edges between flush faces, joined together after the last of the older features. */
+  private seamsLater: any[] = [];
+  /** The edges on the joined faces as they were before, for other parts of an assembly that converted one (part coordinates). */
+  private oldEdges: CtxEdgeSeen[] = [];
   /** Faces the feature being built joined: [name that went, name of the joined face]. */
   private joins: [string, string][] = [];
   /** The same for every feature evaluated so far. */
@@ -3558,22 +3566,70 @@ export class Modeller {
   private joinFlush(b: Named, fid: string, prev: Named): Named {
     if (!this.joinNaming) return b;
     const went: [string, string][] = [];
-    const out = this.mergeSides(b, fid, went, this.newSeams(b, prev));
+    const seams = this.newSeams(b, prev);
+    // Seams noted before go in this trial too: with them left, a face next to several pieces of one side joins none.
+    const out = this.mergeSides(b, fid, went, this.joinLater ? [...seams, ...this.notedSeams(b)] : seams);
     if (out === b || out.faces.length === b.faces.length) return b;
     if (this.solids(out.shape) !== this.solids(b.shape)) return b;
     const v0 = this.volume(b.shape), v1 = this.volume(out.shape);
     if (Math.abs(v1 - v0) > 1e-6 * Math.max(1, Math.abs(v0))) return b;
+    if (this.joinLater) {
+      const left = this.sub(out.shape, "EDGE");
+      const own = b.faces.filter((_f, i) => b.names[i].startsWith(`${fid}:`)).flatMap(f => this.sub(f, "EDGE"));
+      for (const e of [...own, ...seams]) {
+        const m = this.edgeMid(e);
+        if (!left.some(o => this.pointEdgeDist(o, m) < SEAM_NEAR) && !this.seamsLater.some(o => o.IsSame(e))) this.seamsLater.push(e);
+      }
+      return b;
+    }
     this.joins.push(...went);
+    return out;
+  }
+
+  /** The body's edges that lie on a noted seam (a later feature may have cut one shorter). */
+  private notedSeams(b: Named): any[] {
+    if (!this.seamsLater.length) return [];
+    return this.sub(b.shape, "EDGE").filter(e => { const m = this.edgeMid(e); return this.seamsLater.some(o => this.pointEdgeDist(o, m) < SEAM_NEAR); });
+  }
+
+  /**
+   * Joins the seams the older features left (`seamsLater`) in the body they made together. Those features were built
+   * with the seams, so sketches on their edges, fillets and the rest are as they were; what follows sees one face.
+   */
+  private joinSeams(b: Named, order: string[]): Named {
+    const seams = this.notedSeams(b);
+    if (!seams.length) return b;
+    const age = (n: string) => { const i = order.indexOf(this.ownerOf(n)); return i < 0 ? order.length : i; };
+    const went: [string, string][] = [];
+    const out = this.mergeSides(b, "", went, seams, age);
+    if (out.faces.length === b.faces.length || this.solids(out.shape) !== this.solids(b.shape)) return b;
+    const v0 = this.volume(b.shape), v1 = this.volume(out.shape);
+    if (Math.abs(v1 - v0) > 1e-6 * Math.max(1, Math.abs(v0))) return b;
+    this.joins.push(...went);
+    const grown = new Set(went.flat()), met = new Map<number, { e: any; f: number }[]>();
+    this.oldEdges = [];
+    b.faces.forEach((f, i) => {
+      for (const e of this.sub(f, "EDGE")) {
+        const h = e.HashCode(1 << 30), at = met.get(h) ?? [], q = at.find(x => x.f !== i && x.e.IsSame(e));
+        if (q && (grown.has(b.names[i]) || grown.has(b.names[q.f]))) {
+          const { pts, away: _away, ...geo } = this.modelEdge(e);
+          this.oldEdges.push({ faces: [b.names[q.f], b.names[i]], geo: { ...geo, ...(geo.type === "curve" ? { pts } : {}) } as CtxEdgeSeen["geo"] });
+        }
+        at.push({ e, f: i });
+        met.set(h, at);
+      }
+    });
     return out;
   }
 
   /**
    * Merges the new side faces `fid:side:*` into the coplanar faces next to them (ShapeUpgrade_UnifySameDomain,
    * only across their edges, so split lines and other seams stay). A merged face keeps the older name.
+   * With `age` (a name's feature place) and no `fid`, only `seams` are joined.
    */
-  private mergeSides(b: Named, fid: string, went?: [string, string][], seams: any[] = []): Named {
+  private mergeSides(b: Named, fid: string, went?: [string, string][], seams: any[] = [], age?: (name: string) => number): Named {
     const oc = this.oc;
-    const own = (n: string) => n.startsWith(`${fid}:`);
+    const own = (n: string) => !!fid && n.startsWith(`${fid}:`);
     const sideEdges = new oc.TopTools_IndexedMapOfShape_1();
     b.faces.forEach((x, i) => { if (own(b.names[i])) oc.TopExp.MapShapes_1(x, oc.TopAbs_ShapeEnum.TopAbs_EDGE, sideEdges); });
     for (const e of seams) sideEdges.Add(e);
@@ -3590,7 +3646,7 @@ export class Modeller {
       for (const m of mods.length ? mods : [f]) {
         const j = faces.findIndex(x => x.IsSame(m));
         if (j >= 0) at[i].push(j);
-        if (j >= 0 && (!names[j] || (own(names[j]!) && !own(b.names[i])))) names[j] = b.names[i];
+        if (j >= 0 && (!names[j] || (own(names[j]!) && !own(b.names[i])) || (age && age(b.names[i]) < age(names[j]!)))) names[j] = b.names[i];
       }
     });
     let k = 0;
@@ -8131,7 +8187,7 @@ export class Modeller {
    * Builds the part. Custom features (scripting SC11) are built as their kept output: the statuses come
    * back one per feature of `doc`, and sketches or references inside an output are not handed back.
    */
-  evaluate(doc: PartDoc): { joins: Record<string, string>; body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; sheet: SheetState | null } {
+  evaluate(doc: PartDoc): { joins: Record<string, string>; oldEdges: CtxEdgeSeen[]; body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; sheet: SheetState | null } {
     if (!hasCustom(doc)) return this.evaluateFlat(doc);
     const ex = expandCustom(doc);
     const r = this.evaluateFlat(ex.doc);
@@ -8141,7 +8197,7 @@ export class Modeller {
     return { ...r, statuses: foldStatuses(doc, ex, r.statuses) };
   }
 
-  private evaluateFlat(doc: PartDoc): { joins: Record<string, string>; body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; sheet: SheetState | null } {
+  private evaluateFlat(doc: PartDoc): { joins: Record<string, string>; oldEdges: CtxEdgeSeen[]; body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; sheet: SheetState | null } {
     const end = doc.rollback ?? doc.features.length;
     // Sketches whose On edge curves moved with the model (FR-SK-064): later features use the moved copy.
     doc = { ...doc, features: [...doc.features] };
@@ -8159,6 +8215,14 @@ export class Modeller {
     this.flatNaming = (doc.naming ?? 0) >= 3;
     this.joinNaming = (doc.naming ?? 0) >= 4 || !!doc.joinFaces;
     let chain = (this.flatNaming ? "n3" : this.pointNaming ? "n2" : "") + (this.joinNaming ? "j" : "");
+    // An older part's seams are joined after the last of the features it had then; until then they stay.
+    const olds = new Set(doc.joinFaces && doc.joinAfter ? doc.joinAfter : []);
+    let lateAt = -1;
+    if (olds.size) doc.features.forEach((f, i) => { if (olds.has(f.id)) lateAt = i; });
+    if (lateAt >= 0) chain += "l";
+    this.seamsLater = [];
+    this.joinLater = false;
+    this.oldEdges = [];
     const statuses: FeatureStatus[] = [];
     const frames: Record<string, Frame> = {};
     const failed = new Set<string>();
@@ -8177,7 +8241,7 @@ export class Modeller {
       const prior = chain;
       // A feature comment (gap list M5), who suppressed it and its own name (a rename) change nothing built; names
       // inside the feature (face references) still count.
-      chain = keep ? hit.key : `${chain}|${chainPart(f)}`;
+      chain = keep ? hit.key : `${chain}|${chainPart(f)}${i === lateAt ? "|join" : ""}`;
       if (hit && (hit.key === chain || (hit.alt !== undefined && hit.alt === chain))) {
         // The document may already hold the references as they resolved (`alt`): the same result, the same chain on.
         chain = hit.key;
@@ -8191,12 +8255,16 @@ export class Modeller {
         if (hit.regions) this.regions.set(f.id, hit.regions);
         if (hit.spots) this.spots.set(f.id, hit.spots);
         if (hit.joins) joins.push(...hit.joins);
+        if (hit.seams) this.seamsLater.push(...hit.seams);
+        if (hit.oldEdges) this.oldEdges = hit.oldEdges;
         if (!hit.status.ok) failed.add(f.id);
         body = hit.body;
         sheets = hit.sheets;
         sm = hit.sm ?? null;
         return;
       }
+      this.joinLater = i <= lateAt;
+      const noted = this.seamsLater.length;
       let status: FeatureStatus = { id: f.id, ok: true };
       let frame: Frame | undefined;
       let moved: SketchFeature | undefined;
@@ -8309,21 +8377,24 @@ export class Modeller {
       this.fixes = [];
       if (fixes.length) {
         fixed = applyRefFixes(doc.features[i], fixes);
-        alt = `${prior}|${chainPart(applyRefFixes(f, fixes))}`;
+        alt = `${prior}|${chainPart(applyRefFixes(f, fixes))}${i === lateAt ? "|join" : ""}`;
         doc.features[i] = fixed;
         if (moved) { moved = fixed as SketchFeature; sketches[f.id] = moved; }
         refs[f.id] = fixes;
       }
       statuses.push(status);
-      const joined = status.ok && this.joins.length ? this.joins : undefined;
+      if (!status.ok) { this.joins = []; this.seamsLater.length = noted; }
+      const seams = this.seamsLater.slice(noted);
+      if (i === lateAt && body && this.seamsLater.length) body = this.joinSeams(body, doc.features.map(x => x.id));
+      const joined = this.joins.length ? this.joins : undefined;
       this.joins = [];
       if (joined) joins.push(...joined);
-      next.push({ joins: joined, key: chain, alt, fixed, fixes: fixes.length ? fixes : undefined, body, sheets, status, frame: frame ?? frames[f.id], tools: this.tools.get(f.id), sketch: moved, curve: this.curves.get(f.id), regions: this.regions.get(f.id), spots: this.spots.get(f.id), sm });
+      next.push({ joins: joined, seams: seams.length ? seams : undefined, oldEdges: i === lateAt && this.oldEdges.length ? this.oldEdges : undefined, key: chain, alt, fixed, fixes: fixes.length ? fixes : undefined, body, sheets, status, frame: frame ?? frames[f.id], tools: this.tools.get(f.id), sketch: moved, curve: this.curves.get(f.id), regions: this.regions.get(f.id), spots: this.spots.get(f.id), sm });
     });
     this.cache = next;
     const curves: Record<string, V3[]> = {};
     for (const [id, c] of this.curves) curves[id] = c.pts;
-    return { body, sheets, statuses, frames, sketches, refs, curves, regions: Object.fromEntries(this.regions), spots: Object.fromEntries(this.spots), sheet: sm, joins: joinMap(joins, body ? (body as Named).names : []) };
+    return { oldEdges: this.oldEdges, body, sheets, statuses, frames, sketches, refs, curves, regions: Object.fromEntries(this.regions), spots: Object.fromEntries(this.spots), sheet: sm, joins: joinMap(joins, body ? (body as Named).names : []) };
   }
 
   /** The helpers sheet metal (src/sheetmetal) builds its solids with. */

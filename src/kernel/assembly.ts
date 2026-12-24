@@ -7,9 +7,10 @@ import type { AsmComponentStatus, AsmDoc, AsmFeature, Tf } from "../asm/types";
 import type { BodyProps, PartDoc, V3 } from "../model/types";
 import type { OwnBody } from "../tools/inertia";
 import { areaOf, massOf } from "./memo";
+import type { CtxEdgeSeen } from "../model/context";
 import { faceLooks, hasBodyColors, hasLooks } from "../model/looks";
 
-interface Source { json: string; modeller: Modeller; body: Named | null; error?: string; mesh?: ModelMesh; quality?: number; own?: OwnBody[] | null; bodyOf?: string[] }
+interface Source { json: string; modeller: Modeller; body: Named | null; error?: string; mesh?: ModelMesh; quality?: number; own?: OwnBody[] | null; bodyOf?: string[]; oldEdges?: CtxEdgeSeen[] }
 
 /** `src` is the evaluated source (same object while the part is unchanged), so callers can share work between its instances. */
 export interface Placed { id: string; name: string; part: string; tf: Tf; body: Named; src: object; mesh: () => ModelMesh }
@@ -30,6 +31,7 @@ export class Assembler {
       const r = modeller.evaluate(p.doc);
       const bad = r.statuses.find(x => !x.ok && x.code !== "suppressed");
       s.body = r.body;
+      if (r.oldEdges.length) s.oldEdges = r.oldEdges;
       if (!r.body) s.error = bad?.message ?? "The part has no body.";
     } catch (err) { s.error = errorText(this.oc, err); }
     this.sources.set(key, s);
@@ -52,11 +54,12 @@ export class Assembler {
    * Takes a part source another kernel worker evaluated (FR-ARC-016, parallel builds): the body
    * comes as BREP text with its face order, so no feature is evaluated here. Returns the source.
    */
-  adopt(key: string, doc: AsmDoc, pre: { brep?: string; order?: number[]; names?: string[]; error?: string }): object {
+  adopt(key: string, doc: AsmDoc, pre: { brep?: string; order?: number[]; names?: string[]; oldEdges?: CtxEdgeSeen[]; error?: string }): object {
     const json = JSON.stringify(doc.parts[key].doc);
     const s: Source = { json, modeller: this.sources.get(key)?.modeller ?? new Modeller(this.oc), body: null };
     if (pre.brep && pre.order && pre.names) s.body = s.modeller.fromTransport(pre.brep, pre.order, pre.names);
     else s.error = pre.error ?? "The part has no body.";
+    if (pre.oldEdges) s.oldEdges = pre.oldEdges;
     this.sources.set(key, s);
     return s;
   }
@@ -122,6 +125,9 @@ export class Assembler {
     const s = this.sources.get(key);
     try { return s?.body ? s.modeller.toTransport(s.body) : null; } catch { return null; }
   }
+
+  /** Edges of an older part's joined faces as they were before (`PartDoc.joinAfter`), in part coordinates. */
+  oldEdges(key: string): CtxEdgeSeen[] | undefined { return this.sources.get(key)?.oldEdges; }
 
   /** A part's evaluated body in its own coordinates (null when it has none). */
   sourceBody(key: string, doc: AsmDoc): Named | null { return this.source(key, doc).body; }
