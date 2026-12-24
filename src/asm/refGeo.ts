@@ -1,7 +1,8 @@
 // Mate references beside faces (FR-MATE-001): straight and circular edges, vertices, cones, spheres and a
 // component's own origin planes, axes and point. A reference is stored as a MateRef's `face` string, so files
 // keep their shape: a face name, `@e:<face>|<face>` (an edge by the faces it joins), `@v:<faces>` (a vertex by
-// the faces meeting there) or `@o:XY|YZ|ZX|X|Y|Z|O` (the part's origin).
+// the faces meeting there), `@o:XY|YZ|ZX|X|Y|Z|O` (the part's origin) or `@pl:<id>` (a reference plane of the
+// component's own document, `planes.ts`).
 import type { PartData } from "../topology";
 import type { Geo } from "./solver";
 import type { V3 } from "../model/types";
@@ -24,8 +25,8 @@ export function originGeo(k: OriginRef): Geo {
   }
 }
 
-export type RefKind = "face" | "edge" | "vertex" | "origin" | "path" | "cam";
-export const refKind = (face: string): RefKind => (face.startsWith("@c:") ? "cam" : face.startsWith("@p:") ? "path" : face.startsWith("@e:") ? "edge" : face.startsWith("@v:") ? "vertex" : face.startsWith("@o:") ? "origin" : "face");
+export type RefKind = "face" | "edge" | "vertex" | "origin" | "path" | "cam" | "plane";
+export const refKind = (face: string): RefKind => (face.startsWith("@pl:") || face.startsWith("@pa:") ? "plane" : face.startsWith("@c:") ? "cam" : face.startsWith("@p:") ? "path" : face.startsWith("@e:") ? "edge" : face.startsWith("@v:") ? "vertex" : face.startsWith("@o:") ? "origin" : "face");
 export const originOf = (face: string): OriginRef | null => (face.startsWith("@o:") && (ORIGIN_REFS as readonly string[]).includes(face.slice(3)) ? (face.slice(3) as OriginRef) : null);
 export const edgeRef = (a: string, b: string) => `@e:${[a, b].sort().join("|")}`;
 export const vertexRef = (faces: Iterable<string>) => `@v:${[...new Set(faces)].sort().join("|")}`;

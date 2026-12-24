@@ -372,6 +372,14 @@ const asm = new AsmController({
   selectLeftTab: tab => showLeftTab(tab),
   leaveOthers: () => { docs?.before3d(); ++loadToken; modeller.close(); },
   measureTool: () => state.tool,
+  normalTo: n => normalTo(n),
+  sectionAt: (o, n) => {
+    if (!section.canAdd) { toast(t("Up to 3 section planes"), true); return; }
+    const a = new THREE.Vector3(...n).normalize();
+    // a hair past the plane: a face lying on it would fight with the cut face
+    section.add("Plane", a, a.dot(new THREE.Vector3(...o)) + viewer.modelSize * 1e-4);
+    renderSections();
+  },
   picking: on => { if (on && state.selection) handlePick(null); updateHint(); },
   opened: label => docs?.opened("asm", label),
   openDocs: () => openDocs(docs?.tabs ?? []),
@@ -3857,7 +3865,7 @@ function normalTo(given?: [number, number, number]) {
   if (given) n = new THREE.Vector3(...given);
   else if (sn) n = new THREE.Vector3(...sn);
   else if (state.selection?.kind === "face" && state.selection.face?.normal && state.selection.face.type === "plane") n = viewer.dirToWorld(state.selection.part, state.selection.face.normal);
-  else { const pn = modeller.selectedPlaneNormal(); if (pn) n = new THREE.Vector3(...pn); }
+  else { const pn = asm.active ? asm.selectedPlaneNormal() : modeller.selectedPlaneNormal(); if (pn) n = new THREE.Vector3(...pn); }
   if (!n) { toast(t("Select a flat face first (or open a sketch).")); return; }
   const end = viewer.getView();
   const cam = new THREE.Vector3(...end.p).sub(new THREE.Vector3(...end.t)).normalize();

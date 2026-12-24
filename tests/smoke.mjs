@@ -24721,6 +24721,50 @@ return res.maxDisplacement;`);
       `insert open documents: an open STEP file and an open assembly go in, an empty part is off with the reason (${JSON.stringify({ offered, first, sub, errs })})`);
     await ctx.close();
   }
+  // ---------- planes of an assembly: made from a face, followed by a mate, mirrored about, kept in the file ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    const errs = [];
+    dp.on("pageerror", e => errs.push(e.message));
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    await dp.setInputFiles("#file-input", resolve("tests/fixtures/ai/planes.mcadasm"));
+    await dp.waitForFunction(() => window.__sv.viewer.parts.length === 2, null, { timeout: 90000 });
+    const idle = async () => { await dp.waitForTimeout(150); await dp.evaluate(() => window.__sv.asm.idle); await dp.waitForTimeout(150); };
+    const state = () => dp.evaluate(() => { const a = window.__sv.asm, p = a.planes.state(); return { drawn: p.drawn.map(d => d.name), z: (a.doc.planes ?? []).map(q => p.placed[q.id].world?.o[2]), b: a.doc.components[1].tf[11], n: a.expanded.doc.components.length, undo: a.undoStack.length }; });
+    await idle();
+    const names = await dp.$$eval("#asm-tree .ft-name", e => e.slice(1, 5).map(x => x.textContent));
+    await dp.click('#asm-tree [data-id="std:XY"]');
+    const lit = (await state()).drawn;
+    // Plane from A's own reference plane "Half" (z 5): 10 mm above it, then 25
+    await dp.keyboard.press("Escape");
+    await dp.click('#asm-tree .ft-comp >> nth=0 >> [data-a="twist"]');
+    await dp.click('#asm-tree .ft-cplane:has-text("Half")');
+    await dp.keyboard.press("Escape");
+    await dp.click('#asm-tools [data-ac="plane"]');
+    await dp.click("#asm-pm .pm-ok"); await idle();
+    const made = await state();
+    // B's own Top plane mated to it, then the plane moved: B follows
+    await dp.click('#asm-tree .ft-comp >> nth=1 >> [data-a="twist"]');
+    await dp.click('#asm-tools [data-ac="mate"]');
+    await dp.click("#asm-tree .ft-rplane");
+    await dp.click('#asm-tree .ft-cplane:has-text("Top (XY)") >> nth=1');
+    await dp.click("#asm-pm .pm-ok"); await idle();
+    await dp.keyboard.press("Escape"); await dp.keyboard.press("Escape");
+    const mated = await state();
+    await dp.dblclick("#asm-tree .ft-rplane");
+    await dp.fill('#asm-pm [data-pv="0"]', "25"); await dp.keyboard.press("Enter"); await idle();
+    const moved = await state();
+    // saved and opened again
+    const bytes = await dp.evaluate(async () => [...await window.__sv.asm.bytes()]);
+    await dp.setInputFiles("#file-input", { name: "again.mcadasm", mimeType: "application/zip", buffer: Buffer.from(bytes) });
+    await dp.waitForFunction(() => window.__sv.asm.title === "again.mcadasm" && window.__sv.viewer.parts.length === 2, null, { timeout: 90000 }); await idle();
+    const again = await state();
+    check(names.join() === "Front (XZ),Top (XY),Right (YZ),Origin" && lit.includes("Top (XY)") && made.z[0] === 15 && made.undo === 1 && Math.abs(mated.b - 15) < 1e-6 && Math.abs(moved.b - 30) < 1e-6 && Math.abs(again.z[0] - 30) < 1e-6 && Math.abs(again.b - 30) < 1e-6 && !errs.length,
+      `assembly planes: Front, Top, Right in the tree, a plane 10 mm off a component's own plane, a mate on it follows it, all kept in the file (${JSON.stringify({ names, lit, made, mated, moved, again, errs })})`);
+    await ctx.close();
+  }
 } catch (err) {
   console.error(err);
   failures++;

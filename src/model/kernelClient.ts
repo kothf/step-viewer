@@ -315,7 +315,7 @@ export class ModelKernel {
   }
 
   /** Evaluates an assembly: one mesh per shown component, placed (FRS 10). */
-  async assembly(doc: AsmDoc): Promise<{ parts: { id: string; data: PartData; faces: string[]; oldEdges?: CtxEdgeSeen[]; partColors?: Float32Array; bodies?: OwnBody[] }[]; statuses: AsmComponentStatus[]; features?: AsmFeatureStatus[]; props: BodyProps | null }> {
+  async assembly(doc: AsmDoc): Promise<{ parts: { id: string; data: PartData; faces: string[]; oldEdges?: CtxEdgeSeen[]; planes?: Record<string, Frame>; partColors?: Float32Array; bodies?: OwnBody[] }[]; statuses: AsmComponentStatus[]; features?: AsmFeatureStatus[]; props: BodyProps | null }> {
     let t = performance.now();
     const all = this.unbuilt(doc);
     // Parts built before (this session or an earlier one) come from the disk cache as BREP + analysed mesh.
@@ -347,7 +347,7 @@ export class ModelKernel {
     }
     if (Object.keys(cached).length) pre = { ...pre, ...cached };
     const pb = lap();
-    const r = await this.call<{ parts: { id: string; data: PartData; faces: string[]; oldEdges?: CtxEdgeSeen[]; partColors?: Float32Array; bodies?: OwnBody[] }[]; statuses: AsmComponentStatus[]; features?: AsmFeatureStatus[]; props: BodyProps | null }>({ type: "asm", doc, quality: 1, pre });
+    const r = await this.call<{ parts: { id: string; data: PartData; faces: string[]; oldEdges?: CtxEdgeSeen[]; planes?: Record<string, Frame>; partColors?: Float32Array; bodies?: OwnBody[] }[]; statuses: AsmComponentStatus[]; features?: AsmFeatureStatus[]; props: BodyProps | null }>({ type: "asm", doc, quality: 1, pre });
     // The worker now holds these part sources; a new worker (after a crash) knows none.
     this.timing = { cache: cacheMs, start, prebuild: pb, asm: lap(), worker: Math.round((r as any).ms), ...((r as any).steps ?? {}) };
     if (this.worker === worker) this.known = new Map(Object.entries(doc.parts).map(([k, p]) => [k, JSON.stringify(p.doc)]));
