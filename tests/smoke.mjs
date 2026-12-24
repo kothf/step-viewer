@@ -9064,7 +9064,7 @@ try {
     check(Math.abs(turn.ang) > 0.05 && Math.abs(turn.z - 1) < 1e-6, `asm 1.317: dragging a pin with only its turn free turns it about its axis (${JSON.stringify(turn)})`);
     // 1.771: View mates from a component's menu filters the Mates folder; ✕ shows them all again (C7).
     await mp.click("#asm-tree .ft-comp >> nth=1", { button: "right" });
-    await mp.click('#asm-menu button:text-is("View mates")');
+    await mp.click('#asm-menu button[title="View mates"]');
     const vmates = await mp.evaluate(() => ({ head: document.querySelector('#asm-tree [data-id="folder:mates"] .ft-name')?.textContent, rows: document.querySelectorAll("#asm-tree .ft-mate").length, all: window.__sv.asm.doc.mates.length }));
     await mp.click('#asm-tree [data-a="vmclear"]');
     const vmBack = await mp.evaluate(() => document.querySelectorAll("#asm-tree .ft-mate").length);
@@ -10778,6 +10778,17 @@ try {
     await mp.evaluate(() => window.__sv.asm.undo());
     await shown(2);
     await mp.waitForFunction(id => { const a = window.__sv.asm, i = a.shownIds.indexOf(id), d = window.__sv.viewer.parts[i]?.data; return d && Math.abs(d.bboxMax[2] - d.bboxMin[2] - 10) < 1e-3; }, boxId, { timeout: 60000 });
+    // 1.1035: the part has a tab of its own beside the assembly's, and the assembly's Undo reaches it.
+    const sep = await mp.evaluate(() => [...document.querySelectorAll("#doc-tabs [data-dt]")].map(b => b.title));
+    await mp.locator('#doc-tabs .dt:not(.on) [data-dt][title*="opened from"]').first().click();
+    await mp.waitForFunction(() => document.querySelector("#app").classList.contains("model") && document.querySelector("#mc-ret"));
+    const own = await mp.evaluate(() => ({ depth: window.__sv.model.store.doc.features.find(f => f.type === "extrude").depth.v, tabs: document.querySelectorAll("#doc-tabs [data-dt]").length }));
+    await mp.click("#mc-ret button");
+    await mp.waitForFunction(() => window.__sv.asm.doc && document.querySelector("#app").classList.contains("asm"));
+    await shown(2);
+    const redo = await mp.evaluate(() => window.__sv.asm.redoStack.length);
+    check(sep.length === own.tabs && sep.some(x => /^Assembly: /.test(x)) && sep.some(x => /^Part: .*opened from /.test(x)) && own.depth === 10 && redo === 1,
+      `asm 1.1035: Open part keeps the assembly's tab and gives the part its own; Undo in the assembly shows in the part's tab (FR-ASM-007, FR-DOC-003) (${JSON.stringify({ sep, own, redo })})`);
     check(lim.adv && lim.max === "25" && lim.sym === false && /^LimitDistance1 /.test(mated.row) && Math.abs(mated.z - 13) < 1e-3
       && st2.rows.join() === "Default,Display State 2" && st2.on === "Display State 2" && st2.op === 0.35 && st2.tr === true
       && !st1.hid && st1.op === 1 && st1.vop === 1 && st1.on === "Default"
@@ -24484,6 +24495,19 @@ return res.maxDisplacement;`);
     await cp.click('#asm-quick [data-ac="undo"]');
     await cp.waitForFunction(() => window.__sv.viewer.parts[1].material.color.getHexString() === "339933", null, { timeout: 30000 }).catch(() => {});
     const back = await look();
+    // the part's body, feature and face colours show on its components; the coloured component covers them (1.1035.0)
+    const looks = await cp.evaluate(async () => {
+      const a = window.__sv.asm, key = a.doc.components[0].part, feats = a.doc.parts[key].doc.features;
+      const ex = feats.find(f => f.type === "extrude").id;
+      a.change(d => { const p = d.parts[key].doc; p.bodies = { [ex]: { color: [1, 0, 0] } }; p.faceColors = { [`${ex}:end`]: [0, 0, 1] }; });
+      return ex;
+    });
+    await cp.waitForFunction(() => window.__sv.viewer.parts[1].data.colors, null, { timeout: 60000 }).catch(() => {});
+    const faces = await cp.evaluate(() => window.__sv.viewer.parts.slice(0, 2).map(p => p.data.colors && p.data.faces.map(f => [...p.data.colors.slice(3 * p.data.index[3 * f.triStart], 3 * p.data.index[3 * f.triStart] + 3)].join(","))));
+    check(!!looks && faces[0] === null && faces[1]?.length === 6 && faces[1].filter(c => c === "1,0,0").length === 5 && faces[1].filter(c => c === "0,0,1").length === 1,
+      `asm 1.1035: a part's body and face colours show on its components, a component's own colour covers them (${JSON.stringify(faces)})`);
+    await cp.click('#asm-quick [data-ac="undo"]');
+    await cp.waitForFunction(() => !window.__sv.viewer.parts[1].data.colors, null, { timeout: 60000 }).catch(() => {});
     // opened lightweight, the component is drawn in its own colour from the meshes kept in the file
     const saved = Buffer.from(await cp.evaluate(async () => [...await window.__sv.asm.bytes()]));
     await cp.goto(`${origin}/index.html?debug&nocache&light`);
@@ -24538,6 +24562,55 @@ return res.maxDisplacement;`);
     check(joined.ok && joined.n === 6 && !joined.end && Math.abs(joined.v - 144000) < 0.5 && after.ok && after.n === 6 && after.end === "f1:end" && !after.dirty && !after.toasts && Math.abs(after.v - 144000) < 0.5
       && tinted.ok && tinted.n === 10 && tinted.flag === null,
       `model 1.1029: a boss flush with the body leaves one face per side; an older part opens joined, one with a colour on the boss's face keeps its seams (${JSON.stringify({ joined, after, tinted })})`);
+    await ctx.close();
+  }
+
+  // ---------- select other: a face hidden behind the front one, from the list on a right-click and with Alt+click in a command ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const op = await ctx.newPage();
+    const errs = [];
+    op.on("pageerror", e => errs.push(e.message));
+    await op.goto(`${origin}/index.html?debug`);
+    await op.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await op.goto(`${origin}/index.html?debug`);
+    await op.waitForFunction(() => window.__sv);
+    await op.click("#new-part");
+    await op.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    const settle = async () => { await op.waitForTimeout(150); await op.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 }); await op.waitForTimeout(100); };
+    await op.evaluate(() => window.__sv.model.store.change("Part", doc => {
+      const P = (id, x, y) => ({ id, t: "point", x, y }), L = (id, a, b) => ({ id, t: "line", a, b });
+      doc.features.push({ id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P("a", 0, 0), P("b", 100, 0), P("c", 100, 60), P("d", 0, 60), L("l1", "a", "b"), L("l2", "b", "c"), L("l3", "c", "d"), L("l4", "d", "a")] },
+        { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } });
+    }));
+    await settle();
+    await op.evaluate(() => { const v = window.__sv.viewer; v.viewFrom(new (v.camera.position.constructor)(0.3, -0.5, 1), false); v.fit(false); });
+    await op.waitForTimeout(300);
+    const at = p => op.evaluate(p => { const v = window.__sv.viewer, q = new (v.camera.position.constructor)(...p).project(v.camera), r = v.renderer.domElement.getBoundingClientRect(); return [r.left + (q.x + 1) / 2 * r.width, r.top + (1 - q.y) / 2 * r.height]; }, p);
+    const top = await at([75, 40, 20]); // clear of the Thickness label over the middle
+    const openList = async () => { await op.mouse.click(...top, { button: "right" }); await op.locator("#mc-menu button").filter({ hasText: "Select other…" }).click(); await op.waitForTimeout(100); };
+    await openList();
+    const list = await op.evaluate(() => { let lit = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.selectOther) lit++; }); const b = [...document.querySelectorAll("#sel-other button")]; return { n: b.length, at: b.indexOf(document.activeElement), lit }; });
+    await op.keyboard.press("Enter"); await op.waitForTimeout(200);
+    const picked = await op.evaluate(() => window.__sv.state.selection?.face?.normal?.map(v => Math.round(v)).join());
+    const gone = await op.evaluate(() => { let lit = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.selectOther) lit++; }); return !lit && !document.querySelector("#sel-other"); });
+    await op.keyboard.press("Escape"); await op.keyboard.press("Escape");
+    // inside Shell: the hidden bottom from the list; Alt+click twice at one spot = the bottom, then the top instead
+    const shell = async () => { await op.evaluate(() => window.__sv.modeller.command("shell")); await settle(); };
+    const faces = () => op.evaluate(() => window.__sv.modeller.mode.draft?.faces?.map(f => f.name));
+    await shell();
+    await openList();
+    await op.keyboard.press("Escape"); await op.waitForTimeout(100);
+    const stays = await op.evaluate(() => window.__sv.modeller.mode.kind === "feature" && !document.querySelector("#sel-other"));
+    await openList();
+    await op.locator("#sel-other button").nth(1).click(); await settle();
+    const fromList = await faces();
+    await op.keyboard.press("Escape"); await settle(); await op.keyboard.press("Escape");
+    await shell();
+    const alt = async () => { await op.keyboard.down("Alt"); await op.mouse.click(...top); await op.keyboard.up("Alt"); await settle(); return faces(); };
+    const alt1 = await alt(), alt2 = await alt();
+    check(list.n === 2 && list.at === 1 && list.lit === 1 && picked === "0,0,-1" && gone && stays && fromList?.join() === "f1:start" && alt1?.join() === "f1:start" && alt2?.join() === "f1:end" && !errs.length,
+      `select other: a hidden face from the right-click list and with Alt+click, while measuring and in Shell (${JSON.stringify({ list, picked, gone, stays, fromList, alt1, alt2, errs })})`);
     await ctx.close();
   }
 

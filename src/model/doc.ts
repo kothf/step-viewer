@@ -44,6 +44,8 @@ export class DocStore {
   private undoStack: { doc: Snap; label: string; seq?: number }[] = [];
   private redoStack: { doc: Snap; label: string }[] = [];
   private seq = 0;
+  /** Counts edits (changes, undo and redo), not what a rebuild refreshes by itself: document tabs compare it. */
+  rev = 0;
   private listeners: ((why: string) => void)[] = [];
   /** Snapshot at the last save, to tell whether there are unsaved changes. */
   private savedAt: Snap;
@@ -70,6 +72,7 @@ export class DocStore {
     if (this.undoStack.length > UNDO_DEPTH) this.undoStack.shift();
     this.redoStack = [];
     this.doc = next;
+    this.rev++;
     this.emit(label);
     return true;
   }
@@ -88,8 +91,18 @@ export class DocStore {
     if (clean) this.savedAt = snap(this.doc);
   }
 
+  /** A parked part takes another version of its document as one undo step, without telling the listeners (its tab is not shown). */
+  takeQuiet(label: string, doc: PartDoc) {
+    this.undoStack.push({ doc: snap(this.doc), label, seq: ++this.seq });
+    if (this.undoStack.length > UNDO_DEPTH) this.undoStack.shift();
+    this.redoStack = [];
+    this.doc = doc;
+    this.rev++;
+  }
+
   /** Replaces the document without an undo step (opening a file). */
   reset(doc: PartDoc) {
+    this.rev++;
     this.doc = doc;
     this.undoStack = [];
     this.redoStack = [];
@@ -118,6 +131,7 @@ export class DocStore {
     this.doc = restore<PartDoc>(this.undoStack[i].doc);
     this.undoStack.splice(i);
     this.redoStack = [];
+    this.rev++;
     this.emit("discard");
     return true;
   }
@@ -135,6 +149,7 @@ export class DocStore {
     if (!s) return;
     this.redoStack.push({ doc: snap(this.doc), label: s.label });
     this.doc = this.keepViews(restore<PartDoc>(s.doc));
+    this.rev++;
     this.emit("undo");
   }
 
@@ -143,6 +158,7 @@ export class DocStore {
     if (!s) return;
     this.undoStack.push({ doc: snap(this.doc), label: s.label });
     this.doc = this.keepViews(restore<PartDoc>(s.doc));
+    this.rev++;
     this.emit("redo");
   }
 
@@ -160,6 +176,8 @@ export class DocStore {
   markUnsaved() { this.savedAt = ""; this.emit("Recover"); }
   /** Marks a parked document saved without telling the listeners (its tab is not shown). */
   markSavedQuiet() { this.savedAt = snap(this.doc); }
+  /** Marks a parked document unsaved without telling the listeners. */
+  markUnsavedQuiet() { this.savedAt = ""; }
 
   /** A feature by id; an id inside a custom feature's output (`<id>~<k>`) gives that custom feature (SC11). */
   feature(id: string): Feature | undefined {

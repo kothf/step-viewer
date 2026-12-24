@@ -34,12 +34,19 @@ export const MI = iconSet({
   bug: "bug", theme: "theme", sheet: "sheet", sheetAdd: "sheetAdd", annot: "annot", block: "block",
   explodeBlock: "explodeBlock", merge: "merge", relation: "relation", dim: "dim", construction: "construction",
   trim: "trim", split: "splitEnt", arrows: "arrows", build: "build", pack: "pack", macro: "macro", plugin: "plugin",
-  table: "table",
+  table: "table", openPart: "openPart", openAsm: "openAsm", floating: "floating", editPart: "editPart", mates: "mates",
 });
 export type MenuIconName = keyof typeof MI;
 
 // Rules in order: the first whose pattern matches the label's English text wins.
 const RULES: [RegExp, MenuIconName][] = [
+  [/^open part/, "openPart"],
+  [/^open sub-assembly/, "openAsm"],
+  [/^edit in context/, "editPart"],
+  [/^view mates/, "mates"],
+  [/^fix$/, "lock"],
+  [/^float$/, "floating"],
+  [/^change transparency/, "fade"],
   [/assistant/, "ai"],
   // the desktop app's own menu bar
   [/^(light|dark) theme/, "theme"],

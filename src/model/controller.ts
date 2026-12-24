@@ -96,6 +96,7 @@ import { lassoMode, mergeSel, rectRegion, regionInside, regionProbe, regionTaken
 import { SelDrag } from "../selDrag";
 import { bodyMasses, combine } from "../tools/inertia";
 import { units, UNITS, type Unit } from "../tools/units";
+import { edgeLabel, edgePairs, faceTris, type OtherKinds, type OtherPick } from "../selectOther";
 import { csys } from "../tools/csys";
 import { COACH, coachFirst } from "../coach";
 import { setTips } from "../hints";
@@ -170,6 +171,14 @@ export interface ModelHost {
   faceAt(clientX: number, clientY: number): { faceId: number; point: V3 } | null;
   /** Every face under a screen point, front to back (to reach a face behind a surface). */
   facesUnder?(clientX: number, clientY: number): { faceId: number; point: V3 }[];
+  /** Select other (FR-SEL-004): how many faces and edges lie under a screen point, hidden ones included. */
+  othersUnder?(clientX: number, clientY: number, kinds?: OtherKinds): number;
+  /** Opens the list of those faces and edges; the one chosen is picked as if it had been clicked. */
+  selectOther?(clientX: number, clientY: number, kinds?: OtherKinds): void;
+  /** Picks the i-th face under the point (front to back, going round) as if it had been clicked. */
+  pickBehind?(clientX: number, clientY: number, i: number): void;
+  /** True while such a pick runs: every pick answers with the chosen face or edge, so nothing drawn in front may take the click. */
+  forced?(): boolean;
   /** Edge under a screen point (snapping), or the face when no edge is close. */
   edgeAt(clientX: number, clientY: number): { edge?: EdgeInfo; faceId?: number } | null;
   /** The nearest visible edge within the snap radius of a screen point, even where a point snap would win; `px` = its distance. */
@@ -321,7 +330,7 @@ function statusText(s: FeatureStatus) {
 }
 
 /** A part kept in a document tab while another document is shown. */
-export interface PartTab { store: DocStore; fileName: string; handle: FileSystemFileHandle | null; vault: ModelController["vault"]; returnTo: ModelController["returnTo"]; context: PartContext | null; sel: string | null }
+export interface PartTab { store: DocStore; fileName: string; handle: FileSystemFileHandle | null; vault: ModelController["vault"]; context: PartContext | null; sel: string | null }
 
 /**
  * Hole positions in the panel (FR-FT-052): on a face square to a world axis they show as the world coordinates
@@ -415,17 +424,23 @@ export class ModelController {
     return this.store && !this.store.dirty ? this.filePreview : null;
   }
 
-  /** Edit part in place (FR-ASM-007): the assembly the part came from, and how to go back to it with the edited part. */
-  returnTo: { label: string; back(doc: PartDoc): void } | null = null;
+  /**
+   * The assembly this part was opened from (FR-ASM-007), and how to show it again. Set by the document tabs, which
+   * keep the two documents in step (src/docLinks.ts).
+   */
+  returnTo: { label: string; back(): void } | null = null;
+  setReturn(r: { label: string; back(): void } | null) {
+    const same = this.returnTo?.label === r?.label && !!document.getElementById("mc-ret") === !!r;
+    this.returnTo = r;
+    if (!same) this.renderReturnBar();
+  }
 
-  /** Opens a component's part for editing; Return to assembly hands the edited part back. */
-  editIn(doc: PartDoc, fileName: string, ret: { label: string; back(doc: PartDoc): void }, ctx?: PartContext, handle?: FileSystemFileHandle, first?: PlaneRef) {
+  /** Opens a component's part for editing; `unsaved` = the assembly holds changes its file does not have yet. */
+  editIn(doc: PartDoc, fileName: string, ctx?: PartContext, handle?: FileSystemFileHandle, first?: PlaneRef, unsaved = false) {
     // a part the assembly references: Save writes its own file
     this.load(doc, fileName, handle ?? null);
-    this.store!.markSaved();
-    this.returnTo = ret;
+    if (unsaved) this.store!.markUnsaved(); else this.store!.markSaved();
     this.setContext(ctx ?? null);
-    this.renderReturnBar();
     // Insert part in place (FR-ASM-031): the first sketch on the face clicked in the assembly.
     if (first) { this.warm(); void this.createSketch(first); }
   }
@@ -436,6 +451,13 @@ export class ModelController {
    */
   private context: PartContext | null = null;
   private ctxView = new THREE.Group();
+
+  /** Edit in context on a part that is open already: the assembly around it as it is now (null = the part alone). */
+  showContext(ctx: PartContext | null) {
+    if (!this.store || (!ctx && !this.context)) return;
+    this.setContext(ctx);
+    this.renderReturnBar();
+  }
 
   private setContext(ctx: PartContext | null) {
     this.context = ctx;
@@ -548,11 +570,79 @@ export class ModelController {
   /** The first context face under the pointer that a section plane has not cut away. */
   private ctxHit(x: number, y: number): THREE.Intersection | null {
     if (!this.ctxPickable) return null;
+    if (this.host.forced?.()) return this.ctxForced?.hit ?? null;
+    return this.ctxHits(x, y)[0] ?? null;
+  }
+
+  /** Every context face along the ray under the pointer, front to back, but for what a section plane cuts away. */
+  private ctxHits(x: number, y: number): THREE.Intersection[] {
     const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
     const rc = new THREE.Raycaster();
     rc.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), v.camera);
     const hits = rc.intersectObjects(this.ctxView.children.filter(o => (o as THREE.Mesh).isMesh), false);
-    return hits.find(h => h.faceIndex != null && this.ctxKept(h.point)) ?? null;
+    return hits.filter(h => h.faceIndex != null && this.ctxKept(h.point));
+  }
+
+  /** The context face or edge chosen in Select other, while it is being picked. */
+  private ctxForced: { hit?: THREE.Intersection; edge?: ModelEdge } | null = null;
+  forceContext(p: OtherPick | null) { this.ctxForced = p ? this.ctxPicks.get(p) ?? null : null; }
+  private ctxPicks = new WeakMap<OtherPick, { hit?: THREE.Intersection; edge?: ModelEdge }>();
+
+  /** Faces and edges of the other components under the pointer while editing in context, for Select other. */
+  contextUnder(x: number, y: number, px = 8): OtherPick[] {
+    if (!this.ctxPickable) return [];
+    const out: OtherPick[] = [], seen = new Set<unknown>(), v = this.host.viewer, look = v.camera.getWorldDirection(new THREE.Vector3());
+    const deep = (q: THREE.Vector3) => q.clone().sub(v.camera.position).dot(look);
+    if (SEL_FILTER.faces) for (const hit of this.ctxHits(x, y)) {
+      const c = hit.object.userData.ctx as PartContext["comps"][number], f = c.faces.find(g => hit.faceIndex! >= g.triStart && hit.faceIndex! < g.triStart + g.triCount);
+      if (!f?.name || seen.has(f)) continue;
+      seen.add(f);
+      const p: OtherPick = { kind: "face", label: f.plane ? t("Planar face") : t("Face"), owner: c.label, dist: deep(hit.point), shape: () => faceTris(hit.object as THREE.Mesh, f.triStart, f.triCount) };
+      this.ctxPicks.set(p, { hit });
+      out.push(p);
+    }
+    if (SEL_FILTER.edges) for (const edge of this.ctxEdgesAt(x, y, px)) {
+      const P = edge.pts!, near = this.linePx(P, x, y);
+      const p: OtherPick = { kind: "edge", label: edgeLabel(edge), owner: this.ctxEdgeRefs.get(edge)?.ctx?.label ?? "", dist: deep(new THREE.Vector3(...(near.at ?? edge.mid))), shape: () => edgePairs(P) };
+      this.ctxPicks.set(p, { edge });
+      out.push(p);
+    }
+    return out;
+  }
+
+  /** The feature that made a face, for Select other. */
+  faceOwner(faceId: number): string {
+    const f = this.store?.feature(this.last?.faceNames[faceId]?.split(":")[0] ?? "");
+    return f ? featureLabel(f.name) : "";
+  }
+  /** A face the open command itself made (its preview): the command cannot take it, so Select other leaves it out. */
+  ownPreview(faceId: number): boolean { const m = this.mode; return m.kind === "feature" && !!this.last?.faceNames[faceId]?.startsWith(`${m.draft.id}:`); }
+  /** What a pick in the open command would change (null = no command open): the same before and after = the command did not take it. */
+  pickState(): string | null { const m = this.mode; return m.kind === "feature" ? JSON.stringify([m.draft, m.focus ?? null]) : null; }
+
+  /** Alt+click in a command (FR-SEL-004): the next face behind; at the same spot again the one picked before is let go first. */
+  private altAt: { x: number; y: number; i: number; m: Mode; was: string } | null = null;
+  private altPick(e: PointerEvent) {
+    const m = this.mode, a = this.altAt, same = !!a && a.m === m && Math.hypot(a.x - e.clientX, a.y - e.clientY) <= 4;
+    const n = this.host.othersUnder?.(e.clientX, e.clientY, "face") ?? 0;
+    if (!n) return;
+    const i = same ? (a.i + 1) % n : Math.min(1, n - 1);
+    const was = same ? a.was : this.pickState() ?? "";
+    if (same && m.kind === "feature") {
+      const [d, f] = JSON.parse(was) as [Feature, Focus | null], cur = m.draft as unknown as Record<string, unknown>;
+      for (const k of Object.keys(cur)) delete cur[k];
+      Object.assign(cur, d);
+      m.focus = f ?? undefined;
+    }
+    this.altAt = { x: e.clientX, y: e.clientY, i, m, was };
+    this.host.pickBehind?.(e.clientX, e.clientY, i);
+    if (n > 1) toast(t("Face {i} of {n} under the cursor (Alt+click for the next)", { i: i + 1, n }));
+  }
+
+  /** "Select other…" for a right-click menu, when more than one face or edge lies under the pointer. */
+  private otherRow(e: MouseEvent, kinds?: OtherKinds): [string, () => void, string?][] {
+    const x = e.clientX, y = e.clientY;
+    return (this.host.othersUnder?.(x, y, kinds) ?? 0) > 1 ? [[t("Select other…"), () => this.host.selectOther!(x, y, kinds)]] : [];
   }
 
   /** A point of the context (world axes) on the kept side of every section plane. */
@@ -636,6 +726,7 @@ export class ModelController {
   private ctxEdgesAt(x: number, y: number, px = 8, face = false, centre = 0): ModelEdge[] {
     const ctx = this.context;
     if (!ctx || !this.ctxPickable || !ctx.comps.some(c => c.edges?.length)) return [];
+    if (this.host.forced?.() && !(face && this.ctxForced?.hit)) return this.ctxForced?.edge ? [this.ctxForced.edge] : [];
     const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
     const inv = tfInvert(ctx.tf), q = new THREE.Vector3();
     // A point a section plane cuts away is not on screen.
@@ -739,7 +830,8 @@ export class ModelController {
    * sketch most; else the face under the pointer with all its loops (outer first).
    */
   private convertPickAt(x: number, y: number, chain: boolean, n: V3, before: number): ConvItem | null {
-    const EDGE_PX = 6;
+    // An edge chosen in Select other is taken whatever lies nearer the pointer.
+    const forced = !!this.host.forced?.(), EDGE_PX = forced ? 12 : 6;
     const v = this.host.viewer, part = v.parts[0], data = part?.data, r = v.renderer.domElement.getBoundingClientRect();
     const toScr = (w: THREE.Vector3) => { const q = w.project(v.camera); return q.z > 1 ? null : [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height] as [number, number]; };
     const polyPx = (P: ArrayLike<number>, world: (a: number, b: number, c: number) => THREE.Vector3) => {
@@ -763,7 +855,7 @@ export class ModelController {
     // A curve of an earlier sketch shown in the view.
     const doc = this.doc;
     for (const g of doc.features.slice(0, before)) {
-      if (g.type !== "sketch" || g.suppressed || !this.sketchShown(g)) continue;
+      if (forced || g.type !== "sketch" || g.suppressed || !this.sketchShown(g)) continue;
       const fr = this.frameOf(g);
       for (const e of g.ents) {
         if (e.t === "point" || e.t === "text" || e.id.includes("~")) continue;
@@ -774,7 +866,7 @@ export class ModelController {
       }
     }
     // The outline of a round face seen side-on.
-    const sil = this.silhouetteAt(x, y, n);
+    const sil = forced ? null : this.silhouetteAt(x, y, n);
     if (sil && sil.px <= EDGE_PX) cands.push({ d: sil.px, item: () => ({ key: `s:${r5(sil.ed.mid)}`, kind: "edge", label: t("Silhouette edge"), loops: [[{ ed: sil.ed, ref: this.silRefs.get(sil.ed) ?? null }]] }) });
     // This part's own edge right under the pointer.
     const hit = this.host.edgeAt(x, y);
@@ -853,19 +945,14 @@ export class ModelController {
     return loopOf((c.edges ?? []).filter(q => q.faces.includes(name)), ed) ?? [ed];
   }
 
-  /** Back to the assembly with the part as it is now. */
-  returnToAssembly() {
-    const r = this.returnTo;
-    if (!r || !this.store) return;
+  /** Shows the assembly the part was opened from; the part stays open in its tab. */
+  returnToAssembly() { if (this.store) this.returnTo?.back(); }
+
+  /** Closes a sketch or command that is open, as leaving the tab does (an open sketch is kept). */
+  settle() {
+    if (!this.store) return;
     if (this.mode.kind === "sketch") this.ok();
     else if (this.mode.kind !== "none") this.exitMode(false);
-    const doc = JSON.parse(JSON.stringify(this.doc)) as PartDoc;
-    // The assembly keeps the edit; the recovery journal does not need it.
-    this.store.markSaved();
-    journalDrop(this.doc.id);
-    this.returnTo = null;
-    this.setContext(null);
-    r.back(doc);
   }
 
   private renderReturnBar() {
@@ -1366,9 +1453,8 @@ export class ModelController {
   /** Document tabs (FR-DOC-003): the open part with its undo history, kept while another document is shown. */
   park(): PartTab | null {
     if (!this.store) return null;
-    if (this.mode.kind === "sketch") this.ok();
-    else if (this.mode.kind !== "none") this.exitMode(false);
-    const tab: PartTab = { store: this.store, fileName: this.fileName, handle: this.handle, vault: this.vault, returnTo: this.returnTo, context: this.context, sel: this.selected };
+    this.settle();
+    const tab: PartTab = { store: this.store, fileName: this.fileName, handle: this.handle, vault: this.vault, context: this.context, sel: this.selected };
     this.close();
     return tab;
   }
@@ -1378,14 +1464,14 @@ export class ModelController {
     this.load(tab.store.doc, tab.fileName, tab.handle, tab.store);
     this.vault = tab.vault;
     this.renderVaultBar();
-    this.returnTo = tab.returnTo;
     this.setContext(tab.context);
-    this.renderReturnBar();
     this.host.setDoc(this.docLabel());
     // The row that was selected when the tab was left (FR-DOC-003).
     if (tab.sel && (tab.sel.includes(":") || this.store?.feature(tab.sel))) { this.selected = tab.sel; this.renderTree(); this.drawDecor(); }
   }
 
+  /** Save writes a file or vault of its own (else the part lives in the assembly it was opened from). */
+  get savesItself() { return !!(this.handle || this.vault); }
   /** Whether the part has unsaved changes. */
   get dirty() { return !!this.store?.dirty; }
   /** The unsaved part for the autosave journal (FR-STO-003); null when it is saved. */
@@ -1811,6 +1897,7 @@ export class ModelController {
 
   /** The straight line of a sketch drawn in the view nearest the pointer (within 8 px), among the sketches before `before`. */
   private sketchLineAt(x: number, y: number, before: number, only?: Set<string>): { sketch: string; ent: string } | null {
+    if (this.host.forced?.()) return null;
     const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
     const scr = (p: V3) => { const q = new THREE.Vector3(...p).project(v.camera); return q.z > 1 ? null : [((q.x + 1) / 2) * r.width + r.left, ((1 - q.y) / 2) * r.height + r.top]; };
     let best: { sketch: string; ent: string } | null = null, bd = 8;
@@ -1834,6 +1921,7 @@ export class ModelController {
 
   /** The sketch drawn in the view whose curve is nearest the pointer (within 8 px), among those before `before`. */
   private sketchAt(x: number, y: number, before: number, only?: Set<string>): string | null {
+    if (this.host.forced?.()) return null;
     const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
     const scr = (p: number[], i: number) => { const q = new THREE.Vector3(p[i], p[i + 1], p[i + 2]).project(v.camera); return q.z > 1 ? null : [((q.x + 1) / 2) * r.width + r.left, ((1 - q.y) / 2) * r.height + r.top]; };
     let best: string | null = null, bd = 8;
@@ -2051,7 +2139,9 @@ export class ModelController {
       unit: () => ({ mm: 1 / UNITS[units.current].f, name: units.current, decimals: units.decimals ?? this.doc.units.decimals }),
       vars: () => evalVars(this.doc, units.current).values,
       onSelection: () => this.renderPanel(),
+      forced: () => !!this.host.forced?.(),
       modelEdges: e => {
+        if (this.host.forced?.()) { const one = this.host.edgeAt(e.clientX, e.clientY)?.edge; return one ? [one] : this.ctxEdgesAt(e.clientX, e.clientY); }
         const hit = this.host.edgeAt(e.clientX, e.clientY);
         const data = this.host.viewer.parts[0]?.data;
         // The outline of a round face seen side-on (no model edge) right under the pointer, else the nearest edge.
@@ -2085,6 +2175,7 @@ export class ModelController {
         // snap may name an edge square to the sketch, which projects to nothing).
         const out: ModelEdge[] = [];
         const hit = this.host.edgeAt(e.clientX, e.clientY);
+        if (this.host.forced?.()) return hit?.edge ? [hit.edge] : this.ctxEdgesAt(e.clientX, e.clientY);
         // The outline of a round face seen side-on (a fillet, a pin lying along the sketch: no model edge there).
         const sil = this.silhouetteAt(e.clientX, e.clientY, editor.frame.n);
         if (sil && sil.px < 4) out.push(sil.ed);
@@ -3827,6 +3918,7 @@ export class ModelController {
       if (e.button !== 0 || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return;
       // Measuring inside the command: Smart measure takes the click (main.ts), the feature does not.
       if (m.kind === "feature" && this.measuring) return;
+      if (e.altKey && !this.host.forced?.() && (m.kind === "feature" || m.kind === "plane")) { this.altPick(e); return; }
       // Not stopped: the orbit controls must see the button go up. Smart measure skips these clicks (`picking`).
       if (m.kind === "none" && this.simHook?.active()) { this.simHook.click(e); return; }
       if (m.kind === "none" && this.multi && !e.ctrlKey && !e.metaKey) { this.multi = null; this.drawDecor(); }
@@ -3947,7 +4039,7 @@ export class ModelController {
       || (!!tg.matches?.("#sim-tree input") && ((tg as HTMLInputElement).type !== "text" || (tg as HTMLInputElement).value === (tg as HTMLInputElement).defaultValue)));
     if ((tg.matches?.("input, select, textarea") && !studyList) || tg.closest?.("dialog, .ai-hdl")) return;
     // A menu open over a command handles its own keys (Esc closes it, not the command), and so does a selection box (Delete clears it).
-    if (tg.closest?.("#mc-menu") && this.mode.kind !== "none") return;
+    if ((tg.closest?.("#mc-menu") && this.mode.kind !== "none") || tg.closest?.("#sel-other")) return;
     if (tg.matches?.(".pm-box[data-clearable]") && (e.key === "Delete" || e.key === "Backspace" || e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) return;
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (this.tabKey(e)) { stop(); return; }
@@ -4080,7 +4172,7 @@ export class ModelController {
     rc.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), v.camera);
     // `skip`: a plane that cannot be the answer (an extrude's own sketch plane): the click goes through it to what lies behind.
     const skipKey = skip ? JSON.stringify(skip) : "";
-    const ph = rc.intersectObjects(this.planeMeshes, false).find(h => !skipKey || JSON.stringify(h.object.userData.ref) !== skipKey);
+    const ph = (this.host.forced?.() ? [] : rc.intersectObjects(this.planeMeshes, false)).find(h => !skipKey || JSON.stringify(h.object.userData.ref) !== skipKey);
     const f = this.host.faceAt(e.clientX, e.clientY);
     const fd = f ? new THREE.Vector3(...f.point).distanceTo(rc.ray.origin) : Infinity;
     // A face beats the standard planes (drawn over the whole model); reference planes count when nearer.
@@ -4712,6 +4804,7 @@ export class ModelController {
     const back = () => this.host.viewer.renderer.domElement.focus();
     this.showMenu([
       ...this.okItems(),
+      ...this.otherRow(e),
       [t("Select loop"), () => this.addEdges(edgeLoop(data.edges, ed, face))],
       [t("Select tangency"), () => this.addEdges(tangentChain(data.edges, ed))],
       [round ? t("Select round edges of the same radius") : t("Select straight edges of the same length"), () => this.addEdges(sameEdges(data.edges, ed))],
@@ -4873,6 +4966,9 @@ export class ModelController {
       if (rows.length && rows.at(-1) !== null) rows.push(null);
       rows.push([t("Quick snaps") + " ▸", () => this.quickSnapMenu(e.clientX, e.clientY, () => this.host.viewer.renderer.domElement.focus())]);
     }
+    // What the tool can take from the model: Select and Dimension its edges, Intersection curve a face, Convert both.
+    const kinds: OtherKinds | null = m.editor.tool === "select" || m.editor.tool === "dim" ? "edge" : m.editor.tool === "intersect" ? "face" : m.editor.tool === "convert" ? "both" : null;
+    if (kinds) { const other = this.otherRow(e, kinds); if (other.length) rows.unshift(...other, null); }
     if (rows.length && rows.at(-1) !== null) rows.push(null);
     // Features straight from the open sketch (FR-SK-004): it is exited and used as the profile.
     for (const id of ["extrude", "cut", "revolve"] as const) rows.push([this.cmdInfo(id)[0], () => this.command(id), ICON_SVG[id]]);
@@ -4913,8 +5009,8 @@ export class ModelController {
     const m = this.mode;
     if (m.kind === "none") return this.emptyMenu(e) || this.geometryMenu(e);
     if (m.kind !== "feature" && m.kind !== "plane") return false;
-    const items = this.okItems();
-    items.pop();
+    const items = this.okItems(), other = this.otherRow(e);
+    if (other.length) items.push(...other); else items.pop();
     this.showMenu(items, e.clientX, e.clientY, () => this.host.viewer.renderer.domElement.focus());
     return true;
   }
@@ -5233,6 +5329,8 @@ export class ModelController {
     // The Simulation tab on: supports and loads for this face first, as other CAD apps offer them on the geometry.
     const study = !hit.edge && hit.faceId != null ? this.simHook?.menu?.(hit.faceId) ?? [] : [];
     if (study.length) items.push(...study, null);
+    const other = this.otherRow(e);
+    if (other.length) items.push(...other, null);
     if (f) {
       const sk = "sketch" in f && typeof f.sketch === "string" ? this.store.feature(f.sketch) : undefined;
       items.push([t("Edit feature"), () => this.editFeature(f.id)]);
@@ -7372,6 +7470,7 @@ export class ModelController {
 
   /** Whether the pointer is on a drag arrow; the one hit becomes the arrow in use. */
   private arrowHit(e: PointerEvent) {
+    if (this.host.forced?.()) return false;
     const ray = this.ray(e);
     for (const a of this.arrows) {
       // Ctrl/Meta+click adds to the selection: the push arrow on a picked face must not take it.

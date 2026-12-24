@@ -4,11 +4,12 @@
 import { errorText } from "./kernelError";
 import { Modeller, type ModelMesh, type Named } from "./model";
 import type { AsmComponentStatus, AsmDoc, AsmFeature, Tf } from "../asm/types";
-import type { BodyProps, V3 } from "../model/types";
+import type { BodyProps, PartDoc, V3 } from "../model/types";
 import type { OwnBody } from "../tools/inertia";
 import { areaOf, massOf } from "./memo";
+import { faceLooks, hasBodyColors, hasLooks } from "../model/looks";
 
-interface Source { json: string; modeller: Modeller; body: Named | null; error?: string; mesh?: ModelMesh; quality?: number; own?: OwnBody[] | null }
+interface Source { json: string; modeller: Modeller; body: Named | null; error?: string; mesh?: ModelMesh; quality?: number; own?: OwnBody[] | null; bodyOf?: string[] }
 
 /** `src` is the evaluated source (same object while the part is unchanged), so callers can share work between its instances. */
 export interface Placed { id: string; name: string; part: string; tf: Tf; body: Named; src: object; mesh: () => ModelMesh }
@@ -83,6 +84,29 @@ export class Assembler {
     if (!s || s !== src || !s.body || !pd || !Object.values(pd.bodies ?? {}).some(b => b.material)) return null;
     try { return s.modeller.bodyInfo(s.body, pd).map(b => pd.bodies?.[b.key]?.material?.name ?? pd.material?.name ?? null); }
     catch { return null; }
+  }
+
+  /**
+   * The colour of each named face of a component of this part (its body's, feature's or own; null = the part's),
+   * or null when the part has none of them. `names` may be those of a component an assembly feature cut.
+   */
+  looks(key: string, doc: AsmDoc, names: string[]): (V3 | null)[] | null {
+    const s = this.sources.get(key), pd = doc.parts[key]?.doc;
+    if (!s?.body || !pd || !hasLooks(pd)) return null;
+    if (!hasBodyColors(pd)) return faceLooks(pd, names, () => undefined);
+    s.bodyOf ??= this.bodyOfFaces(s, pd);
+    const of = s.bodyOf, same = names === s.body.names;
+    // A cut component has fewer or new faces: its faces are found by name; a new one is the part's only body's, if there is one.
+    const byName = same ? null : new Map(s.body.names.map((n, i) => [n, of[i]]));
+    const only = new Set(of).size === 1 ? of[0] : undefined;
+    return faceLooks(pd, names, i => (byName ? byName.get(names[i]) ?? only : of[i]));
+  }
+
+  /** The Bodies folder key of each face of a source's body. */
+  private bodyOfFaces(s: Source, pd: PartDoc): string[] {
+    const info = s.modeller.bodyInfo(s.body!, pd);
+    if (info.length === 1) return s.body!.faces.map(() => info[0].key);
+    return s.body!.faces.map(f => info.find(b => b.part.faces.some(g => g.IsSame(f)))?.key ?? "");
   }
 
   /** Each solid's Bodies folder key (TopExp order) of a part source with several solids; null for one solid. */

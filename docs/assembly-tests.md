@@ -112,7 +112,7 @@ the assembly), R9, R10, R11, F4, F5, F6 (Pack and Go). Covered by `refs.mjs` and
 |---|---|---|---|
 | E1 | Open an assembly saved by 1.700.0 or older (parts embedded) | Opens with all parts; first Save asks for a folder and writes the part files; the old file is not changed until then | — (old files: H `oldfiles.mjs` covers parts only) |
 | E2 | Open a referenced assembly in an older app version (≤ 1.705.0) | Opens from the embedded copies (`doc` kept as the last loaded copy) | — |
-| E3 | Embed in the assembly (component menu), Save | That part file is no longer referenced; the assembly holds it; Link to file… makes it referenced again | S "1.74: linked components" |
+| E3 | Part file ▸ Make virtual (store in assembly) (component menu), Save | That part file is no longer referenced; the assembly holds it; Keep in its own file or Link to file… makes it referenced again | S "1.74: linked components" |
 | E4 | Sub-assembly saved to folder | The sub-assembly is its own `.mcadasm` with its parts beside it; reopening the top reads all levels | U `asmRefs.test.ts` ; — |
 | E5 | Two assemblies using one Plate file; change Plate in the first, save, open the second | The second shows the change | — |
 | E6 | Assembly in the vault: Save to vault, Check in | The parts go in first as files, the assembly references them; Contains lists them | S "PDM: … an assembly added with its parts" |

@@ -246,3 +246,40 @@ test("T-K1: a document packed again unchanged is not a new version, and does not
   assert.equal((await a.status(await a.file(f.id))).modified, true);
   assert.equal(await a.checkIn(f.id, "real change"), 2);
 });
+
+/** The same folder seen through `hold`: a write whose name `hold` matches waits until `hold` lets it go. */
+function slowDir(d: import("../../src/pdm/vault").VDir, hold: (name: string) => Promise<void> | null): import("../../src/pdm/vault").VDir {
+  return {
+    ...d,
+    name: d.name,
+    async dir(n, create) { const c = await d.dir(n, create); return c ? slowDir(c, hold) : null; },
+    read: n => d.read(n), list: () => d.list(), remove: n => d.remove(n),
+    async write(n, data) { const w = hold(n); if (w) await w; return d.write(n, data); },
+  };
+}
+
+test("T-C1b: the earlier lock record lands after the other person re-read the locks: still one winner", async () => {
+  // Andrey takes his time stamp first, but his record is written only after Olga has read the locks back.
+  const root = memDir("Late");
+  const a0 = await Vault.create(root, "Late", "Andrey", "pc1");
+  await a0.saveSettings({ shared: true, roles: { Andrey: ["Admin"], Olga: ["Designer"] } });
+  const f = await a0.add("Plate.mcadprt", b("v1"));
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  let held = false;
+  const a = await Vault.open(slowDir(root, n => (!held && n.startsWith(`${f.id}~`) ? (held = true, gate) : null)), "Andrey", "pc1");
+  const o = await Vault.open(root, "Olga", "pc2");
+  const ap = a.checkOut(f.id);
+  while (!held) await new Promise(r => setTimeout(r, 1));
+  await new Promise(r => setTimeout(r, 5)); // Olga's time stamp is later than Andrey's
+  const op = o.checkOut(f.id);
+  setTimeout(release, 40); // Andrey's record lands after Olga's own re-read
+  const r = await Promise.allSettled([ap, op]);
+  const won = r.filter(x => x.status === "fulfilled").length;
+  assert.equal(won, 1, `${won} won`);
+  const holder = (await a.file(f.id)).checkout?.user;
+  assert.equal((await o.file(f.id)).checkout?.user, holder, "both computers agree on the holder");
+  const winner = r[0].status === "fulfilled" ? "Andrey" : "Olga";
+  assert.equal(holder, winner, "the one told it won holds the lock");
+  assert.deepEqual(await a.lockConflicts(f.id), [], "the loser took its claim back");
+});

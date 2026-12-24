@@ -59,7 +59,7 @@ export function renameRefs(doc: AsmDoc, asmPath: string, o: PackNames): { doc: A
   const name = claim(packedName(asmPath, o), doc.id);
   const walk = (d: AsmDoc, oldAt: string, newAt: string) => {
     for (const e of Object.values(d.parts)) {
-      if (!e.link) continue;
+      if (!e.link) { if (e.virtual && e.asm) walk(e.asm, oldAt, newAt); continue; }
       const id = e.asm?.id ?? e.doc?.id ?? e.name, old = join(oldAt, e.link.path), key = `${old.toLowerCase()}|${id}`;
       const now = byOld.get(key) ?? claim(packedName(old, o), id);
       byOld.set(key, now);

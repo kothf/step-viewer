@@ -957,13 +957,22 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 .ft-ren { flex: 1; min-width: 0; padding: 1px 4px; border: 1px solid var(--accent); border-radius: 4px; font: inherit; background: var(--panel); color: var(--text); }
 .ft-warn { color: #b35c00; }
 :root[data-theme="dark"] .ft-warn { color: #ffb44d; }
-.mc-menu { position: fixed; z-index: 60; min-width: 190px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; display: flex; flex-direction: column; }
+.mc-menu { position: fixed; z-index: 1200; min-width: 190px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; display: flex; flex-direction: column; }
 .mc-menu button { text-align: left; background: none; border: 0; padding: 6px 10px; border-radius: 5px; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; }
+/* The context toolbar's icons on top of a component's right-click menu, and beside a clicked component (#asm-cbar). */
+.mc-ctxrow { display: flex; gap: 2px; padding: 2px 2px 5px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.mc-ctxrow:last-child { border-bottom: 0; margin-bottom: 0; padding-bottom: 2px; }
+.mc-menu .mc-ctxrow button { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; }
+.ctx-i.ctx-gap { margin-left: 7px; }
+.mc-menu .mc-ctxrow button.ctx-caret, .mc-sbar button.ctx-caret { width: 24px; margin-left: -4px; }
 .mc-menu button:hover, .mc-menu button:focus-visible { background: var(--accent-soft); color: var(--accent-text); outline: none; }
 /* A row that is off keeps its place and says why under its name. */
 .mc-menu button[aria-disabled="true"] { cursor: default; color: var(--muted); }
 .mc-menu button[aria-disabled="true"]:hover { background: transparent; color: var(--muted); }
 .mc-menu button small { display: block; padding-left: 24px; font-size: 12px; color: var(--muted); }
+/* Select other: long lists scroll, and the row that lights up in the view is plain to see. */
+.sel-other button:focus { background: var(--accent-soft); color: var(--accent-text); outline: none; }
+.sel-other { max-height: min(60vh, 460px); overflow-y: auto; max-width: min(340px, calc(100vw - 8px)); }
 .mc-menu hr { border: 0; border-top: 1px solid var(--line); margin: 3px 0; width: 100%; }
 .mc-menu .mc-menu-h { padding: 4px 10px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
 /* File menu (FR-UI-010): above the drawing workspace too; shortcuts right-aligned, recent documents numbered. */

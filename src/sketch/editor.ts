@@ -98,6 +98,8 @@ export interface SketchHost {
    * chain of edges round a face (`chain`), or a curve of another shown sketch. Null when nothing is there.
    */
   convertPick?(e: PointerEvent, chain: boolean): ConvItem | null;
+  /** A model face or edge chosen in Select other is being picked: nothing else may take the click. */
+  forced?(): boolean;
   /** Model edges at the pointer (the one under it, then those meeting at the snapped vertex or centre, then other components' edges and the circles whose centre is within `reach` px), for snapping while drawing. */
   modelEdge?(e: PointerEvent, reach?: number): ModelEdge[];
   /** Dimension names typed by the user: rewrite "old@Sketch" in the other features' expressions (FR-SK-065). */
@@ -393,6 +395,8 @@ export class SketchEditor {
   // ---------- hit testing ----------
 
   private hits(p: V2, opts: { points?: boolean; curves?: boolean; exclude?: Set<string> } = {}): Hit[] {
+    // A model edge chosen in Select other: the sketch items over it do not take the click.
+    if (this.host.forced?.()) return [];
     const tol = this.px(p) * SNAP_PX;
     const out: Hit[] = [];
     const ex = opts.exclude ?? new Set();
@@ -1333,7 +1337,7 @@ export class SketchEditor {
     const under = this.host.modelEdge(this.lastEv, reach);
     let edge: ModelSnap | null = null, ed0 = Infinity, best: ModelSnap | null = null, bd = Infinity;
     // The edge snapped last stays on offer: the marker may sit away from the cursor, and going to it must not lose it.
-    const last = this.lastModel && !under.includes(this.lastModel) ? [this.lastModel] : [];
+    const last = this.lastModel && !this.host.forced?.() && !under.includes(this.lastModel) ? [this.lastModel] : [];
     for (const ed of [...under, ...last]) {
       const g = projectEdge(ed, this.frame);
       // A round or curved edge seen edge-on (an arc of a fillet's end face) shows as a line between its extremes.
