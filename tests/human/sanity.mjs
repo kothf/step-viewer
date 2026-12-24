@@ -579,6 +579,14 @@ if (on("J")) {
     const cats = await pg.$$eval("#asm-pm [data-cat], #asm-pm [data-kind]", es => es.length);
     check("J5", cats > 3, "Toolbox shows its fastener and fan library", { cats }, await snap(pg, "toolbox"));
   });
+  await row(pg, "J6", async () => {
+    await pg.keyboard.press("Escape");
+    await pg.click('#asm-tools [data-ac="plane"]'); await pg.waitForTimeout(300);
+    await pg.click('#asm-tree [data-id="std:XY"]'); await pg.waitForTimeout(200);
+    await pg.click("#asm-pm .pm-ok"); await pg.waitForTimeout(500);
+    const p = await pg.evaluate(() => { const a = window.__sv.asm, q = a.doc.planes?.[0]; return q && { name: q.name, z: a.planes.state().placed[q.id].world.o[2] }; });
+    check("J6", p?.name === "Plane1" && Math.abs(p.z - 10) < 1e-6 && await pg.locator("#asm-tree .ft-rplane").count() === 1, "Plane makes a plane 10 mm above Top", p, await snap(pg, "plane"));
+  });
   await finish(browser, pg);
 }
 

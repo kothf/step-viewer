@@ -13,6 +13,7 @@ import { solve, measureDim, ORIGIN } from "../sketch/solver";
 import type { AsmDoc, Component, CompPattern, Mate, MateRef, MateType, Tf } from "../asm/types";
 import { compose, fromPose, invert, poseAngles } from "../asm/math";
 import { mateName } from "../asm/mateName";
+import { ASM_HOME } from "../asm/planes";
 import type { Feature, FeatureType, GlobalVar, Num, PartDoc, PlaneRef, SketchFeature, SkDim, SkEnt, SkRel, V3, EdgeRef, FaceRef, HoleFeature, LineRef, SweepPath } from "../model/types";
 import { applyHoleSize } from "../model/advHole";
 import { holeSize, majorOf } from "../model/holes";
@@ -2128,7 +2129,7 @@ export function checkAsm(d: AsmDoc) {
     if (!d.parts[c.part]) throw new ScriptError(`${c.name} uses a part that is not in the assembly`);
     if (!Array.isArray(c.tf) || c.tf.length !== 12 || !c.tf.every(Number.isFinite)) throw new ScriptError(`${c.name} has no valid placement`);
   }
-  for (const m of d.mates ?? []) for (const r of [m.a, m.b]) if (!ids.has(r.comp) && !r.comp.includes("~") && !r.comp.includes("/")) throw new ScriptError(`${m.name} names a component that is not in the assembly`);
+  for (const m of d.mates ?? []) for (const r of [m.a, m.b]) if (r.comp !== ASM_HOME && !ids.has(r.comp) && !r.comp.includes("~") && !r.comp.includes("/")) throw new ScriptError(`${m.name} names a component that is not in the assembly`);
   for (const e of Object.values(d.parts)) if (e.asm) checkAsm(e.asm); else check(e.doc);
 }
 

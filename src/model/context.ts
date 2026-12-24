@@ -148,7 +148,9 @@ export interface CtxCompEdge extends Omit<CtxEdgeGeo, "pts"> { faces: [string, s
  * Edit in context (FR-ASM-030): the component the part is edited as (`host`, placed by `tf`, a 3×4
  * row-major rigid transform) and the other shown components around it.
  */
-export interface PartContext { host: string; tf: number[]; comps: CtxComp[] }
+export interface PartContext { host: string; tf: number[]; comps: CtxComp[];
+  /** References that are no face of a shown component but still there: `<comp>|<face>` (planes of the assembly and of components). */
+  planes?: string[] }
 
 /** How the assembly around a part edited in context is drawn (FR-ASM-030): see-through, solid, or hidden. */
 export type CtxLook = "see" | "solid" | "hidden";

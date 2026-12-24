@@ -139,12 +139,47 @@ ${tryIt("asm:mate", "Начать сопряжение")}
 `,
   },
   {
+    id: "asm-planes", group: "asm", title: ["Planes in assemblies", "Плоскости в сборке"], keys: "plane datum offset angle midway tangent front top right плоскость смещение угол посередине касательная спереди сверху справа",
+    en: `
+<ul>
+<li><b>Front (XZ), Top (XY) and Right (YZ)</b> stand at the top of the tree with the <b>Origin</b>. They are hidden to begin with: click one to see it, or its eye to keep it in the view. The eye button above the view has <b>Planes</b>, which hides them all at once.</li>
+<li><b>Plane</b> (Assembly tab) makes a reference plane. Click up to three things in the view or the tree: faces, straight or round edges, vertices, cylinders and other planes. Each gets a condition you can change:<ul class="hp-sub">
+<li><b>Offset distance</b> from a face or plane (the first click starts with 10 mm). Type the distance or drag the arrow; <b>Number of planes</b> makes several at equal steps.</li>
+<li><b>At angle</b> to a face, about an edge or an axis.</li>
+<li><b>Midway</b> between two faces or planes.</li>
+<li><b>Parallel</b> through a point, <b>Perpendicular</b> to an edge at a point, <b>Coincident</b> with three points or with an edge and a point.</li>
+<li><b>Tangent</b> to a cylinder, with a face or a point to place it.</li>
+</ul></li>
+<li>A plane moves with the component it stands on. Double-click it in the tree to edit it, F2 renames it, Delete removes it and says what goes with it.</li>
+<li><b>Use a plane</b>: click its row in the tree wherever a command asks for a face, in <b>Mate</b>, <b>Mirror</b>, <b>Pattern</b> or another <b>Plane</b>. Right-click it for <b>Normal to</b>, <b>Offset plane…</b>, <b>Section view here</b> and <b>New part on this plane</b>.</li>
+<li><b>A component's own planes</b>: the ▸ before its name lists its Front, Top and Right planes, its origin and its reference planes. They work the same way.</li>
+</ul>
+${tryIt("asm:plane", "Make a plane")}
+`,
+    ru: `
+<ul>
+<li><b>Спереди (XZ), Сверху (XY) и Справа (YZ)</b> стоят вверху дерева вместе с <b>началом координат</b>. Сначала они скрыты: щёлкните плоскость, чтобы увидеть её, или её глаз, чтобы оставить в окне. В кнопке с глазом над видом есть пункт <b>Плоскости</b>, он скрывает их все сразу.</li>
+<li><b>Плоскость</b> (вкладка «Сборка») создаёт справочную плоскость. Щёлкните в окне или в дереве до трёх опор: грани, прямые или круглые кромки, вершины, цилиндры и другие плоскости. У каждой своё условие, его можно сменить:<ul class="hp-sub">
+<li><b>Смещение на расстояние</b> от грани или плоскости (первый щелчок даёт 10 мм). Введите расстояние или потяните стрелку; <b>Число плоскостей</b> создаёт несколько с равным шагом.</li>
+<li><b>Под углом</b> к грани, вокруг кромки или оси.</li>
+<li><b>Посередине</b> между двумя гранями или плоскостями.</li>
+<li><b>Параллельность</b> через точку, <b>Перпендикулярность</b> к кромке в точке, <b>Совпадение</b> с тремя точками или с кромкой и точкой.</li>
+<li><b>Касательность</b> к цилиндру вместе с гранью или точкой, которая её ставит.</li>
+</ul></li>
+<li>Плоскость движется вместе с компонентом, на который опирается. Двойной щелчок в дереве открывает её для правки, F2 переименовывает, Delete удаляет и говорит, что удалится вместе с ней.</li>
+<li><b>Как использовать</b>: щёлкните строку плоскости в дереве там, где команда просит грань: в <b>сопряжении</b>, <b>зеркальном отражении</b>, <b>массиве</b> или другой <b>плоскости</b>. По правой кнопке есть <b>Перпендикулярно</b>, <b>Смещённая плоскость…</b>, <b>Разрез здесь</b> и <b>Новая деталь на этой плоскости</b>.</li>
+<li><b>Собственные плоскости компонента</b>: ▸ перед его именем показывает его плоскости «Спереди», «Сверху», «Справа», начало координат и справочные плоскости. Они работают так же.</li>
+</ul>
+${tryIt("asm:plane", "Создать плоскость")}
+`,
+  },
+  {
     id: "asm-tools", group: "asm", title: ["Patterns, cuts and configurations", "Массивы, вырезы и конфигурации"],
     en: `
 ${fig("asm-explode", "Explode: Auto explode moves the components apart, ✓ keeps the view")}
 <ul>
 <li><b>Pattern</b>: pick the components (or select one first), then a face for the direction: linear copies go along a flat face's normal or a cylinder's axis, circular copies turn about a cylinder's axis. The copies show see-through until ✓ and then follow their seeds. <b>Explode</b>: click components, choose a direction and distance and <b>Add step</b>, or start from <b>Auto explode</b>; ✓ saves the view. Explode or collapse it from the Exploded views folder in the tree.</li>
-<li><b>Mirror</b> (Assembly tab): pick a flat face or an origin plane (XY, YZ, ZX) as the mirror plane, then the components to mirror. A mirrored copy is the same part turned round, so a symmetric part simply appears on the other side. Under <b>Opposite hand</b> tick a component to get its left- or right-hand version instead: a mirrored part, named "(mirrored)", made from the original and updated with it. The copies show see-through until ✓ and then follow their seeds.</li>
+<li><b>Mirror</b> (Assembly tab): pick a flat face or a plane (click it in the tree, or Front, Top or Right in the panel) as the mirror plane, then the components to mirror. A mirrored copy is the same part turned round, so a symmetric part simply appears on the other side. Under <b>Opposite hand</b> tick a component to get its left- or right-hand version instead: a mirrored part, named "(mirrored)", made from the original and updated with it. The copies show see-through until ✓ and then follow their seeds.</li>
 <li><b>Assembly cut</b>: a hole or a rectangular cut extrude that exists only in the assembly. Click a flat face where it starts, set the size and depth (or Through all) and, under Feature scope, which components it may cut. It moves with the component it starts on; the cut faces can be mated to.</li>
 <li><b>Configurations</b> (assembly menu → Add configuration): each configuration keeps which components are suppressed, the part configuration each component uses (component menu → Configuration…), mate values and which assembly features are suppressed. Click one in the tree to switch.</li>
 <li><b>Interference</b> lists the pairs of components whose solids overlap, with the volume, and draws the overlaps in red; tick <b>Treat coincidence as interference</b> to list touching pairs too. <b>BOM</b> shows the parts with quantities and mass (from each part's material) and exports CSV. <b>STEP</b> exports the assembly with one named part per component.</li>
@@ -157,7 +192,7 @@ ${tryIt("asm:interfere", "Check interference")}
 ${fig("asm-explode", "Разнесение: «Автоматическое разнесение» раздвигает компоненты, ✓ сохраняет вид")}
 <ul>
 <li><b>Массив</b>: выберите компоненты (или выделите один заранее), затем грань для направления: линейные копии идут по нормали плоской грани или по оси цилиндра, круговые поворачиваются вокруг оси цилиндра. До ✓ копии видны полупрозрачными, затем следуют за исходными. <b>Разнести</b>: щёлкните компоненты, выберите направление и расстояние и нажмите <b>Добавить шаг</b>, или начните с <b>Автоматического разнесения</b>; ✓ сохраняет вид. Разносите и собирайте его из папки «Разнесённые виды» в дереве.</li>
-<li><b>Зеркальное отражение</b> (вкладка «Сборка»): выберите плоскую грань или плоскость начала координат (XY, YZ, ZX) как плоскость отражения, затем компоненты. Зеркальная копия — та же деталь, развёрнутая к другой стороне, поэтому симметричная деталь просто появляется напротив. В разделе <b>Зеркальное исполнение</b> отметьте компонент, чтобы получить вместо этого его левое или правое исполнение: зеркальную деталь с пометкой <span translate="no">(mirrored)</span>, сделанную из исходной и обновляемую вместе с ней. До ✓ копии видны полупрозрачными, затем следуют за исходными.</li>
+<li><b>Зеркальное отражение</b> (вкладка «Сборка»): выберите плоскую грань или плоскость (щёлкните её в дереве или «Спереди», «Сверху», «Справа» в панели) как плоскость отражения, затем компоненты. Зеркальная копия — та же деталь, развёрнутая к другой стороне, поэтому симметричная деталь просто появляется напротив. В разделе <b>Зеркальное исполнение</b> отметьте компонент, чтобы получить вместо этого его левое или правое исполнение: зеркальную деталь с пометкой <span translate="no">(mirrored)</span>, сделанную из исходной и обновляемую вместе с ней. До ✓ копии видны полупрозрачными, затем следуют за исходными.</li>
 <li><b>Вырез в сборке</b>: отверстие или прямоугольный вытянутый вырез, существующий только в сборке. Щёлкните по плоской грани, с которой он начинается, задайте размер и глубину (или «Насквозь») и в «Области действия» компоненты, которые он может вырезать. Он движется вместе с компонентом, на котором начинается; к граням выреза можно сопрягать.</li>
 <li><b>Конфигурации</b> (меню сборки → Добавить конфигурацию): каждая конфигурация хранит подавленные компоненты, конфигурацию детали каждого компонента (меню компонента → Конфигурация…), значения сопряжений и подавленные элементы сборки. Щёлкните по ней в дереве, чтобы переключиться.</li>
 <li><b>Пересечения</b> показывает пары компонентов, тела которых перекрываются, с объёмом, и выделяет перекрытия красным; <b>Считать касание пересечением</b> добавляет касающиеся пары. <b>Спецификация</b> показывает детали с количеством и массой (по материалу детали) и экспортирует CSV. <b>STEP</b> сохраняет сборку, по одной именованной детали на компонент.</li>

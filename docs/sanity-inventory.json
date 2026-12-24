@@ -13,6 +13,7 @@
   "asm:move",
   "asm:newpart",
   "asm:pattern",
+  "asm:plane",
   "asm:route",
   "display:analysis",
   "display:ao",

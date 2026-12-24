@@ -70,7 +70,19 @@ export interface AsmDoc {
     virtual?: true }>;
   /** Named views (FR-UI-104), kept out of the undo history. */
   views?: NamedView[];
+  /** Reference planes of the assembly (FR-ASM-044), in tree order: one may stand on those before it. */
+  planes?: AsmPlane[];
+  /** The assembly's own Top, Front and Right planes that are shown (absent = hidden, as in other CAD apps). */
+  stdShown?: ("XY" | "XZ" | "YZ")[];
 }
+
+/**
+ * A reference of an assembly plane: something of a component, or of the assembly itself (`comp` = `ASM_HOME`: its
+ * origin `@o:…` or another plane `@pl:<id>`), with its condition; `v` = distance (mm) or angle (rad).
+ */
+export interface AsmPlaneRef extends MateRef { how: import("../refPlane").PlaneHow; v?: number; flip?: boolean }
+/** A reference plane of the assembly. It moves with what it stands on. */
+export interface AsmPlane { id: string; name: string; refs: AsmPlaneRef[]; hidden?: boolean; suppressed?: boolean }
 
 /** The kernel's answer for an assembly: one mesh per shown component, and mass properties of the solved assembly. */
 export interface AsmComponentStatus { id: string; ok: boolean; message?: string }

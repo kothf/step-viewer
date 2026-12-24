@@ -97,6 +97,7 @@ export const ROWS = [
   r("J3", "Assembly", "Interference", "Interference check.", "It runs and reports.", ["asm"]),
   r("J4", "Assembly", "Motion study", "Motion study.", "The timeline opens.", ["asm"]),
   r("J5", "Assembly", "Toolbox", "Toolbox.", "The library opens with parts.", ["asm"]),
+  r("J6", "Assembly", "Reference plane", "Plane, the Top plane from the tree, 10 mm.", "Plane1 stands 10 mm above the Top plane and is in the tree.", ["asm"], ["planes"]),
 
   r("K1", "Drawing", "Standard 3 views", "New drawing of a part, Standard 3 views.", "Three views on the sheet.", ["drawing", "drawingTop"], DEEP.drawing),
   r("K2", "Drawing", "Dimension", "Dimension an edge.", "A dimension is added.", ["drawing"]),

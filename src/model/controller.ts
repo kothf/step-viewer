@@ -3788,7 +3788,7 @@ export class ModelController {
     const dlg = d;
     const draw = () => {
       const refs = allCtxRefs(this.doc), all = !!this.doc.ctxLocked;
-      const found = (r: AnyCtxRef) => !!this.context?.comps.some(c => c.comp === r.comp && (r.kind === "plane" ? c.faces.some(f => f.name === r.key) : !!c.edges?.some(e => [...e.faces].sort().join("|") === r.key)));
+      const found = (r: AnyCtxRef) => !!this.context?.comps.some(c => c.comp === r.comp && (r.kind === "plane" ? c.faces.some(f => f.name === r.key) : !!c.edges?.some(e => [...e.faces].sort().join("|") === r.key))) || (r.kind === "plane" && !!this.context?.planes?.includes(`${r.comp}|${r.key}`));
       const state = (r: AnyCtxRef) => (all || r.locked ? t("Locked") : !this.context ? t("Out of context") : found(r) ? t("In context") : t("Missing"));
       dlg.innerHTML = `<h3 id="mc-xref-title">${esc(t("External References"))}</h3>`
         + `<p class="muted">${esc(t("Planes and converted edges this part takes from other components, made while editing it in the context of an assembly. Unlocked ones follow the components when the assembly changes."))}</p>`
@@ -4573,7 +4573,8 @@ export class ModelController {
     if (!r) return t("None");
     if ("std" in r) return t(STD_NAMES[r.std]);
     if ("plane" in r) { const f = this.store?.feature(r.plane); return f ? featureLabel(f.name) : t("Missing"); }
-    if ("ctx" in r) return t("Face of {name} (external)", { name: r.ctx.label ?? r.ctx.comp });
+    // A plane of the assembly or of a component is named itself; a face by what it is on.
+    if ("ctx" in r) return r.ctx.face.startsWith("@") ? t("{name} (external)", { name: r.ctx.label ?? r.ctx.comp }) : t("Face of {name} (external)", { name: r.ctx.label ?? r.ctx.comp });
     const owner = this.store?.feature(r.face.name.split(":")[0]);
     return owner ? t("Face of {name}", { name: featureLabel(owner.name) }) : t("Face");
   }
