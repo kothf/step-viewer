@@ -63,7 +63,7 @@ const menuShot = await shot(pg, "display");
 await pg.keyboard.press("Escape");
 check("DR-5", menu.shown && menu.below && menu.inside, "Display opens below its button, inside the window", JSON.stringify(menu), menuShot);
 
-await pg.click("#nav-toggle"); await pg.click("#panel-toggle"); await pg.waitForTimeout(900);
+await pg.click("#nav-toggle"); await pg.waitForTimeout(900); // the right panel starts folded
 const wide = (await layout(pg)).vp;
 await pg.click("#nav-toggle"); await pg.click("#panel-toggle"); await pg.waitForTimeout(900);
 const back = (await layout(pg)).vp;

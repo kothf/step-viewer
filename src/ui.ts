@@ -351,11 +351,15 @@ export const breakpoint = (): Breakpoint => (innerWidth >= 1280 ? "desktop" : in
  */
 export function initPanels(app: HTMLElement) {
   const key = (side: "left" | "right") => `sv:panel:${side}:${breakpoint()}`;
+  const narrow = () => innerWidth <= 900;
   const isOpen = (side: "left" | "right") => {
+    const pcb = app.classList.contains("gerber");
+    // Narrow 3D layouts stack the panel under the view and have no button to fold it.
+    if (!pcb && narrow()) return true;
     const v = storage.get(key(side));
     if (v) return v === "open";
     // The 3D view starts with its right panel folded to the strip of page buttons: the model gets the room.
-    if (side === "right" && !app.classList.contains("gerber") && innerWidth > 900) return false;
+    if (side === "right" && !pcb) return false;
     return !(side === "left" && breakpoint() === "tablet" && app.classList.contains("gerber"));
   };
   const apply = () => {
@@ -367,6 +371,7 @@ export function initPanels(app: HTMLElement) {
   };
   const toggle = (side: "left" | "right") => {
     if (breakpoint() === "mobile" && app.classList.contains("gerber")) { setSheet(side === "left" ? "layers" : "tools"); return; }
+    if (narrow() && !app.classList.contains("gerber")) return;
     storage.set(key(side), isOpen(side) ? "closed" : "open");
     apply();
   };
@@ -408,10 +413,11 @@ export function initPanels(app: HTMLElement) {
     e.preventDefault();
     toggle(e.key === "[" ? "left" : "right");
   });
-  let bp = breakpoint();
+  let bp = breakpoint(), wasNarrow = narrow();
   window.addEventListener("resize", () => {
-    if (breakpoint() === bp) return;
+    if (breakpoint() === bp && narrow() === wasNarrow) return;
     bp = breakpoint();
+    wasNarrow = narrow();
     if (bp !== "mobile" && app.dataset.sheet) setSheet("");
     apply();
   });

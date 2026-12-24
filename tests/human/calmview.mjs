@@ -77,4 +77,12 @@ const asmStat = await stat();
 await pg.click("#doc-tabs [data-dt]:first-child"); await idle(pg);
 const back = await stat();
 check("CV-9", /feature/.test(partStat) && asmStat === "" && /feature/.test(back), "the part's numbers leave the status bar over an assembly and come back with the part", { partStat, asmStat, back });
+
+// Narrow windows stack the panel under the view: nothing is folded away there, whatever the width was before.
+const cols = [];
+for (const w of [1024, 768, 390, 1440]) {
+  await pg.setViewportSize({ width: w, height: 900 }); await pg.waitForTimeout(500);
+  cols.push(await pg.evaluate(() => { const v = document.querySelector("#viewport").getBoundingClientRect(), r = document.querySelector("#right").getBoundingClientRect(); return { w: innerWidth, view: Math.round(v.width), right: Math.round(r.width) }; }));
+}
+check("CV-10", cols[0].right === 40 && cols[1].view === 768 && cols[1].right === 768 && cols[2].view === 390 && cols[3].right === 40, "a narrow window keeps the view and the panel at full width; wide ones have the strip", cols);
 await finish(browser, pg);
