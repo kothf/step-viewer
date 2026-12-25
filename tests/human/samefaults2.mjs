@@ -51,9 +51,10 @@ if (WHAT === "drw") {
   await pg.click('#drw [data-a="std3"]'); await wait(3500);
   for (const tab of ["layout", "annot", "sketch"]) { await pg.click(`#drw [data-ctab="${tab}"]`); await wait(150); const p = `#drw [data-cpane="${tab}"]`;
     for (const [id, label] of await pg.$$eval(`${p} button`, b => b.map(x => [x.dataset.a ? `[data-a="${x.dataset.a}"]` : x.dataset.an ? `[data-an="${x.dataset.an}"]` : "", x.textContent.trim(), !!x.closest(".drw-menu")]))) {
-      if (!id || /std3|assist|delview|cloud0/.test(id)) continue;
-      try { await leave(); const before = (await seen()).doc; const idleMsg = (await seen()).step[0];
+      if (!id || /std3|assist|"del"|cloud0/.test(id)) continue;
+      try { await leave(); if (tab === "layout" || /dspace/.test(id)) { await pg.locator("#drw .drw-tree [role=treeitem]").nth(id.includes("valign") || id.includes("align") ? 2 : 1).click(); await wait(150); } const before = (await seen()).doc; const idleMsg = (await seen()).step[0];
         const inMenu = await pg.$eval(`${p} ${id}`, e => { const m = e.closest(".drw-menu"); return m ? !!m.previousElementSibling && (m.previousElementSibling.click(), true) : false; }); await wait(60);
+        if (await pg.$eval(`${p} ${id}`, e => e.getAttribute("aria-disabled") === "true" ? e.dataset.why || "?" : "").then(w => { if (w) console.log(`OFF ${label}: ${w}`); return w; })) { await pg.keyboard.press("Escape"); continue; }
         await pg.click(`${p} ${id}`, { timeout: 1200 }); await wait(220); const a = await seen();
         const menu = await pg.evaluate(() => [...document.querySelectorAll("#drw .drw-menu:not([hidden])")].some(m => m.offsetWidth));
         await leave(); const c = await seen(); const quiet = !menu && !inMenu && a.step[0] === idleMsg && !a.toasts.length && !a.dialog.length && a.doc === before;

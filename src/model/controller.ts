@@ -8598,7 +8598,7 @@ export class ModelController {
       const quiet = (m.kind === "plane" && !m.edit?.pickX) || (m.kind === "feature" && m.draft.type !== "sketch3d");
       $("#mc-status").classList.toggle("sr-only", quiet);
       const step = document.querySelector("#mc-pm .pm-step");
-      if (step && quiet) { step.textContent = $("#mc-status").textContent; (step as HTMLElement).hidden = !step.textContent; }
+      if (step && quiet) { step.textContent = $("#mc-status").textContent; (step as HTMLElement).hidden = !step.textContent || !!document.querySelector("#mc-pm [data-lack]"); }
     } else $("#mc-status").classList.remove("sr-only");
   }
 
@@ -10376,7 +10376,7 @@ export class ModelController {
     const asks = m.isNew && !m.tried && !!status && !status.ok && /^(Pick|Click|Select) /.test(status.message ?? "");
     // What ✓ found missing is said once, in the panel; it goes with the next change of the draft.
     const lack = m.lack && m.lack.draft === JSON.stringify(f) ? m.lack.text : "";
-    const err = lack ? `<p class="pm-err" role="alert">⚠ ${esc(lack)}</p>` : status && !status.ok && !asks ? `<p class="pm-err" role="alert">⚠ ${esc(statusText(status))}</p>` : "";
+    const err = lack ? `<p class="pm-err" role="alert" data-lack>⚠ ${esc(lack)}</p>` : status && !status.ok && !asks ? `<p class="pm-err" role="alert">⚠ ${esc(statusText(status))}</p>` : "";
     this.stepOff = !!err;
     if (asks !== !!this.asking || asks) { this.asking = asks ? statusText(status!) : ""; this.syncModeStatus(); }
     let body = "";
