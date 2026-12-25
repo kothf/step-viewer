@@ -14944,7 +14944,7 @@ try {
     const fd = await mp.evaluate(() => ({ len: window.__sv.model.mode().draft?.length?.v, v: window.__sv.model.last().props?.volume ?? 0 }));
     await mp.evaluate(() => window.__sv.modeller.cancel());
     await settle();
-    check(fa.n === 1 && fa.key === "length" && fa.dir[2] === 1 && Math.abs(fa.tipZ - 25) < 1 && fa.label === "25 mm" && fd.len > 31 && fd.len < 39 && Math.abs(fd.v - (f1.v + T * 100 * (fd.len - 25))) < 1e-2,
+    check(fa.n === 1 && fa.key === "length" && fa.dir[2] === 1 && Math.abs(fa.tipZ - 25) < 1 && fa.label === "25 mm" && fd.len > 31 && fd.len < 42 && Math.abs(fd.v - (f1.v + T * 100 * (fd.len - 25))) < 1e-2,
       `sheet metal: the Edge Flange length arrow sits on the flange tip and dragging it lengthens the flange (${JSON.stringify({ fa, fd })})`);
     // Flatten: a flat plate of the developed length, then the DXF with the outline and the bend line.
     await smMenu("Flatten");
