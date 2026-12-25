@@ -11,9 +11,6 @@ export async function holeAt(pg, x, y, kind) {
   await pg.waitForFunction(() => window.__sv.modeller.mode.kind === "sketch", null, { timeout: 30000 });
   await pg.waitForTimeout(600);
   await pg.click("#mc-ok");
-  await pg.waitForFunction(() => window.__sv.modeller.mode.kind === "feature", null, { timeout: 30000 });
-  await idle(pg);
-  await pg.click("#mc-ok");
   await pg.waitForFunction(() => window.__sv.modeller.mode.kind === "none", null, { timeout: 30000 });
   await idle(pg);
 }

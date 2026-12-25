@@ -29,7 +29,6 @@ await cmd(pg, "Hole");
 await pg.waitForTimeout(500);
 await clickAt(pg, await P(40, 0, 10)); await idle(pg);
 await clickAt(pg, await P(40, 0, 10)); await idle(pg);
-if ((await st()).mode === "sketch") await ok();
 await ok();
 await blank();
 const oneHole = V0 - (await st()).v;

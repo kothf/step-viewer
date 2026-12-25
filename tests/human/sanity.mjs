@@ -436,7 +436,6 @@ if (on("F")) {
     await cmd(pg, "Hole"); await pg.waitForTimeout(500);
     await clickAt(pg, await P(-25, 10, 20)); await idle(pg);
     await clickAt(pg, await P(-25, 10, 20)); await idle(pg);
-    if ((await part(pg)).mode === "sketch") await ok(pg);
     await ok(pg);
     const r = await part(pg);
     check("F4", r.v < v - 50 && r.feats.includes("hole") && !r.bad.length, "Hole placed by a click on the top face drills the block", { v: r.v, before: v, bad: r.bad }, await snap(pg, "F4"));

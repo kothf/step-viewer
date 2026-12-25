@@ -55,7 +55,7 @@ const h1 = await step(), im4 = await snap(pg, "hole");
 await pg.click("#mc-pm .pm-ok"); await pg.waitForTimeout(400);
 const h2 = await step(), im5 = await snap(pg, "hole-tried");
 await pg.click("#mc-pm .pm-cancel"); await idle(pg);
-check("CL-7", !h1.err && /Pick a flat face/.test(h1.step) && /Pick a flat face/.test(h2.err ?? ""), "Hole opens asking for a face in plain text; it is an error only after ✓", { h1, h2 }, im4 ?? im5);
+check("CL-7", !h1.err && /Click the flat face/.test(h1.step) && /Pick a flat face/.test(h2.err ?? ""), "Hole opens asking for a face in plain text; it is an error only after ✓", { h1, h2 }, im4 ?? im5);
 await pg.click("#cm-t-simulation"); await pg.waitForTimeout(400); await pg.click('[data-s="new"]'); await pg.waitForTimeout(700);
 const s1 = await pg.$$eval("#sim-tree .sim-prob, #sim-tree .sim-warn", e => e.map(x => x.textContent)), im6 = await snap(pg, "study");
 await pg.click('[data-s="solve"]').catch(() => {}); await pg.waitForTimeout(700); await pg.keyboard.press("Escape"); await pg.waitForTimeout(400);

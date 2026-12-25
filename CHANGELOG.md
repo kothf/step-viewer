@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1045.0] - 2026-12-25
+
+### Changed
+
+- Placing holes is part of the Hole command now: the panel keeps its title and its Type and Positions tabs while you place them, and one ✓ makes the holes. It took two, and the panel turned into a sketch's.
+- Points sketched just before Hole are taken by themselves, and a click on a sketched point takes its sketch. A second sketch was made on top of the first.
+- The Hole panel says in one line what to do next and where the holes are, instead of three repeated paragraphs. Front, Top and Right and the orange face leave the view once the holes have a place.
+- A hole's position sketch is listed under the hole in the tree, as an extrude's sketch is.
+- ✕ while placing holes leaves the whole command, with one question when points were placed.
+
+### Fixed
+
+- A selected sketch without points was silently left out by Hole. It says why now.
+- Coordinates no longer read −0.
+
 ## [1.1044.0] - 2026-12-25
 
 ### Added
@@ -7635,7 +7650,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1044.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1045.0...HEAD
+[1.1045.0]: https://github.com/kothf/step-viewer/compare/v1.1044.0...v1.1045.0
 [1.1044.0]: https://github.com/kothf/step-viewer/compare/v1.1043.0...v1.1044.0
 [1.1043.0]: https://github.com/kothf/step-viewer/compare/v1.1042.0...v1.1043.0
 [1.1042.0]: https://github.com/kothf/step-viewer/compare/v1.1041.0...v1.1042.0

@@ -4076,7 +4076,7 @@ try {
     const vNoShell = await vol();
     await mp.keyboard.press("Escape");
     await mp.click('#mc-tools [data-c="hole"]');
-    // 1.639 (FR-FT-052): the first click opens the hole's position sketch with a point there; the second adds a point with the Point tool; ✓ goes back to the hole.
+    // 1.639 (FR-FT-052): the first click opens the hole's position sketch with a point there; the second adds a point with the Point tool.
     const hA = await world([30, 15, 20]);
     await mp.mouse.click(hA[0], hA[1]);
     await mp.waitForFunction(() => window.__sv.model.mode().kind === "sketch", null, { timeout: 30000 });
@@ -4084,10 +4084,10 @@ try {
     const hB = await world([-30, 15, 20]);
     await mp.mouse.click(hB[0], hB[1]);
     await idle();
-    await mp.click("#mc-ok");
+    // 1.1045: the positions are part of the Hole panel; its Type tab keeps the points and brings the settings back.
+    await mp.click('#mc-pm [data-hsk="type"]');
     await mp.waitForFunction(() => window.__sv.model.mode().kind === "feature", null, { timeout: 30000 });
     await idle();
-    await mp.click('#mc-pm [data-htab="type"]');
     await mp.selectOption('#mc-pm select[data-k="kind"]', "tapped");
     await idle();
     const holePanel = await mp.evaluate(() => ({ n: document.querySelector('#mc-pm [data-focus="pts"]')?.textContent, d: document.querySelector('#mc-pm input[data-num="diameter"]')?.value, td: document.querySelector('#mc-pm input[data-num="threadDepth"]')?.value }));
@@ -5503,10 +5503,9 @@ try {
     await mp.mouse.click(hx, hy);
     await mp.waitForFunction(() => window.__sv.model.mode().kind === "sketch", null, { timeout: 30000 });
     await idle();
+    // 1.1045: the positions are part of the Hole command, so one ✓ makes the hole.
     await mp.click("#mc-ok");
-    await mp.waitForFunction(() => window.__sv.model.mode().kind === "feature", null, { timeout: 30000 });
-    await idle();
-    await mp.click("#mc-ok");
+    await mp.waitForFunction(() => window.__sv.model.mode().kind === "none", null, { timeout: 30000 });
     await idle();
     const hole = await mp.evaluate(() => { const r = window.__sv.model.last(), f = window.__sv.model.store.doc.features.at(-1), fr = r.frames[f.id], p = f.pts[0]; return { type: f.type, st: r.statuses.at(-1)?.ok, at: p && fr ? [0, 1, 2].map(i => fr.o[i] + fr.x[i] * p[0] + fr.y[i] * p[1]) : null }; });
     // Shaded cosmetic thread: a striped sleeve inside the hole.
