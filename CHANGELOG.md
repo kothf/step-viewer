@@ -25,6 +25,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- A board opened from the start page did not fit its view, and a board now fits again when a panel opens or the window changes size.
+- The tutorial and the Assistant stay in sight when they start a part from the start page.
 - A selected sketch without points was silently left out by Hole. It says why now.
 - Coordinates no longer read −0.
 
