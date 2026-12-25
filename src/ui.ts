@@ -430,7 +430,12 @@ export function initPanels(app: HTMLElement, drawingSide?: () => boolean) {
   // The PCB mode switch changes the tablet default.
   let wasPcb = app.classList.contains("gerber"), wasHome = atHome();
   new MutationObserver(() => {
-    if (atHome() !== wasHome) { wasHome = atHome(); homeOpen.clear(); apply(); }
+    if (atHome() !== wasHome) {
+      wasHome = atHome();
+      // what was opened beside the start page (the vault, the Assistant, the tutorial) stays open beside the model
+      if (!wasHome && !app.classList.contains("gerber")) for (const side of homeOpen) storage.set(key(side as "left" | "right"), "open");
+      homeOpen.clear(); apply();
+    }
     const pcb = app.classList.contains("gerber");
     if (pcb !== wasPcb) { wasPcb = pcb; if (!pcb && app.dataset.sheet) setSheet(""); apply(); }
   }).observe(app, { attributes: true, attributeFilter: ["class"] });
