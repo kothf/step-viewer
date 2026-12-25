@@ -2,7 +2,7 @@
 // The package's own surfaces are drawn in colour in place of the matched bodies, which stay in the scene for
 // picking, measuring and sections. One map per model file (by its file key), kept while the tab is parked.
 // With "Colour the model's faces" (FR-TMAP-002) the bodies' own triangles take the nearest package point's colour instead.
-import { iconSet } from "../icons";
+import { chev, iconSet } from "../icons";
 import * as THREE from "three";
 import { cmTab, onCmTab } from "../commandBar";
 import { lang, onLangChange, t } from "../i18n";
@@ -1340,7 +1340,7 @@ export class ThermalMaps {
     const sm = summary(a!.pkg, a!.stats), probs = this.problemsOf(a!), mf = a!.pkg.manifest;
     const hot = sm.hottest ?? { id: sm.peak.id, t: sm.peak.t };
     const life = sm.life;
-    const head = `<button class="th-sum-h" data-a="fold" aria-expanded="${!this.prefs.folded}" title="${esc(this.prefs.folded ? t("Show the summary") : t("Fold the summary"))}"><span data-v="hottest">${esc(t("Hottest"))} <b translate="no">${esc(this.nameOf(a!, hot.id))} ${esc(this.shown(a!, hot.t))}</b></span><i aria-hidden="true">${this.prefs.folded ? "▸" : "▾"}</i></button>`;
+    const head = `<button class="th-sum-h" data-a="fold" aria-expanded="${!this.prefs.folded}" title="${esc(this.prefs.folded ? t("Show the summary") : t("Fold the summary"))}"><span data-v="hottest">${esc(t("Hottest"))} <b translate="no">${esc(this.nameOf(a!, hot.id))} ${esc(this.shown(a!, hot.t))}</b></span><i aria-hidden="true">${chev(this.prefs.folded ? "right" : "down")}</i></button>`;
     const over = probs.filter(p => p.kind === "over").length;
     const lines = this.prefs.folded ? "" : `<ul>`
       + `<li data-go="${hot.id}" tabindex="0" data-v="over" class="${over ? "bad" : ""}">${esc(over ? t("{n} part over its limit|{n} parts over their limits", { n: over }) : t("No part is over its limit."))}</li>`

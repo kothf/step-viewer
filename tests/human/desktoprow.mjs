@@ -31,7 +31,7 @@ async function openPage(browser, { desktop = true, width = 1440, height = 900, l
 const layout = pg => pg.evaluate(() => {
   const box = s => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return r.width && getComputedStyle(e).visibility !== "hidden" ? { x: r.x, y: r.y, r: r.right, b: r.bottom, w: r.width, h: r.height } : null; };
   const tabs = document.querySelector("#cm-tabs");
-  return { top: box(".topbar"), cm: box("#cm"), foot: box(".cm-foot"), nav: box("#nav-toggle"), disp: box("#display-btn"), ai: box("#ai-btn"), panel: box("#panel-toggle"), hud: box("#hud"),
+  return { top: box(".topbar"), cm: box("#cm"), foot: box("#cm .cm-foot"), nav: box("#nav-toggle"), disp: box("#display-btn"), ai: box("#ai-btn"), panel: box("#panel-toggle"), hud: box("#hud"),
     modes: !!document.querySelector("#hud #display-mode"), vp: box("#viewport"), name: box("#doc-name"), clipped: tabs.scrollWidth - tabs.clientWidth, sideways: document.documentElement.scrollWidth - innerWidth };
 });
 const shot = async (pg, n) => { const f = `${OUT}/desktoprow-${n}.png`; await pg.screenshot({ path: f }); return f; };

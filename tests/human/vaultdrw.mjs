@@ -102,7 +102,7 @@ await step("VD-4", async () => {
 });
 
 await step("VD-6", async () => {
-  await pg.click("#drw .drw-file");
+  await pg.click("#file-btn");
   await pg.click('#file-menu [data-f="vault"]');
   await pg.waitForSelector('#vault-menu [data-v="ci"]');
   await pg.click('#vault-menu [data-v="ci"]'); await pg.waitForSelector("#vault-dlg[open]");
@@ -124,14 +124,14 @@ await step("VD-6", async () => {
 await step("VD-5", async () => {
   const shown = await pg.evaluate(() => {
     const vis = s => { const e = document.querySelector(s); return !!e && getComputedStyle(e).display !== "none"; };
-    const web = [vis("#file-btn"), vis(".drw-file")];
+    const web = [vis("#file-btn")];
     // what the desktop shell's page looks like: the class the desktop app sets on <html>
     document.documentElement.classList.add("desktop");
-    const desk = [vis("#file-btn"), vis(".drw-file")];
+    const desk = [vis("#file-btn")];
     document.documentElement.classList.remove("desktop");
     return { web, desk };
   });
-  check("VD-5", shown.web.every(Boolean) && !shown.desk.some(Boolean), "the desktop app shows no second File menu (header and drawing bar); the web app keeps both", shown, await snap(pg, "VD-5"));
+  check("VD-5", shown.web.every(Boolean) && !shown.desk.some(Boolean), "the desktop app shows no second File menu in the page; the web app has it in the header, over a drawing too", shown, await snap(pg, "VD-5"));
 });
 
 writeFileSync(`${OUT}/vaultdrw-report.md`, `# Drawings in the vault\n\n${results.map(r => `- ${r.ok ? "PASS" : "FAIL"} ${r.id}: ${r.what} ${r.detail ? "`" + JSON.stringify(r.detail).slice(0, 600) + "`" : ""}`).join("\n")}\n`);

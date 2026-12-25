@@ -349,16 +349,18 @@ export const breakpoint = (): Breakpoint => (innerWidth >= 1280 ? "desktop" : in
  * over the board and starts closed. On phones the PCB panels open as full-screen sheets
  * from the bottom navigation bar.
  */
-export function initPanels(app: HTMLElement) {
+export function initPanels(app: HTMLElement, drawingSide?: () => boolean) {
   const key = (side: "left" | "right") => `sv:panel:${side}:${breakpoint()}`;
   const narrow = () => innerWidth <= 900;
   // The start page has no model to list or inspect: both panels stay away until something asks for one.
   const atHome = () => app.classList.contains("home"), homeOpen = new Set<string>(), carried = new Set<string>();
+  // Phones and small tablets, 3D view: one panel at a time, a sheet that slides up over the bottom bar (`#m-nav`).
+  let sheet3d: "" | "left" | "right" = "";
+  const small3d = () => narrow() && !app.classList.contains("gerber");
   const isOpen = (side: "left" | "right") => {
+    if (small3d()) return sheet3d === side;
     if (atHome()) return homeOpen.has(side);
     const pcb = app.classList.contains("gerber");
-    // Narrow 3D layouts stack the panel under the view and have no button to fold it.
-    if (!pcb && narrow()) return true;
     const v = storage.get(key(side));
     if (v) return v === "open";
     // The 3D view starts with its right panel folded to the strip of page buttons: the model gets the room.
@@ -371,11 +373,41 @@ export function initPanels(app: HTMLElement) {
       app.classList.toggle(`no-${side}`, !open);
       $(side === "left" ? "#nav-toggle" : "#panel-toggle").setAttribute("aria-expanded", String(open));
     }
+    const at = sheet3d === "right" && $("#rt-ai").getAttribute("aria-selected") === "true" ? "ai" : sheet3d;
+    mnav.querySelectorAll<HTMLButtonElement>("[data-msheet]").forEach(b => { const on = b.dataset.msheet === at; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
   };
+  const mnav = $("#m-nav");
+  const setSheet3d = (s: "" | "left" | "right") => { sheet3d = s; apply(); };
+  mnav.addEventListener("click", e => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-msheet]");
+    if (!b) return;
+    const k = b.dataset.msheet!, on = b.classList.contains("on");
+    if (!k || on) { setSheet3d(""); return; }
+    if (k !== "left") {
+      const ai = $("#rt-ai"), sel = ai.getAttribute("aria-selected") === "true";
+      if (k === "ai") ai.click(); else if (sel) $("#rt-props").click();
+    }
+    setSheet3d(k === "left" ? "left" : "right");
+  });
+  // A command's panel lives in the left sheet: it comes up with the command and goes with it.
+  const pms = ["#mc-pm", "#sim-pm", "#asm-pm"].map(x => $(x));
+  {
+    let was = false, before = "" as "" | "left" | "right";
+    const seen = new MutationObserver(() => {
+      const now = pms.some(p => !p.hidden);
+      if (now === was) return;
+      was = now;
+      if (!small3d()) return;
+      if (now) { before = sheet3d; setSheet3d("left"); } else setSheet3d(before);
+    });
+    for (const p of pms) seen.observe(p, { attributes: true, attributeFilter: ["hidden"] });
+  }
   const toggle = (side: "left" | "right") => {
+    // a drawing has one side panel, on the left; the 3D view's panels under it stay as they are
+    if (app.classList.contains("drawing")) { if (side === "left" && drawingSide) $("#nav-toggle").setAttribute("aria-expanded", String(drawingSide())); return; }
     if (breakpoint() === "mobile" && app.classList.contains("gerber")) { setSheet(side === "left" ? "layers" : "tools"); return; }
+    if (small3d()) { setSheet3d(isOpen(side) ? "" : side); return; }
     if (atHome()) { if (!homeOpen.delete(side)) homeOpen.add(side); apply(); return; }
-    if (narrow() && !app.classList.contains("gerber")) return;
     storage.set(key(side), isOpen(side) ? "closed" : "open");
     apply();
   };
@@ -423,6 +455,7 @@ export function initPanels(app: HTMLElement) {
     bp = breakpoint();
     wasNarrow = narrow();
     if (bp !== "mobile" && app.dataset.sheet) setSheet("");
+    if (small3d()) sheet3d = pms.some(p => !p.hidden) ? "left" : "";
     apply();
   });
   // The PCB mode switch changes the tablet default.

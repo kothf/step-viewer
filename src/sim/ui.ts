@@ -2,7 +2,7 @@
 // support and load panels with face picking), Solve with progress, and the result plot on the model.
 // The study lives in `PartDoc.studies` (undo steps like any edit); results are view-only and go out of
 // date when the model, the material or the study changes.
-import { iconSet } from "../icons";
+import { chev, iconSet } from "../icons";
 import { askFiles } from "../pickFile";
 import { getPref, studyDefaults } from "../prefs";
 import { airBalance, type AirBalance } from "./airBalance";
@@ -5242,7 +5242,7 @@ export class SimController {
     return partGroups(r.comps ?? [], score).map(g => ({ ...g, ds: g.ds.filter(d => has.has(d)) })).filter(g => g.ds.length).map(g => {
       if (g.ds.length < 2) return body(g.ds[0], "");
       const top = g.ds.includes(g.top) ? g.top : g.ds[0], open = this.openParts.has(g.key) || g.ds.includes(alone);
-      return `<tr class="sim-part${bad(g) ? " bad" : ""}" data-a="partopen" data-part="${esc(g.key)}" tabindex="0" aria-expanded="${open}"><td translate="no" title="${esc(t("{name}: {n} body|{name}: {n} bodies", { name: g.name, n: g.ds.length }))}"><span class="sim-twist" aria-hidden="true">${open ? "▾" : "▸"}</span>${esc(g.name)} <span class="sim-nb">${g.ds.length}</span></td>${head({ ds: g.ds, top })}</tr>`
+      return `<tr class="sim-part${bad(g) ? " bad" : ""}" data-a="partopen" data-part="${esc(g.key)}" tabindex="0" aria-expanded="${open}"><td translate="no" title="${esc(t("{name}: {n} body|{name}: {n} bodies", { name: g.name, n: g.ds.length }))}"><span class="sim-twist" aria-hidden="true">${chev(open ? "down" : "right")}</span>${esc(g.name)} <span class="sim-nb">${g.ds.length}</span></td>${head({ ds: g.ds, top })}</tr>`
         + (open ? g.ds.map(d => body(d, " sim-child")).join("") : "");
     }).join("");
   }
@@ -5822,7 +5822,7 @@ export class SimController {
     const group = (label: string, inner: string) => `<div class="mc-g" role="group" aria-label="${esc(label)}">${inner}</div>`;
     const sep = `<div class="mc-sep"></div>`;
     // the less used commands of a group wait behind ▾, so the bar keeps its words (a CAD app's Fixtures ▾ / External Loads ▾)
-    const fly = (b: string, key: string) => (key ? `<span class="mc-fly">${b}<button class="mc-caret" data-fly="${key}" aria-haspopup="menu" aria-expanded="false" title="${esc(t(FLY_TITLE[key]))}" aria-label="${esc(t(FLY_TITLE[key]))}"${busy ? " disabled" : ""}>▾</button></span>` : b);
+    const fly = (b: string, key: string) => (key ? `<span class="mc-fly">${b}<button class="mc-caret" data-fly="${key}" aria-haspopup="menu" aria-expanded="false" title="${esc(t(FLY_TITLE[key]))}" aria-label="${esc(t(FLY_TITLE[key]))}"${busy ? " disabled" : ""}>${chev("down")}</button></span>` : b);
     this.syncMode();
     const away = this.away(), awayWhy = away ? t(this.mode === "thermal" ? "Start a thermal study first" : this.mode === "flow" ? "Start a flow study first" : "Start a structural study first") : "";
     const asm = this.host.asm();
@@ -6488,7 +6488,7 @@ export class SimController {
     el.hidden = !sm;
     if (!sm) { el.innerHTML = ""; return; }
     const f = this.sumFolded, one = (this.res?.comps?.length ?? 0) < 2;
-    const head = `<button class="th-sum-h" data-a="fold" aria-expanded="${!f}" title="${esc(f ? t("Show the summary") : t("Fold the summary"))}"><span data-v="hottest">${one ? `${esc(t("Hottest point"))} <b>${sig(sm.hot.t)} °C</b>` : `${esc(t("Hottest"))} <b><span translate="no">${esc(sm.hot.name)}</span> ${sig(sm.hot.t)} °C</b>`}</span><i aria-hidden="true">${f ? "▸" : "▾"}</i></button>`;
+    const head = `<button class="th-sum-h" data-a="fold" aria-expanded="${!f}" title="${esc(f ? t("Show the summary") : t("Fold the summary"))}"><span data-v="hottest">${one ? `${esc(t("Hottest point"))} <b>${sig(sm.hot.t)} °C</b>` : `${esc(t("Hottest"))} <b><span translate="no">${esc(sm.hot.name)}</span> ${sig(sm.hot.t)} °C</b>`}</span><i aria-hidden="true">${chev(f ? "right" : "down")}</i></button>`;
     let lines = "";
     if (!f) {
       lines += `<ul>`;

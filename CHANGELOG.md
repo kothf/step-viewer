@@ -5,6 +5,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1046.0] - 2026-12-25
+
+### Added
+
+- Phones and small tablets: the model takes the window. Tree, Properties and Assistant slide up from a bar at the bottom, one at a time, and a command brings its own panel up and puts it away again.
+- Groups of a command's panel fold on their headings, in parts, assemblies, studies and drawings alike, and stay folded.
+- Circuit boards have a command bar like parts and assemblies: tools, 2D and 3D, zoom, units and exports with a picture and a name.
+
+### Changed
+
+- Drawings open under the program's own header: File, New, Vault, the document's name, settings and Help stay where they are. Undo, Save and Export sit in the tab row, as in parts.
+- One panel pattern everywhere: the same heading, the same arrow, a thin line between groups, and a field's name beside its box.
+- Four text sizes and a small print, three roundings, one spacing scale and named colours. A check stops new ones from creeping in.
+- On a small screen the commands are one row to swipe, with the tab's name in front as a menu.
+
+### Fixed
+
+- Commands with panels could not be used on a phone: their panel was hidden.
+- An opened model file's display buttons were cut off in a phone's header.
+- The status bar of a circuit board no longer shows the point last seen in the 3D view.
+
 ## [1.1045.0] - 2026-12-25
 
 ### Added
@@ -7661,6 +7682,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1045.0...HEAD
+[1.1046.0]: https://github.com/kothf/step-viewer/compare/v1.1045.0...v1.1046.0
 [1.1045.0]: https://github.com/kothf/step-viewer/compare/v1.1044.0...v1.1045.0
 [1.1044.0]: https://github.com/kothf/step-viewer/compare/v1.1043.0...v1.1044.0
 [1.1043.0]: https://github.com/kothf/step-viewer/compare/v1.1042.0...v1.1043.0

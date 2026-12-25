@@ -4,6 +4,7 @@
 // increment in its own field (remembered per kind of value), and a click outside keeps the value as typed. A
 // renamable dimension shows its name as a field in the title; a value with a direction gets ⇄ Reverse direction.
 // One box is open at a time.
+import { chev } from "./icons";
 import { t } from "./i18n";
 
 export interface ModifyOpts {
@@ -56,7 +57,7 @@ export class ModifyBox {
     el.setAttribute("aria-label", t("Modify"));
     el.innerHTML = `<div class="mod-h"><span class="mod-t" translate="no"></span></div>`
       + `<div class="mod-r"><input class="sk-input mod-in" spellcheck="false" autocomplete="off">`
-      + `<span class="mod-spin"><button type="button" data-m="up" tabindex="-1" aria-label="${t("Increase")}">▴</button><button type="button" data-m="down" tabindex="-1" aria-label="${t("Decrease")}">▾</button></span></div>`
+      + `<span class="mod-spin"><button type="button" data-m="up" tabindex="-1" aria-label="${t("Increase")}">${chev("up")}</button><button type="button" data-m="down" tabindex="-1" aria-label="${t("Decrease")}">${chev("down")}</button></span></div>`
       + `<div class="mod-b"><button type="button" class="mod-ok" data-m="ok" title="${t("OK (Enter)")}" aria-label="${t("OK")}">✓</button>`
       + `<button type="button" class="mod-x" data-m="x" title="${t("Cancel (Esc)")}" aria-label="${t("Cancel")}">✕</button>`
       + `<button type="button" data-m="rebuild" title="${t("Rebuild with this value")}" aria-label="${t("Rebuild")}">⟲</button>`

@@ -1,6 +1,6 @@
 // Weldments in the part modeller (FR-FT-121): the Weldments ▾ commands, their property panels,
 // picking in the view, and the cut list dialog. The controller calls these through a small context.
-import { icon, iconSet, same } from "../icons";
+import { chev, icon, iconSet, same } from "../icons";
 import type { FaceRef, Feature, Num, PartDoc, SketchFeature, Sketch3dFeature, V3 } from "../model/types";
 import type { Rebuild } from "../model/kernelClient";
 import { recallWeld } from "./defaults";
@@ -641,7 +641,7 @@ function rowsOf(items: CutItem[], density: number, props?: CutProps, bodies?: Bo
  */
 export function cutListRows(items: CutItem[] | undefined, open: boolean, row: (id: string, icon: string, label: string, extra?: string, cls?: string, aria?: string) => string, props?: CutProps, subs?: SubWeld[]): string {
   if (!items?.length) return "";
-  let html = row("folder:cutlist", open ? "▾" : "▸", t("Cut list ({n})", { n: items.length }), "", " ft-bodies", ` aria-expanded="${open}"`);
+  let html = row("folder:cutlist", chev(open ? "down" : "right"), t("Cut list ({n})", { n: items.length }), "", " ft-bodies", ` aria-expanded="${open}"`);
   if (!open) return html;
   const rows = rowsOf(items, STEEL, props);
   const item = (i: number) => {

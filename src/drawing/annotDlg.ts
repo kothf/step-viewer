@@ -1,6 +1,7 @@
 // Popup editors of the drawing annotations that are built from symbols (FR-DRW-022/023): the
 // geometric tolerance frame and the hole callout. Each opens when the annotation is placed and
 // on a double-click of an existing one, with the symbols as buttons and a live preview.
+import { chev } from "../icons";
 import { t } from "../i18n";
 import { trapFocus } from "../ui";
 import { GMODS, GSYMS, GSYM_NAMES, gtolPrims, takesDatums, rowText, surfPrims, symbolPrims } from "./gdt";
@@ -85,7 +86,7 @@ export function editGtol(start: GtolAnnot, dec: string, isNew: boolean): Promise
   const rowHtml = (r: GRow, i: number) => {
     const comp = i > 0 && !!r.composite;
     return `<tr>
-      <td><button type="button" class="gt-sym" data-sym="${i}" aria-haspopup="true" aria-expanded="${pal === i}"${comp ? " disabled" : ""} title="${esc(t(GSYM_NAMES[r.sym]))}" aria-label="${esc(t("Symbol"))} ${i + 1}: ${esc(t(GSYM_NAMES[r.sym]))}">${symIcon(r.sym)}<span aria-hidden="true">▾</span></button></td>
+      <td><button type="button" class="gt-sym" data-sym="${i}" aria-haspopup="true" aria-expanded="${pal === i}"${comp ? " disabled" : ""} title="${esc(t(GSYM_NAMES[r.sym]))}" aria-label="${esc(t("Symbol"))} ${i + 1}: ${esc(t(GSYM_NAMES[r.sym]))}">${symIcon(r.sym)}${chev("down")}</button></td>
       ${COLS.map(([k, l]) => { const off = k[0] === "d" && !takesDatums(r.sym); return `<td><input data-g="${i}:${k}" value="${esc(off ? "" : cellVal(r, k))}" ${k[0] === "d" ? 'maxlength="10" class="gt-datum"' : 'inputmode="decimal"'}${off ? ` disabled title="${esc(t("A form tolerance has no datum."))}"` : ""} aria-label="${esc(t(l))} ${i + 1}" translate="no" autocomplete="off"></td>`; }).join("")}
       <td class="gt-rowend">${i > 0 ? `<label class="drw-chk" title="${esc(t("Composite with the row above"))}"><input type="checkbox" data-comp="${i}"${comp ? " checked" : ""}> ${esc(t("Composite"))}</label>` : ""}${a.rows.length > 1 ? `<button type="button" class="btn small" data-rm="${i}" aria-label="${esc(t("Remove row"))} ${i + 1}">✕</button>` : ""}</td></tr>`;
   };

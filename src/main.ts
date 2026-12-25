@@ -4,7 +4,7 @@ import "./keyLayout";
 import "./userConfig";
 import { isSnapOf } from "./undoSnap";
 import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from "./sim/resultsFile";
-import { icon, iconVars, type IconName } from "./icons";
+import { chev, icon, iconVars, type IconName } from "./icons";
 import { MI, iconSlot, menuIcon } from "./menuIcons";
 import { rgbOf } from "./colorPick";
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
@@ -79,6 +79,7 @@ import { gerberName } from "./thermal/copper";
 import { findMaterial, toRef, type MatRef } from "./tools/materials";
 import { BOARD_MATERIAL, DEFAULT_STACK, boardConductivity, boardPlan } from "./thermal/study";
 import { unzipLimited, zip as zipFiles } from "./model/zip";
+import { watchGroups } from "./foldGroups";
 import { bindTabs, busy, fitTabStrip, confirmModal, emptyState, initConfirmCorners, initModals, initPanels, storage, toast, trapFocus } from "./ui";
 import { lang, onLangChange, setLang, startI18n, t, withLang } from "./i18n";
 import { bindPluginBar, hasPlugins } from "./script/pluginBar";
@@ -617,9 +618,10 @@ const gerber = new GerberView($("#gerber"), {
   status: (coord, snap) => { $("#st-coord").textContent = coord; $("#st-snap").textContent = snap; },
   download: (b, n) => download(b, n),
 });
-const panels = initPanels($("#app"));
+const panels = initPanels($("#app"), () => drawing.toggleSide());
 initModals();
 initConfirmCorners();
+for (const id of ["mc-pm", "sim-pm", "asm-pm"]) watchGroups($(`#${id}`));
 iconVars();
 // the desktop app opens files through a native dialog, so they keep their paths (Save goes back to them)
 const openPicker = () => {
@@ -652,8 +654,7 @@ const drawing = new DrawingWorkspace({
     const id = modelVaultId(src) ?? (src && src.kind !== "file" && src.doc?.id ? await vaultPanel.modelFile(null, src.kind === "part" ? "part" : "assembly", src.doc.id) : null);
     return id ? vaultPanel.addBeside(id, name, bytes) : null;
   },
-  fileMenu: btn => fileMenu.toggle(btn),
-  help: () => help.open(),
+  titled: () => headDrawing(),
   occtBase: new URL("occt/", document.baseURI).href,
   async currentModel() {
     const live = modeller.store?.doc;
@@ -720,7 +721,10 @@ const drawing = new DrawingWorkspace({
   download: (blob, name) => download(blob, name),
   beforeOpen: () => docs?.beforeDrawing(),
   opened: label => docs?.opened("drawing", label),
-  onToggle: open => { if (!open) docs?.drawingHidden(); },
+  onToggle: open => {
+    if (open) headDrawing(); else { setDoc(...docState); docs?.drawingHidden(); }
+    $("#nav-toggle").setAttribute("aria-expanded", String(open ? drawing.sideShown : !$("#app").classList.contains("no-left")));
+  },
 });
 // New ▾ Linkage from path… (FR-LS-001): the dialog and its solver load on first use.
 const linkageHost = {
@@ -1042,6 +1046,7 @@ window.addEventListener("beforeunload", e => {
 let docState: [string, "idle" | "loading" | "ready" | "error"] = ["", "idle"];
 function setDoc(name: string, st: "idle" | "loading" | "ready" | "error") {
   docState = [name, st];
+  if (drawing?.open) { headDrawing(); docs?.render(); return; }
   const label = t({ idle: "no file open", loading: "loading", ready: "open", error: "could not open" }[st]);
   // A vault file's status (version, lifecycle state, check-out) goes in its own chip with a tooltip that spells it out.
   let tie: VaultTie | null = null;
@@ -1057,6 +1062,21 @@ function setDoc(name: string, st: "idle" | "loading" | "ready" | "error") {
   $("#doc-status").setAttribute("aria-label", t("Status: {s}", { s: label }));
   docs?.render();
 }
+/** Over a drawing the header names the drawing; the 3D document under it comes back with the view. */
+function headDrawing() {
+  if (!drawing?.open) return;
+  const tie = drawing.vault, name = drawing.headName, chip = $("#doc-vault");
+  $("#doc-name").textContent = name;
+  chip.hidden = !tie;
+  chip.textContent = tie?.label ?? "";
+  $("#doc").title = tie ? `${name}\n${tie.hint ?? tie.label}` : name;
+  $("#doc").dataset.state = $("#doc-status").dataset.state = "ready";
+  $("#doc-status").setAttribute("aria-label", t("Status: {s}", { s: t("open") }));
+}
+// The header's own commands end the drawing's running one first, as the drawing bar's File button did.
+$(".topbar").addEventListener("click", e => {
+  if (drawing.open && (e.target as HTMLElement).closest("#file-btn, #new-part, #new-more, #vault-btn")) drawing.settle();
+}, true);
 /** The vault tie of the document shown in the header, if any. */
 function liveVaultTie(): VaultTie | null {
   const k = fileMenuLive();
@@ -1064,9 +1084,11 @@ function liveVaultTie(): VaultTie | null {
 }
 function setPcbMode(on: boolean) {
   $("#app").classList.toggle("gerber", on);
+  // the status bar is shared: what the other view last said about its cursor goes
+  $("#st-coord").textContent = ""; $("#st-snap").textContent = "";
   if (on) $("#back-pcb").hidden = true;
   panels.apply();
-  if (on) { $("#empty").hidden = true; } else { $("#st-coord").textContent = ""; $("#st-snap").textContent = ""; }
+  if (on) $("#empty").hidden = true;
 }
 const isPcbMode = () => $("#app").classList.contains("gerber");
 
@@ -2163,7 +2185,7 @@ function buildTree() {
     if (hasKids) row.setAttribute("aria-expanded", "true");
     row.tabIndex = depth === 0 ? 0 : -1;
     const sw = leafPart ? `<span class="swatch" aria-hidden="true" style="background:#${leafPart.baseColor.getHexString()}"></span>` : "";
-    row.innerHTML = `<span class="caret" aria-hidden="true">${hasKids ? "▾" : ""}</span><button class="eye" title="${esc(t("Show/hide"))}" aria-label="${esc(t("Show or hide {name}", { name: n.name }))}" tabindex="-1">${icon("show", 16)}</button>${sw}<span class="nm" translate="no" title="${esc(n.name)}">${esc(n.name)}</span><span class="cnt">${count > 1 ? count : ""}</span>`;
+    row.innerHTML = `<span class="caret" aria-hidden="true">${hasKids ? chev("down") : ""}</span><button class="eye" title="${esc(t("Show/hide"))}" aria-label="${esc(t("Show or hide {name}", { name: n.name }))}" tabindex="-1">${icon("show", 16)}</button>${sw}<span class="nm" translate="no" title="${esc(n.name)}">${esc(n.name)}</span><span class="cnt">${count > 1 ? count : ""}</span>`;
     el.appendChild(row);
     const kids = document.createElement("div");
     kids.className = "kids";
@@ -2569,7 +2591,7 @@ function fitCm() {
   cm.classList.remove("cm-icons", "cm-tiny");
   for (const c of ["cm-icons", "cm-tiny"]) if (!cm.hidden && body.scrollWidth > body.clientWidth + 1) cm.classList.add(c);
   // The row under it: the tabs close up, then Undo, Save and the switches lose their names, before a tab is cut off.
-  const foot = $(".cm-foot"), tabs = $("#cm-tabs");
+  const foot = $("#cm .cm-foot"), tabs = $("#cm-tabs");
   if (isDesktop()) return; // it folds that row itself, with more in it
   foot.classList.remove("ft-tabs", "ft-icons");
   for (const c of ["ft-tabs", "ft-icons"]) if (!cm.hidden && tabs.scrollWidth > tabs.clientWidth + 1) foot.classList.add(c);
@@ -2579,7 +2601,7 @@ new MutationObserver(syncCmTabs).observe($("#empty"), { attributes: true, attrib
 {
   let queued = false;
   const seen = new MutationObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; fitCm(); }); });
-  for (const row of ["#cm-body", ".cm-foot"]) seen.observe($(row), { childList: true, subtree: true });
+  for (const row of ["#cm-body", "#cm .cm-foot"]) seen.observe($(row), { childList: true, subtree: true });
 }
 new ResizeObserver(() => fitCm()).observe($("#cm"));
 onCmTab(() => requestAnimationFrame(fitCm));
@@ -2588,7 +2610,7 @@ syncCmTabs();
 // The desktop app (docs in CLAUDE.md "Desktop row"): its native menus and window title already carry what the header
 // showed, so the header row goes and what is left of it sits in the command bar's tab row. The PCB view keeps the header.
 if (isDesktop()) {
-  const app = $("#app"), foot = $(".cm-foot");
+  const app = $("#app"), foot = $("#cm .cm-foot");
   const lead = document.createElement("div"), tail = document.createElement("div");
   lead.className = "cm-lead";
   tail.className = "cm-tail";
@@ -3826,7 +3848,7 @@ const sessionViews = new Map<string, NamedView[]>();
   // arrows did nothing at all; here they turn the view, as in other CAD apps (exam #78).
   hud.setAttribute("role", "group");
   hud.hidden = true;
-  const caret = `<span class="hud-v" aria-hidden="true">▾</span>`;
+  const caret = chev("down");
   const part = (k: string, pic: string, menu = false) => `<button type="button" data-hud="${k}"${menu ? ` aria-haspopup="true" aria-expanded="false" aria-controls="hud-${k}"` : ""}><span class="hud-i">${pic}</span><span class="hud-l"></span>${menu ? caret : ""}</button>`;
   hud.innerHTML = part("fit", icon("fit")) + part("views", icon("view"), true) + part("section", icon("section")) + part("style", "", true) + part("more", icon("show"), true);
   const btn = (k: string) => hud.querySelector<HTMLButtonElement>(`:scope > [data-hud="${k}"]`)!;
@@ -3925,8 +3947,8 @@ const sessionViews = new Map<string, NamedView[]>();
   const moved = ([["#views", "views"], ["#projection", "more"], ["#display-mode", "style"]] as const).map(([sel, k]) => { const el = $(sel), mark = document.createComment(sel); el.before(mark); return { el, mark, to: pops.get(k)!.querySelector<HTMLElement>(".hud-slot") ?? pops.get(k)! }; });
   const sync = () => {
     const app = $("#app"), modelled = app.classList.contains("model") || app.classList.contains("asm");
-    // The desktop app has no header row (desktopRow below), so there an opened STEP file uses this bar as well.
-    const on = (modelled || (isDesktop() && $("#empty").hidden)) && !app.classList.contains("gerber");
+    // The desktop app has no header row (desktopRow below) and a phone has no room in it, so there an opened STEP file uses this bar as well.
+    const on = (modelled || ((isDesktop() || innerWidth <= 900) && $("#empty").hidden)) && !app.classList.contains("gerber");
     if (on === !hud.hidden) return;
     hud.hidden = !on;
     if (!on) open(null);
@@ -3946,7 +3968,7 @@ const sessionViews = new Map<string, NamedView[]>();
     const left = Math.max(8, Math.min((vp.width - w) / 2, limit - vp.left - 8 - w));
     hud.style.left = `${Math.round(left)}px`;
   };
-  new ResizeObserver(place).observe($("#viewport"));
+  new ResizeObserver(() => { sync(); place(); }).observe($("#viewport"));
   new ResizeObserver(place).observe(hud);
   for (const id of ["#mc-confirm", "#asm-confirm"]) new MutationObserver(place).observe($(id), { attributes: true, attributeFilter: ["hidden", "class"] });
   new MutationObserver(sync).observe($("#app"), { attributes: true, attributeFilter: ["class"] });

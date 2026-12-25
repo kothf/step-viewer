@@ -6,29 +6,29 @@
 .mac-new select { flex: 1; min-width: 0; }
 .mac-undo { margin: 0; font-size: var(--fs-caption); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .mac-undo:empty { display: none; }
-.mac-list { flex: 1; min-height: 0; overflow: auto; list-style: none; margin: 0; padding: 4px; border: 1px solid var(--line); border-radius: 8px; }
-.mac-list li { padding: 5px 8px; border-radius: 6px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mac-list { flex: 1; min-height: 0; overflow: auto; list-style: none; margin: 0; padding: 4px; border: 1px solid var(--line); border-radius: var(--r-l); }
+.mac-list li { padding: 4px 8px; border-radius: var(--r-m); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mac-list li:hover { background: var(--accent-soft); }
 .mac-list li.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
 .mac-list li.mac-none { cursor: default; background: none; white-space: normal; }
 .mac-list:focus-visible, .mac-out:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .mac-name { display: flex; align-items: center; gap: 8px; }
 .mac-name input { flex: 1; min-width: 0; }
-.mac-ed { flex: 1.6; min-height: 120px; display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+.mac-ed { flex: 1.6; min-height: 120px; display: flex; border: 1px solid var(--line); border-radius: var(--r-l); overflow: hidden; background: var(--panel); }
 .mac-ed:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
 .mac-gut { margin: 0; padding: 6px 6px 6px 8px; min-width: 3ch; text-align: right; overflow: hidden; color: var(--muted); border-right: 1px solid var(--line); user-select: none; }
 .mac-gut b { color: var(--danger); }
-.mac-gut, #mac-code { font-family: var(--mono); font-size: 13px; line-height: 18px; }
+.mac-gut, #mac-code { font-family: var(--mono); font-size: var(--fs-body); line-height: 18px; }
 #mac-code { flex: 1; min-width: 0; resize: none; border: 0; outline: none; padding: 6px 8px; background: transparent; color: var(--text); tab-size: 2; white-space: pre; overflow: auto; }
 .mac-help { margin: 0; font-size: var(--fs-caption); }
 .mac-run { gap: 8px; align-items: center; flex-wrap: wrap; }
 .mac-pin { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; min-height: 24px; }
-.mac-when { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.mac-when { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .mac-when legend { float: left; padding: 0; margin-right: 4px; font-size: var(--fs-caption); color: var(--muted); }
 .mac-when label { display: inline-flex; gap: 6px; align-items: center; min-height: 24px; }
 .mac-ev { margin-left: 6px; }
 .mac-why { margin: 0; font-size: var(--fs-caption); }
-.mac-out { flex: 1; min-height: 70px; overflow: auto; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font-family: var(--mono); font-size: 12px; line-height: 17px; }
+.mac-out { flex: 1; min-height: 70px; overflow: auto; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-l); font-family: var(--mono); font-size: var(--fs-caption); line-height: 17px; }
 .mac-l { white-space: pre-wrap; overflow-wrap: anywhere; }
 .mac-l.warn { color: var(--warn-text); }
 .mac-l.error { color: var(--danger); }
@@ -52,10 +52,10 @@ dialog.plg { width: min(560px, calc(100vw - 32px)); }
 .plg-facts dd { margin: 0; overflow-wrap: anywhere; }
 .plg-desc { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .plg-cmds { margin: 0; padding-left: 20px; }
-.plg-note { margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--accent-soft); }
-.plg-trustnote { margin: 0; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--warn-text); color: var(--text); }
+.plg-note { margin: 0; padding: 6px 8px; border-radius: var(--r-m); background: var(--accent-soft); }
+.plg-trustnote { margin: 0; padding: 6px 8px; border-radius: var(--r-m); border: 1px solid var(--warn-text); color: var(--text); }
 .plg-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.plg-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+.plg-item { border: 1px solid var(--line); border-radius: var(--r-l); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
 .plg-item.off { opacity: 0.75; }
 .plg-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .plg-top .chk { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; }
@@ -70,7 +70,7 @@ dialog.plg { width: min(560px, calc(100vw - 32px)); }
 .plg-undo { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .plg-undo.bad { color: var(--danger); }
 /* Completion (FR-SC-091): fixed over the dialog, so the editor's rounded box does not clip it. */
-.mac-comp { position: fixed; z-index: 10; margin: 0; padding: 2px 0; list-style: none; max-height: 220px; min-width: 260px; max-width: min(560px, 90vw); overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 18px rgb(0 0 0 / 25%); font-family: var(--mono); font-size: 13px; line-height: 20px; }
+.mac-comp { position: fixed; z-index: 10; margin: 0; padding: 2px 0; list-style: none; max-height: 220px; min-width: 260px; max-width: min(560px, 90vw); overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-m); box-shadow: 0 6px 18px rgb(0 0 0 / 25%); font-family: var(--mono); font-size: var(--fs-body); line-height: 20px; }
 .mac-comp li { padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .mac-comp li span { color: var(--muted); }
 .mac-comp li[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-text); outline: 1px solid var(--accent); outline-offset: -1px; }
@@ -91,8 +91,8 @@ dialog.mac-ask { width: min(440px, calc(100vw - 32px)); }
 .mac-askfile { gap: 8px; align-items: center; }
 .mac-askfile [data-v=fname] { overflow-wrap: anywhere; }
 .mac-askbad { margin: 6px 0 0; color: var(--danger); font-size: var(--fs-caption); }
-.mac-askfoot { margin-top: 14px; gap: 8px; }
+.mac-askfoot { margin-top: 12px; gap: 8px; }
 .mac-pick { position: fixed; left: 50%; top: 96px; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  max-width: calc(100vw - 32px); padding: 8px 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--accent); box-shadow: var(--shadow, 0 4px 16px rgba(0, 0, 0, 0.2)); }
+  max-width: calc(100vw - 32px); padding: 8px 12px; border-radius: var(--r-l); background: var(--panel); border: 1px solid var(--accent); box-shadow: var(--shadow, 0 4px 16px rgba(0, 0, 0, 0.2)); }
 .mac-pickq { margin: 0; max-width: 520px; overflow-wrap: anywhere; }
 .mac-pickn { font-variant-numeric: tabular-nums; font-weight: 600; }

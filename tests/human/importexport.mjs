@@ -71,8 +71,7 @@ const close = async pg => {
     if (!n && !(await pg.evaluate(() => window.__sv.viewer.parts.length))) break;
     await pg.keyboard.press("Escape");
     // over a drawing the File menu is the drawing bar's
-    if (await pg.evaluate(() => document.getElementById("app").classList.contains("drawing"))) await pg.click('#drw [data-a="file"]');
-    else await pg.click("#file-btn");
+    await pg.click("#file-btn");
     await pg.click('#file-menu [data-f="close-all"]');
     await pg.waitForTimeout(600);
     if (await pg.isVisible("dialog[open] [data-choose]")) await pg.click("dialog[open] [data-choose]:last-child");
