@@ -6,7 +6,7 @@
 // kernel worker and shows the returned body with the viewer's own pipeline, so
 // the measuring tools work on modelled parts unchanged.
 import { canJoin } from "./joined";
-import { icon, iconSet, same } from "../icons";
+import { chev, icon, iconSet, same } from "../icons";
 import { menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
 import { tApp } from "../desktop";
@@ -4779,7 +4779,7 @@ export class ModelController {
     const p = f.profile ?? "";
     const opts = ([["", t("Circular")], ["conic", t("Conic")], ["curvature", t("Curvature continuous")]] as const)
       .map(([v, l]) => `<option value="${v}"${p === v ? " selected" : ""}>${esc(l)}</option>`).join("");
-    let html = `<label class="pm-field pm-col"><span>${esc(t("Cross section"))}</span><select data-k="fprofile">${opts}</select></label>`;
+    let html = `<label class="pm-field"><span>${esc(t("Cross section"))}</span><select data-k="fprofile">${opts}</select></label>`;
     if (p === "conic") html += `<label class="pm-field"><span>${esc(t("Rho"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-rho="1" value="${esc(trimNum(f.rho ?? 0.5, 4))}" aria-describedby="mc-rhobad mc-rhohelp" spellcheck="false" /></span></label>`
       + `<p class="pm-help pm-warn" role="alert" id="mc-rhobad" data-v="rhobad" hidden></p>`
       + `<p class="pm-help muted" id="mc-rhohelp">${esc(t("Rho from 0.05 to 0.95: smaller is flatter, larger runs closer to the corner; 0.41 is about a circle."))}</p>`;
@@ -8607,10 +8607,10 @@ export class ModelController {
     const canUndo = sk ? this.store.canUndo : inCmd ? this.draftCan(-1) : !busy && this.store.canUndo, canRedo = sk ? this.store.canRedo : inCmd ? this.draftCan(1) : !busy && this.store.canRedo;
     const whyNot = (redo: boolean) => busy && !inCmd ? t("Finish or cancel the command first.") : inCmd ? t(redo ? "Nothing to redo in this command." : "Nothing to undo in this command.") : t(redo ? "Nothing to redo." : "Nothing to undo.");
     q.innerHTML = (sk ? "" : btn("filter", t("Filter"), t("Selection filter: faces, edges, vertices (F5)"), !!document.getElementById("mc-filter") || !(SEL_FILTER.faces && SEL_FILTER.edges && SEL_FILTER.vertices)) + `<div class="mc-sep"></div>`)
-      + `<span class="mc-fly">${btn("undo", t("Undo"), inCmd ? t("Undo in this command (Ctrl+Z)") : this.undoTip(), false, !canUndo, whyNot(false))}${sk ? "" : `<button class="mc-caret" data-fly="undo" aria-haspopup="menu" title="${esc(t("Undo list"))}" aria-label="${esc(t("Undo list"))}"${busy || !(this.store.canUndo || this.store.canRedo) ? " disabled" : ""}>▾</button>`}</span>`
+      + `<span class="mc-fly">${btn("undo", t("Undo"), inCmd ? t("Undo in this command (Ctrl+Z)") : this.undoTip(), false, !canUndo, whyNot(false))}${sk ? "" : `<button class="mc-caret" data-fly="undo" aria-haspopup="menu" title="${esc(t("Undo list"))}" aria-label="${esc(t("Undo list"))}"${busy || !(this.store.canUndo || this.store.canRedo) ? " disabled" : ""}>${chev("down")}</button>`}</span>`
       + btn("redo", t("Redo"), inCmd ? t("Redo in this command (Ctrl+Y)") : this.undoTip(true), false, !canRedo, whyNot(true))
       + (sk && m.kind === "sketch" ? this.quickSnapButton(m.editor) + this.sketchToggles(m.editor) : "")
-      + (sk ? "" : `<div class="mc-sep"></div><span class="mc-fly">${btn("save", t("Save"), t("Save the part as .mcadprt (Ctrl+S)"))}<button class="mc-caret" data-fly="save" aria-haspopup="menu" title="${esc(t("More save options"))}" aria-label="${esc(t("More save options"))}">▾</button></span>` + btn("step", t("STEP"), t("Export the body as STEP")))
+      + (sk ? "" : `<div class="mc-sep"></div><span class="mc-fly">${btn("save", t("Save"), t("Save the part as .mcadprt (Ctrl+S)"))}<button class="mc-caret" data-fly="save" aria-haspopup="menu" title="${esc(t("More save options"))}" aria-label="${esc(t("More save options"))}">${chev("down")}</button></span>` + btn("step", t("STEP"), t("Export the body as STEP")))
       + (sk ? "" : this.macroButtons(busy));
     q.querySelectorAll<HTMLButtonElement>("[data-c]").forEach(b => b.addEventListener("click", () => this.command(b.dataset.c!)));
     q.querySelector<HTMLElement>('[data-fly="undo"]')?.addEventListener("click", e => this.historyMenu(e.currentTarget as HTMLElement));
@@ -8640,7 +8640,7 @@ export class ModelController {
   private quickSnapButton(ed: SketchEditor): string {
     const on = ed.quickSnap ? SNAP_KINDS.find(k => k[0] === ed.quickSnap)![1] : null;
     const title = t("Quick snaps: pick one snap type for the next point");
-    return `<div class="mc-sep"></div><button class="mc-b mc-qsnap${on ? " on" : ""}" data-fly="qsnap" aria-haspopup="menu" title="${esc(title)}"${on ? ' aria-pressed="true"' : ""}><span class="mc-i" aria-hidden="true">${icon("quickSnap")}</span><span class="mc-l">${esc(on ? t(on) : t("Quick snaps"))} ▾</span></button>`;
+    return `<div class="mc-sep"></div><button class="mc-b mc-qsnap${on ? " on" : ""}" data-fly="qsnap" aria-haspopup="menu" title="${esc(title)}"${on ? ' aria-pressed="true"' : ""}><span class="mc-i" aria-hidden="true">${icon("quickSnap")}</span><span class="mc-l">${esc(on ? t(on) : t("Quick snaps"))} ${chev("down")}</span></button>`;
   }
 
   /** Grid, snap to grid and automatic relations toggles in the quick access bar while sketching (FR-UI-055). */
@@ -8722,7 +8722,7 @@ export class ModelController {
     const h = fly.querySelector<HTMLElement>("[data-a=fly]")!;
     h.setAttribute("aria-expanded", String(!this.flyClosed));
     h.title = this.flyClosed ? t("Show the feature tree") : t("Fold the feature tree");
-    fly.querySelector(".mc-treefly-tw")!.textContent = this.flyClosed ? "▸" : "▾";
+    fly.querySelector(".mc-treefly-tw")!.innerHTML = chev(this.flyClosed ? "right" : "down");
     fly.querySelector(".mc-treefly-n")!.textContent = this.doc.name;
     fly.classList.toggle("closed", this.flyClosed);
     tree.hidden = this.flyClosed;
@@ -8795,15 +8795,15 @@ export class ModelController {
         const cur = g.includes(tool) ? tool : (this.flyLast.get(g[0]) as SkTool | undefined) ?? g[0];
         const [id, l, ti] = info.get(cur)!;
         if (g.length === 1) return btn(`sk:${id}`, l, ti, tool === id);
-        return `<span class="mc-fly">${btn(`sk:${id}`, l, ti, tool === id)}<button class="mc-caret" data-fly="${g[0]}" aria-haspopup="menu" title="${esc(t("More tools like this"))}" aria-label="${esc(t("More tools like this"))}: ${esc(l)}">▾</button></span>`;
+        return `<span class="mc-fly">${btn(`sk:${id}`, l, ti, tool === id)}<button class="mc-caret" data-fly="${g[0]}" aria-haspopup="menu" title="${esc(t("More tools like this"))}" aria-label="${esc(t("More tools like this"))}: ${esc(l)}">${chev("down")}</button></span>`;
       }).join("")}</div>`
         + `<div class="mc-sep"></div><div class="mc-g">${btn("cons", t("Construction"), t("Construction geometry (Q): turns the selected curves into dashed construction lines or back; with nothing selected, the curves you draw next are construction lines"), m.editor.forCons)}`
         // What changes or brings in curves: three named menus (the first two show the command used last).
         + (["skmirror", "skmove"] as const).map(key => {
           const on = key === "skmirror" && !!m.editor.dynMirror, cur = on ? "skdynmirror" : this.flyLast.get(key) ?? key, [l, ti] = this.skCmd(cur);
-          return `<span class="mc-fly">${btn(cur, l, ti, on)}<button class="mc-caret" data-fly="${key}" aria-haspopup="menu" title="${esc(t("More tools like this"))}" aria-label="${esc(t("More tools like this"))}: ${esc(l)}">▾</button></span>`;
+          return `<span class="mc-fly">${btn(cur, l, ti, on)}<button class="mc-caret" data-fly="${key}" aria-haspopup="menu" title="${esc(t("More tools like this"))}" aria-label="${esc(t("More tools like this"))}: ${esc(l)}">${chev("down")}</button></span>`;
         }).join("")
-        + `<button class="mc-b" data-fly="skins" aria-haspopup="menu" title="${esc(t("Insert a drawing, a picture or a block into the sketch"))}"><span class="mc-i" aria-hidden="true">${ICON_SVG.skpic}</span><span class="mc-l">${esc(t("Insert"))} <span class="mc-v" aria-hidden="true">▾</span></span></button>`
+        + `<button class="mc-b" data-fly="skins" aria-haspopup="menu" title="${esc(t("Insert a drawing, a picture or a block into the sketch"))}"><span class="mc-i" aria-hidden="true">${ICON_SVG.skpic}</span><span class="mc-l">${esc(t("Insert"))} ${chev("down")}</span></button>`
         + `${btn("sksec", ...this.skCmd("sksec"), this.skSection)}</div>`
         + `<div class="mc-sep"></div><div class="mc-g mc-keepg" role="group" aria-label="${esc(t("Features from this sketch"))}">${(["extrude", "cut", "revolve"] as const).map(id => { const [l, ti] = this.cmdInfo(id); return btn(id, l, ti); }).join("")}</div>`
         + `<div class="mc-sep"></div><div class="mc-g mc-keepg">${btn("exit", t("Exit sketch"), t("Exit sketch (Enter)"))}</div>`;
@@ -8815,7 +8815,7 @@ export class ModelController {
         const ids = CM_FLY[key];
         const cur = ids.find(id => id === open) ?? ids.find(id => id === this.flyLast.get(key)) ?? ids[0];
         const [l, ti] = this.cmdInfo(cur);
-        return `<span class="mc-fly">${btn(cur, l, ti, open === cur)}<button class="mc-caret" data-fly="${key}" aria-haspopup="menu" title="${esc(t("More tools like this"))}" aria-label="${esc(t("More tools like this"))}: ${esc(l)}">▾</button></span>`;
+        return `<span class="mc-fly">${btn(cur, l, ti, open === cur)}<button class="mc-caret" data-fly="${key}" aria-haspopup="menu" title="${esc(t("More tools like this"))}" aria-label="${esc(t("More tools like this"))}: ${esc(l)}">${chev("down")}</button></span>`;
       };
       const group = (label: string, inner: string) => `<div class="mc-g" role="group" aria-label="${esc(label)}">${inner}</div>`;
       const sep = `<div class="mc-sep"></div>`;
@@ -9425,7 +9425,7 @@ export class ModelController {
     if (!items.length) { el.innerHTML = ""; this.wrongOpen = false; return; }
     const head = [nBad ? t("{n} feature with errors|{n} features with errors", { n: nBad }) : "", nWarn ? t("{n} warning|{n} warnings", { n: nWarn }) : ""].filter(Boolean).join(", ");
     el.className = `pm-err pad mc-wrong${nBad ? "" : " warn"}`;
-    el.innerHTML = `<button type="button" class="mc-wrong-h" aria-expanded="${this.wrongOpen}">${esc(head)} · ${esc(t("What's wrong"))} ${this.wrongOpen ? "▴" : "▾"}</button>`
+    el.innerHTML = `<button type="button" class="mc-wrong-h" aria-expanded="${this.wrongOpen}">${esc(head)} · ${esc(t("What's wrong"))} ${chev(this.wrongOpen ? "up" : "down")}</button>`
       + (this.wrongOpen ? `<ul class="mc-wrong-l">${items.map(({ s, f }) => `<li><button type="button" data-wid="${esc(f!.id)}" class="${s.ok ? "warn" : "bad"}" title="${esc(t("Click to select, double-click to edit"))}"><b>${esc(featureLabel(f!.name))}</b>: ${esc(statusText(s))}</button></li>`).join("")}</ul>`
         + (this.host.explain ? `<button type="button" class="btn small mc-wrong-x" data-a="wexplain">${esc(t("Explain with Assistant"))}</button>` : "") : "");
     el.querySelector(".mc-wrong-h")!.addEventListener("click", () => { this.wrongOpen = !this.wrongOpen; this.renderWhatsWrong(this.last?.statuses ?? []); });
@@ -9494,7 +9494,7 @@ export class ModelController {
       const ext = xm ? `<span class="ft-ext" title="${esc(xm[1])}" role="img" aria-label="${esc(xm[1])}" translate="no">${xm[0]}</span>` : "";
       // A feature with an absorbed sketch folds it away (FR-HIS-013).
       const kidsOf = [...absorbed.values()].includes(i), open = !this.closedFeats.has(f.id);
-      const twist = kidsOf ? `<button class="icon ft-twist" tabindex="-1" data-a="twist" aria-expanded="${open}" title="${esc(open ? t("Collapse") : t("Expand"))}" aria-label="${esc(open ? t("Collapse") : t("Expand"))}">${open ? "▾" : "▸"}</button>` : "";
+      const twist = kidsOf ? `<button class="icon ft-twist" tabindex="-1" data-a="twist" aria-expanded="${open}" title="${esc(open ? t("Collapse") : t("Expand"))}" aria-label="${esc(open ? t("Collapse") : t("Expand"))}">${chev(open ? "down" : "right")}</button>` : "";
       return row(f.id, glyph, featureLabel(f.name), runMark + ext + relMark + note + ice + badge + tools, `${hid ? " hid" : ""}${child ? " child" : ""}${inFolder ? " infolder" : ""}${f.suppressed ? " sup" : ""}${i >= end ? " rolled" : ""}${i < frozen ? " frozen" : ""}${editing ? " editing" : ""}${s && !s.ok ? " bad" : ""}${rel}${kidsOf ? " ft-parentrow" : ""}`, ` data-i="${i}"${f.comment ? ` title="${esc(`${featureLabel(f.name)}\n${f.comment}`)}"` : ""} draggable="${m.kind === "none" && i >= frozen}"${kidsOf ? ` aria-expanded="${open}"` : ""}`).replace('<span class="ft-ico"', `${twist}<span class="ft-ico"`);
     };
     // Folders (FR-HIS-009): a folder row comes before its first member; closed folders hide their members.
@@ -9514,7 +9514,7 @@ export class ModelController {
       if (g && !shownFolder.has(g.id)) {
         shownFolder.add(g.id);
         const open = !this.closedFolders.has(g.id);
-        html += row(`folder:${g.id}`, open ? "▾" : "▸", g.name, `<span class="muted ft-count">${g.ids.length}</span>`, " ft-folder", ` aria-expanded="${open}"`);
+        html += row(`folder:${g.id}`, chev(open ? "down" : "right"), g.name, `<span class="muted ft-count">${g.ids.length}</span>`, " ft-folder", ` aria-expanded="${open}"`);
       }
       if (g && this.closedFolders.has(g.id)) return;
       html += featRow(f, i, false);
@@ -9968,7 +9968,7 @@ export class ModelController {
     const list = this.last?.bodies ?? [];
     if (!list.length) return "";
     const open = !this.closedFolders.has("bodies");
-    let html = row("folder:bodies", open ? "▾" : "▸", t("Solid Bodies ({n})", { n: list.length }), "", " ft-bodies", ` aria-expanded="${open}"`);
+    let html = row("folder:bodies", chev(open ? "down" : "right"), t("Solid Bodies ({n})", { n: list.length }), "", " ft-bodies", ` aria-expanded="${open}"`);
     if (!open) return html;
     const st = this.doc.bodies ?? {};
     const hex = (c?: V3) => "#" + (c ?? this.doc.color ?? materialTone(this.doc.material) ?? DEFAULT_COLOR).map(x => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, "0")).join("");

@@ -15,6 +15,7 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import { holeBlock, holeBlockVolume, ballRod, ballRodVolume } from "./fixtures/mesh/holeBlock.mjs";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 import { extname, join, resolve, sep } from "node:path";
+import { readdirSync } from "node:fs";
 import { chromium } from "playwright";
 import { createRequire } from "node:module";
 // A Simulation bar command, through its group's ▾ menu when it sits there.
@@ -984,7 +985,7 @@ try {
   check(pcb.hiddenHit === null && pcb.shownHit && near3(pcb.afterMove, 2.54) && pcb.afterDelete === 3, "pcb: hidden layers are not picked; reorder and delete keep the list consistent");
   check(pcb.svg.every(Boolean) && pcb.csv === 5, `pcb: SVG (with clear-polarity mask and labels) and CSV export (${pcb.svg}, ${pcb.csv} lines)`);
   check(pcb.pixel[0] > 150 && pcb.pixel[1] > 100 && pcb.pixel[2] < 120, `pcb: copper pad drawn in copper colour (${pcb.pixel})`);
-  check(pcb.ui.layersListed === 4 && pcb.ui.list === 3 && /Board30\.000 × 20\.000 mm/.test(pcb.ui.stats), `pcb: layer panel, measurement list and board size (${pcb.ui.stats})`);
+  check(pcb.ui.layersListed === 4 && pcb.ui.list === 3 && /Size30\.000 × 20\.000 mm/.test(pcb.ui.stats), `pcb: layer panel, measurement list and board size (${pcb.ui.stats})`);
 
   check(pcb.panel.visible && pcb.panel.sliders === 0 && !pcb.panel.addBtn, `pcb: all layers shown, panel has only show/hide and colour (${JSON.stringify(pcb.panel)})`);
 
@@ -1280,7 +1281,7 @@ try {
       layer: document.querySelector("#g-layers .g-name b")?.textContent, stats: document.querySelector("#g-stats .k")?.textContent, doc: document.querySelector("#doc-status").getAttribute("aria-label"),
     }));
     check(en.lang === "en" && en.btn === "EN" && en.open === "File" && tip1.shown && /Tip/.test(tip1.text) && tip1.btns === 2, `i18n: English by default, first-use tip on the first board (${JSON.stringify([en, tip1.text.slice(0, 30)])})`);
-    check(ru.lang === "ru" && ru.btn === "RU" && ru.label.startsWith("RU") && ru.open === "Файл" && ru.layers === "Слои" && ru.tool.trim() === "Умное" && /Медь|Контур|Сверловка|Маска|Шелкография/.test(ru.layer) && ru.stats === "Плата" && /Состояние/.test(ru.doc),
+    check(ru.lang === "ru" && ru.btn === "RU" && ru.label.startsWith("RU") && ru.open === "Файл" && ru.layers === "Слои" && ru.tool.trim() === "Умное" && /Медь|Контур|Сверловка|Маска|Шелкография/.test(ru.layer) && ru.stats === "Размер" && /Состояние/.test(ru.doc),
       `i18n: RU switches header, panels, layer names and stats at once (${JSON.stringify(ru)})`);
     // Results and the empty measurement list in Russian, then a scan for anything left in English.
     await pg.evaluate(() => {
@@ -6432,7 +6433,7 @@ try {
       await dp2.waitForFunction(() => !document.querySelector("#drw").hidden && window.__sv.drw.doc()?.sheets[0].views.length === 5, null, { timeout: 60000 });
       const picker = await dp2.evaluate(() => !!document.querySelector("#drw-pick-dlg[open]"));
       const t3 = await tabs();
-      await dp2.click('#drw [data-a="file"]');
+      await dp2.click("#file-btn");
       await dp2.waitForFunction(() => !document.querySelector("#file-menu").hidden);
       const over = await dp2.evaluate(() => !!document.querySelector('#file-menu [data-f="open-drawing"]'));
       await dp2.keyboard.press("Escape");
@@ -24715,7 +24716,7 @@ return res.maxDisplacement;`);
     await dp.waitForFunction(() => window.__sv);
     const look = () => dp.evaluate(() => {
       const box = s => { const r = document.querySelector(s).getBoundingClientRect(); return r.width ? r : null; };
-      const foot = box(".cm-foot"), ids = ["#nav-toggle", "#display-btn", "#ai-btn", "#panel-toggle"];
+      const foot = box("#cm .cm-foot"), ids = ["#nav-toggle", "#display-btn", "#ai-btn", "#panel-toggle"];
       return { header: !!box(".topbar"), top: Math.round(box("#viewport").top), row: !!foot && ids.every(s => { const r = box(s); return !!r && r.top >= foot.top - 1 && r.bottom <= foot.bottom + 1; }), styles: !!document.querySelector("#hud:not([hidden]) > [data-hud=\"style\"]") };
     });
     const start = await look();
@@ -24832,6 +24833,56 @@ return res.maxDisplacement;`);
     check(over, "calm view 1.1043: a right-click menu lies over the messages at the bottom right");
     check(strip.w === 40 && strip.tabs >= 5 && !strip.page && gone === "" && dim === 3 && /^Click edges/.test(fil.step) && fil.over <= 1 && !fil.tip && filStd === "" && drStd.split(",").length === 3 && !errs.length,
       `calm view 1.1043: the right panel is a strip, planes leave a part with a body and come back for a command that takes one, Fillet says what to click once (${JSON.stringify({ strip, gone, dim, fil, filStd, drStd, errs })})`);
+    await ctx.close();
+  }
+
+  // ---------- one frame 1.1046: folding groups, the header over a drawing, the board's command bar, sheets on a phone ----------
+  if (inShard(6)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const fp = await ctx.newPage();
+    const errs = [];
+    fp.on("pageerror", e => errs.push(e.message));
+    await fp.goto(`${origin}/index.html?debug`);
+    await fp.waitForFunction(() => window.__sv);
+    await fp.evaluate(() => void window.__sv.modeller.newPart("Frame"));
+    await fp.waitForFunction(() => window.__sv.modeller.store, null, { timeout: 60000 });
+    await fp.evaluate(() => window.__sv.modeller.store.change("Block", d => d.features.push(
+      { id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, ents: [{ id: "a", t: "point", x: 0, y: 0 }, { id: "b", t: "point", x: 40, y: 0 }, { id: "c", t: "point", x: 40, y: 30 }, { id: "d", t: "point", x: 0, y: 30 }, { id: "l1", t: "line", a: "a", b: "b" }, { id: "l2", t: "line", a: "b", b: "c" }, { id: "l3", t: "line", a: "c", b: "d" }, { id: "l4", t: "line", a: "d", b: "a" }], rels: [], dims: [] },
+      { id: "e1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", depth: { v: 10 }, end: "blind" })));
+    await fp.waitForFunction(() => window.__sv.modeller.last?.faceNames.length === 6, null, { timeout: 60000 });
+    await fp.click("#cm-t-features");
+    await fp.click('#mc-tools [data-c="fillet"]');
+    const folded = () => fp.$$eval("#mc-pm .pm-group", g => g.filter(x => x.classList.contains("folded")).map(x => x.querySelector("legend").textContent));
+    await fp.click('#mc-pm .pm-fold:has-text("Setback parameters")');
+    await fp.selectOption('#mc-pm select[data-k="fprofile"]', "conic");
+    await fp.waitForTimeout(400);
+    const f1 = await folded();
+    await fp.click("#mc-pm .pm-cancel");
+    // On a phone: no open panel, a command brings its own up and takes it away, Properties slides up from the bottom bar.
+    await fp.setViewportSize({ width: 390, height: 844 });
+    await fp.waitForTimeout(400);
+    const open = () => fp.evaluate(() => ["#tree-panel", "#right"].filter(x => document.querySelector(x).offsetHeight > 0).join());
+    const ph = { start: await open(), wide: await fp.evaluate(() => document.documentElement.scrollWidth - innerWidth) };
+    await fp.click('#mc-tools [data-c="fillet"]'); await fp.waitForSelector("#mc-pm .pm-ok"); await fp.waitForTimeout(200); ph.cmd = await open();
+    await fp.click("#mc-pm .pm-cancel"); await fp.waitForTimeout(200); ph.after = await open();
+    await fp.click('#m-nav [data-msheet="right"]'); await fp.waitForTimeout(200); ph.props = await open();
+    await fp.click('#m-nav [data-msheet=""]');
+    await fp.click("#cm-tabs button.on"); ph.tabs = await fp.$$eval("#cm-tabs button", b => b.filter(x => x.offsetHeight).length); await fp.keyboard.press("Escape");
+    check(f1.join() === "Setback parameters" && ph.wide <= 0 && ph.start === "" && ph.cmd === "#tree-panel" && ph.after === "" && ph.props === "#right" && ph.tabs >= 6,
+      `one frame 1.1046: a group folds and stays folded; on a phone panels are sheets, a command brings its own, the tab name opens the tabs (${JSON.stringify({ f1, ph })})`);
+    await fp.setViewportSize({ width: 1440, height: 900 });
+    await fp.click("#new-more"); await fp.click("#new-drawing");
+    await fp.waitForFunction(() => window.__sv.drw.loaded(), null, { timeout: 120000 });
+    const head = await fp.evaluate(() => ({ name: document.querySelector("#doc-name").textContent, file: document.elementFromPoint(...(r => [r.x + r.width / 2, r.y + r.height / 2])(document.querySelector("#file-btn").getBoundingClientRect()))?.closest("#file-btn") != null, top: Math.round(document.querySelector("#drw").getBoundingClientRect().top) }));
+    await fp.click("#nav-toggle"); const side = await fp.$eval("#drw .drw-side", e => e.offsetWidth); await fp.click("#nav-toggle");
+    await fp.click('#drw [data-a="back"]'); await fp.waitForFunction(() => !document.querySelector("#app").classList.contains("drawing"));
+    const back = await fp.$eval("#doc-name", e => e.textContent);
+    const pcb = resolve("tests/fixtures/pcb");
+    await fp.setInputFiles("#file-input", readdirSync(pcb).map(f => join(pcb, f)));
+    await fp.waitForSelector("#app.gerber", { timeout: 30000 }); await fp.waitForTimeout(500);
+    const bar = await fp.evaluate(() => { const g = window.__sv.gerber, b = [...document.querySelectorAll("#g-cm .cm-pane button")].filter(x => x.offsetWidth); return { n: b.length, pics: b.every(x => x.querySelector("svg.i3") && x.textContent.trim()), fits: g.toScreen(0, 0)[0] > 0 && g.toScreen(30, 0)[0] < document.querySelector("#g-canvas").clientWidth }; });
+    check(/\.mcaddrw/.test(head.name) && head.file && head.top === 46 && side === 0 && /Frame|\.mcadprt/.test(back) && !/mcaddrw/.test(back) && bar.n === 12 && bar.pics && bar.fits && !errs.length,
+      `one frame 1.1046: the header names the drawing and folds its panel, Model brings the part's name back, a board has its command bar and fits (${JSON.stringify({ head, side, back, bar, errs })})`);
     await ctx.close();
   }
 

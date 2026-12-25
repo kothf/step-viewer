@@ -3,7 +3,8 @@
 // lines as a live preview, then projected views come off it as the cursor moves
 // around (Esc or ✓ ends); views drag on the sheet and projected ones stay lined up
 // with their parent. Lines come from the drawing worker (exact HLR).
-import { icon, iconSet } from "../icons";
+import { foldGroups } from "../foldGroups";
+import { chev, icon, iconSet } from "../icons";
 import { seamed, settleDrawing } from "../model/joined";
 import { MI, menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
@@ -71,10 +72,8 @@ export interface DrawingHost {
    * (checked out); returns the tie, or null when the model is not in a vault.
    */
   intoVault?(name: string, bytes: Uint8Array, source: DrawingDoc["source"]): Promise<VaultTie | null>;
-  /** The File menu under the drawing's File button. */
-  fileMenu?(btn: HTMLElement): void;
-  /** Opens Help at the page for what the drawing window is doing (F1). */
-  help?(): void;
+  /** The name, the vault chip or the unsaved mark changed: the header shows them. */
+  titled?(): void;
   occtBase: string;
   /** The model open now (a part, or the STEP of the open file), or null. */
   currentModel(): Promise<DrawingModel | null>;
@@ -256,7 +255,7 @@ const BAR_LAYOUT: (string | BarMenu)[] = [
 ];
 /** A command bar button: icon over its label, like the 3D command bar's `.mc-b`; `title` feeds the rich tooltip. */
 const cmdButton = (attrs: string, icon: string, label: string, tip: string, menu = false) =>
-  `<button class="drw-cb" ${attrs}${menu ? ' aria-haspopup="menu" aria-expanded="false"' : ""} title="${esc(t(tip))}">${icon}<span class="mc-l">${menu ? `<span>${esc(t(label))}</span> ▾` : esc(t(label))}</span></button>`;
+  `<button class="drw-cb" ${attrs}${menu ? ' aria-haspopup="menu" aria-expanded="false"' : ""} title="${esc(t(tip))}">${icon}<span class="mc-l">${menu ? `<span>${esc(t(label))}</span> ${chev("down")}` : esc(t(label))}</span></button>`;
 /** An annotation tool as an icon menu row under a ▾ of the Annotation tab. */
 const annotButton = ([k, label]: [string, string, string]) =>
   `<button role="menuitem" ${k === "dim" ? 'data-a="dim"' : `data-an="${k}"`}>${AICON[k]}<span>${esc(t(label))}</span></button>`;
@@ -778,6 +777,8 @@ export class DrawingWorkspace {
 
   show() {
     if (!this.store) return;
+    // on a phone the sheet comes first: the side panel waits behind the header's panel button
+    if (this.el.hidden) this.el.classList.toggle("no-side", innerWidth <= 900);
     this.el.hidden = false;
     document.getElementById("app")!.classList.add("drawing");
     this.host.onToggle?.(true);
@@ -787,6 +788,16 @@ export class DrawingWorkspace {
     this.partChanged();
     requestAnimationFrame(() => this.svg?.focus({ preventScroll: true }));
   }
+
+  /** What the program's header shows for the drawing: its name with the unsaved mark. */
+  get headName() { return this.store ? `${this.fileName || `${this.doc.name}${DRAWING_EXT}`}${this.store.dirty ? " •" : ""}` : ""; }
+
+  /** A header command (File, New, Vault) is about to run: the drawing's own command and menus end first. */
+  settle() { this.cancelMode(); this.closeMenus(); }
+
+  /** Folds or shows the side panel (the header's panel button, Ctrl+[). */
+  get sideShown() { return !this.el.classList.contains("no-side"); }
+  toggleSide(): boolean { return !this.el.classList.toggle("no-side"); }
 
   /** Model: back to the 3D document under the drawing; a drawing opened by itself opens the model it carries. */
   private async backToModel() {
@@ -841,31 +852,6 @@ export class DrawingWorkspace {
 
   private build() {
     this.el.innerHTML = `
-      <div class="drw-top">
-        <button class="btn small" data-a="back" title="${esc(t("Back to the 3D model"))}">${ICON.back}<span>${esc(t("Model"))}</span></button>
-        ${this.host.fileMenu ? `<button class="btn small drw-file" data-a="file" aria-haspopup="menu" aria-expanded="false" aria-controls="file-menu" title="${esc(t("File: new, open, save, Pack and Go, export, print, recent documents"))}"><span>${esc(t("File"))}</span> ▾</button>` : ""}
-        <span class="drw-name" translate="no"></span><span class="drw-vault doc-vault" translate="no" hidden></span>
-        <div class="drw-right" role="toolbar" aria-label="${esc(t("Edit and file"))}">
-          <button class="icon" data-a="undo" aria-label="${esc(t("Undo (Ctrl+Z)"))}" title="${esc(t("Undo (Ctrl+Z)"))}">${ICON.undo}</button>
-          <button class="icon" data-a="redo" aria-label="${esc(t("Redo (Ctrl+Y)"))}" title="${esc(t("Redo (Ctrl+Y)"))}">${ICON.redo}</button>
-          <button class="icon" data-a="fit" aria-label="${esc(t("Fit the sheet (F)"))}" title="${esc(t("Fit the sheet (F)"))}">${ICON.fit}</button>
-          <span class="drw-sep"></span>
-          <button class="btn small" data-a="save" title="${esc(t("Save the drawing (Ctrl+S)"))}">${ICON.save}<span>${esc(t("Save"))}</span></button>
-          <div class="drw-dd"><button class="btn small" data-a="export" aria-haspopup="menu" aria-expanded="false" title="${esc(t("PDF, SVG, DXF, DWG, PNG or print"))}">${ICON.exp}<span>${esc(t("Export"))}</span> ▾</button>
-            <div class="drw-menu right" role="menu" hidden>
-              <button role="menuitem" data-x="pdf">${MI.export}<span>${esc(t("PDF (all sheets)"))}</span></button>
-              <button role="menuitem" data-x="pdf1">${MI.export}<span>${esc(t("PDF (this sheet)"))}</span></button>
-              <button role="menuitem" data-x="svg">${MI.export}<span>${esc(t("SVG (this sheet)"))}</span></button>
-              <button role="menuitem" data-x="dxf">${MI.export}<span>${esc(t("DXF (this sheet)"))}</span></button>
-              <button role="menuitem" data-x="dxf2000">${MI.export}<span>${esc(t("DXF 2000 (this sheet)"))}</span></button>
-              <button role="menuitem" data-x="dwg">${MI.export}<span>${esc(t("DWG (this sheet)"))}</span></button>
-              <button role="menuitem" data-x="dwgall">${MI.export}<span>${esc(t("DWG (all sheets)"))}</span></button>
-              <button role="menuitem" data-x="png">${MI.export}<span>${esc(t("PNG 300 dpi (this sheet)"))}</span></button>
-              <button role="menuitem" data-x="print">${MI.print}<span>${esc(t("Print… (Ctrl+P)"))}</span></button>
-            </div></div>
-          ${this.host.help ? `<button class="icon" data-a="help" aria-haspopup="dialog" aria-label="${esc(t("Help: features, measuring and shortcuts (F1)"))}" title="${esc(t("Help: features, measuring and shortcuts (F1)"))}">${icon("help")}</button>` : ""}
-        </div>
-      </div>
       <div class="drw-cmds" role="toolbar" aria-label="${esc(t("Drawing commands"))}">
         <div class="drw-cg" role="group" data-cpane="layout" aria-label="${esc(t("View Layout"))}">
           ${cmdButton('data-a="std3"', ICON.std3, "Standard 3 views", "Standard 3 views: front, top and side, lined up")}
@@ -921,7 +907,31 @@ export class DrawingWorkspace {
       </div>
       <div class="drw-cfoot"><div class="cm-tabs drw-ctabs" role="tablist" aria-label="${esc(t("Command tabs"))}">
         ${CMD_TABS.map(([k, label], i) => `<button role="tab" data-ctab="${k}" aria-selected="${i ? "false" : "true"}"${i ? ' tabindex="-1"' : ' class="on"'}>${esc(t(label))}</button>`).join("")}
-      </div></div>
+      </div>
+      <div class="drw-top">
+        <button class="btn small" data-a="back" title="${esc(t("Back to the 3D model"))}">${ICON.back}<span>${esc(t("Model"))}</span></button>
+        <span class="drw-name" translate="no"></span><span class="drw-vault doc-vault" translate="no" hidden></span>
+        <div class="drw-right" role="toolbar" aria-label="${esc(t("Edit and file"))}">
+          <button class="icon" data-a="undo" aria-label="${esc(t("Undo (Ctrl+Z)"))}" title="${esc(t("Undo (Ctrl+Z)"))}">${ICON.undo}</button>
+          <button class="icon" data-a="redo" aria-label="${esc(t("Redo (Ctrl+Y)"))}" title="${esc(t("Redo (Ctrl+Y)"))}">${ICON.redo}</button>
+          <button class="icon" data-a="fit" aria-label="${esc(t("Fit the sheet (F)"))}" title="${esc(t("Fit the sheet (F)"))}">${ICON.fit}</button>
+          <span class="drw-sep"></span>
+          <button class="btn small" data-a="save" title="${esc(t("Save the drawing (Ctrl+S)"))}">${ICON.save}<span>${esc(t("Save"))}</span></button>
+          <div class="drw-dd"><button class="btn small" data-a="export" aria-haspopup="menu" aria-expanded="false" title="${esc(t("PDF, SVG, DXF, DWG, PNG or print"))}">${ICON.exp}<span>${esc(t("Export"))}</span> ${chev("down")}</button>
+            <div class="drw-menu right" role="menu" hidden>
+              <button role="menuitem" data-x="pdf">${MI.export}<span>${esc(t("PDF (all sheets)"))}</span></button>
+              <button role="menuitem" data-x="pdf1">${MI.export}<span>${esc(t("PDF (this sheet)"))}</span></button>
+              <button role="menuitem" data-x="svg">${MI.export}<span>${esc(t("SVG (this sheet)"))}</span></button>
+              <button role="menuitem" data-x="dxf">${MI.export}<span>${esc(t("DXF (this sheet)"))}</span></button>
+              <button role="menuitem" data-x="dxf2000">${MI.export}<span>${esc(t("DXF 2000 (this sheet)"))}</span></button>
+              <button role="menuitem" data-x="dwg">${MI.export}<span>${esc(t("DWG (this sheet)"))}</span></button>
+              <button role="menuitem" data-x="dwgall">${MI.export}<span>${esc(t("DWG (all sheets)"))}</span></button>
+              <button role="menuitem" data-x="png">${MI.export}<span>${esc(t("PNG 300 dpi (this sheet)"))}</span></button>
+              <button role="menuitem" data-x="print">${MI.print}<span>${esc(t("Print… (Ctrl+P)"))}</span></button>
+            </div></div>
+        </div>
+      </div>
+      </div>
       <div class="drw-body">
         <aside class="drw-side" aria-label="${esc(t("Sheets and views"))}">
           <div class="drw-ptabs-row">
@@ -1016,12 +1026,13 @@ export class DrawingWorkspace {
     this.renderTabs();
     this.renderStatus();
     const name = this.el.querySelector(".drw-name")!;
-    name.textContent = `${this.fileName || `${this.doc.name}${DRAWING_EXT}`}${this.store.dirty ? " •" : ""}`;
+    name.textContent = this.headName;
     // A vault file's version, state and check-out sit in a chip of their own (as in the 3D window's header), so the name can be cut without hiding them.
     const chip = this.el.querySelector<HTMLElement>(".drw-vault")!;
     chip.hidden = !this.vault;
     chip.textContent = this.vault?.label ?? "";
     chip.title = this.vault ? this.vault.hint ?? this.vault.label : "";
+    this.host.titled?.();
     this.renderVaultBar();
     const u = this.el.querySelector<HTMLButtonElement>('[data-a="undo"]')!, r = this.el.querySelector<HTMLButtonElement>('[data-a="redo"]')!;
     u.disabled = !this.store.undoLabel; r.disabled = !this.store.redoLabel;
@@ -4106,15 +4117,6 @@ export class DrawingWorkspace {
     try { localStorage.setItem("mc:drwPalFold", fold ? "1" : "0"); } catch { /* storage off */ }
   }
 
-  private foldGroup(b: HTMLElement) {
-    const fs = b.closest("fieldset")!, fold = !fs.classList.contains("folded");
-    fs.classList.toggle("folded", fold);
-    b.setAttribute("aria-expanded", String(!fold));
-    const folded = readFolds();
-    if (fold) folded.add(b.dataset.fold!); else folded.delete(b.dataset.fold!);
-    try { localStorage.setItem("mc:drwFolds", JSON.stringify([...folded])); } catch { /* storage off */ }
-  }
-
   /** What the properties show, as a property panel title: icon, name and kind, and the key its folds are kept under. */
   private pmTitle(): { icon: string; name: string; kind: string; key: string; own: boolean } {
     const sa = this.selA ? this.annot(this.selA) : undefined;
@@ -4138,16 +4140,10 @@ export class DrawingWorkspace {
     head.className = "drw-pm-head";
     head.innerHTML = `<span class="drw-pm-ic">${h.icon}</span><span class="drw-pm-t"><b${h.own ? ' translate="no"' : ""}>${esc(h.name)}</b><small>${esc(h.kind)}</small></span>`
       + (this.selA && this.annot(this.selA) && canPaint(this.annot(this.selA)!) ? `<button class="icon drw-pm-paint${this.painter ? " on" : ""}" data-a="fpaint" aria-pressed="${!!this.painter}" aria-label="${esc(t("Format painter"))}" title="${esc(t("Format painter: copy this annotation's look to others"))}">${icon("brush")}</button>` : "")
-      + (this.selA && (() => { const a = this.annot(this.selA!); return a?.t === "dim" && (a.k === "h" || a.k === "v"); })() ? `<button class="icon drw-pm-paint${this.aligner ? " on" : ""}" data-a="dalign" aria-pressed="${!!this.aligner}" aria-label="${esc(t("Align dimensions"))}" title="${esc(t("Align: click other dimensions to put them on this one's line"))}">⇉</button>` : "")
-      + (selected ? `<button class="icon drw-pm-x" data-a="pmclose" aria-label="${esc(t("Close (Esc)"))}" title="${esc(t("Close (Esc)"))}">✕</button>` : "");
+      + (this.selA && (() => { const a = this.annot(this.selA!); return a?.t === "dim" && (a.k === "h" || a.k === "v"); })() ? `<button class="icon drw-pm-paint${this.aligner ? " on" : ""}" data-a="dalign" aria-pressed="${!!this.aligner}" aria-label="${esc(t("Align dimensions"))}" title="${esc(t("Align: click other dimensions to put them on this one's line"))}">${icon("valign", 18)}</button>` : "")
+      + (selected ? `<button class="icon drw-pm-x" data-a="pmclose" aria-label="${esc(t("Close (Esc)"))}" title="${esc(t("Close (Esc)"))}">${icon("close", 16)}</button>` : "");
     host.prepend(head);
-    const folded = readFolds();
-    host.querySelectorAll<HTMLElement>(":scope > fieldset.pm-group > legend").forEach((lg, i) => {
-      if (lg.children.length) return;
-      const key = `${h.key}:${i}`, fold = folded.has(key);
-      lg.innerHTML = `<button type="button" class="drw-fold" data-fold="${key}" aria-expanded="${!fold}">${lg.innerHTML}</button>`;
-      lg.parentElement!.classList.toggle("folded", fold);
-    });
+    foldGroups(host, h.key, { store: "mc:drwFolds", key: (_lg, i) => `${h.key}:${i}`, cls: "drw-fold" });
     // A new selection brings its properties into sight, as a CAD app swaps in the property panel.
     const at = `${h.key}|${this.selA ?? this.sel ?? ""}`;
     if (at !== this.pmAt) {
@@ -4252,7 +4248,6 @@ export class DrawingWorkspace {
     if (b.getAttribute("aria-disabled") === "true") { this.closeMenus(); toast(t(b.dataset.why ?? "")); return; }
     if (a === "palfold") { this.foldPalette(!this.el.querySelector(".drw-side")!.classList.contains("palfold")); return; }
     if (a === "pmclose") { this.cancelMode(); this.selA = null; this.sel = null; this.renderTree(); this.renderProps(); this.renderOverlay(); return; }
-    if (b.dataset.fold) { this.foldGroup(b); return; }
     if (b.dataset.orient) { this.closeMenus(); this.startModel(b.dataset.orient as Orient); return; }
     if (b.dataset.flatview) { this.closeMenus(); this.startModel("top", FLAT_CONFIG); return; }
     if (b.dataset.cut) { this.closeMenus(); this.startKind("section", b.dataset.cut as "h"); return; }
@@ -4288,8 +4283,6 @@ export class DrawingWorkspace {
     if (b.dataset.orientation) { this.setSheet("Sheet orientation", s => { s.portrait = b.dataset.orientation === "port" || undefined; }); this.fit(); return; }
     switch (a) {
       case "back": void this.backToModel(); break;
-      case "file": this.cancelMode(); this.closeMenus(); this.host.fileMenu?.(b); break;
-      case "help": this.closeMenus(); this.host.help?.(); break;
       case "std3": this.cancelMode(); this.standard3(); break;
       case "assist": void this.assistCommand(); break;
       case "model": case "export": case "section": case "dims": case "tables": case "detail": case "break": case "valign": {
@@ -4651,7 +4644,7 @@ export class DrawingWorkspace {
   }
   /** A read-only vault drawing says why under the top bar and offers Check out there (the Vault button is behind the drawing window). */
   private renderVaultBar() {
-    syncReadOnlyBar("drw-ro", this.store ? this.vault : null, bar => { bar.classList.add("drw-ro"); this.el.querySelector(".drw-top")!.after(bar); });
+    syncReadOnlyBar("drw-ro", this.store ? this.vault : null, bar => { bar.classList.add("drw-ro"); this.el.querySelector(".drw-cfoot")!.after(bar); });
   }
   /** Marks the open drawing saved (the vault wrote it). */
   markSaved() {
@@ -4850,10 +4843,6 @@ function annotHint(a: Annot): string {
   if (a.t === "balloon" && a.txt) return cut(a.txt);
   if (a.t === "hole" && a.txt) return cut(a.txt.split("\n")[0]);
   return "";
-}
-/** Groups of the properties folded by the user, "<kind>:<index>". */
-function readFolds(): Set<string> {
-  try { const v = JSON.parse(localStorage.getItem("mc:drwFolds") ?? "[]"); return new Set(Array.isArray(v) ? v.filter(x => typeof x === "string") : []); } catch { return new Set(); }
 }
 const KIND_NAMES: Record<NonNullable<DrawingView["kind"]>, string> = { section: "Section", detail: "Detail", aux: "Auxiliary" };
 const ARROW_NAMES: Record<NonNullable<DraftStyle["arrow"]>, string> = { filled: "Filled", open: "Open arrow", dot: "Dot", tick: "Oblique stroke" };

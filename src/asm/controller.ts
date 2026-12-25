@@ -2,7 +2,7 @@
 // view or type the pose), fixed/floating, hide, delete, save and open .mcadasm. The kernel places the
 // components (src/kernel/assembly.ts) and the viewer shows one part per component, so the measuring
 // tools work across components as for an imported assembly.
-import { icon, iconSet } from "../icons";
+import { chev, icon, iconSet } from "../icons";
 import { canJoin, settleJoins } from "../model/joined";
 import { menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
@@ -6085,7 +6085,7 @@ export class AsmController {
       const err = s && !s.ok ? `<span class="ft-err" title="${esc(s.message ?? "")}" role="img" aria-label="${esc(t("Error"))}: ${esc(s.message ?? "")}">⚠</span>` : "";
       const tools = `<span class="ft-tools"><button class="icon${c.hidden ? " off" : ""}" tabindex="-1" data-a="hide" title="${esc(c.hidden ? t("Show component") : t("Hide component"))}" aria-label="${esc(c.hidden ? t("Show component") : t("Hide component"))}">${icon(c.hidden ? "hide" : "show", 16)}</button><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`;
       const sub = !!doc.parts[c.part]?.asm, open = this.openPlanes.has(c.id), tw = open ? t("Hide its planes") : t("Show its planes");
-      const twist = `<button class="ft-twist icon" tabindex="-1" data-a="twist" aria-expanded="${open}" title="${esc(tw)}" aria-label="${esc(tw)}">${open ? "▾" : "▸"}</button>`;
+      const twist = `<button class="ft-twist icon" tabindex="-1" data-a="twist" aria-expanded="${open}" title="${esc(tw)}" aria-label="${esc(tw)}">${chev(open ? "down" : "right")}</button>`;
       const lk = doc.parts[c.part]?.link, gone = this.missingLinks.has(c.part), why = this.refWhy.get(c.part);
       const ltxt = lk ? (!gone ? t("Linked to {file}", { file: lk.path })
         : why === "foreign" ? t("{file} now holds another part. The last loaded copy is shown.", { file: lk.path })

@@ -273,9 +273,8 @@ if (want(4)) {
   const dims = await pg.evaluate(() => (window.__sv.drw.doc().sheets[0].annots ?? []).filter(a => a.t === "dim").length);
   await step(pg, "WT4", 7, "dimension placed: is it on the sheet; where is PDF export?", { dims });
   check("WT4-dim", dims === 1, "a dimension is on the sheet", { dims });
-  // PDF: through the drawing's File button, as the header shows it
-  const fileB = await button(pg, "File", pg.locator("#drw"));
-  if (fileB) await fileB.click(); else { misses.push("WT4: no File button on the drawing"); await pg.click('#drw [data-a="file"]'); }
+  // PDF: through the header's File button
+  await (await button(pg, "File", pg.locator(".topbar"))).click();
   await pg.waitForTimeout(400);
   await step(pg, "WT4", 8, "File menu over a drawing: is PDF there?");
   const exp = pg.getByRole("menuitem", { name: /Export/ }).first();

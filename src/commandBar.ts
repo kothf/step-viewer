@@ -74,8 +74,19 @@ export function bindCommandBar() {
   if (!el) return;
   el.addEventListener("click", e => {
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-cm]");
-    if (b) select(b.dataset.cm as CmTabId);
+    if (!b) return;
+    // On a small screen only the tab in use shows, as a button that opens the others as a menu (style.css, 900 px).
+    const again = b.dataset.cm === active;
+    select(b.dataset.cm as CmTabId);
+    open(again && matchMedia("(max-width: 900px)").matches && !$("#cm")!.classList.contains("tabs-open"));
   });
+  const open = (on: boolean) => {
+    const cm = $("#cm")!;
+    if (on) cm.style.setProperty("--tab-w", `${el.offsetWidth}px`);
+    cm.classList.toggle("tabs-open", on);
+  };
+  document.addEventListener("pointerdown", e => { if (!el.contains(e.target as Node)) open(false); }, true);
+  window.addEventListener("keydown", e => { if (e.key === "Escape" && $("#cm")!.classList.contains("tabs-open")) { e.stopImmediatePropagation(); open(false); } }, true);
   el.addEventListener("keydown", e => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
     const i = active ? tabs.indexOf(active) : 0;
