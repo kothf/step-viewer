@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync, statSy
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { open, snap, idle, screenOf, clickAt, cmd, check, finish, makeBlock, openFiles, saveModel, simCmd, skTool, results, OUT } from "./lib.mjs";
+import { open, snap, idle, screenOf, clickAt, cmd, check, finish, makeBlock, openFiles, saveModel, simCmd, skTool, results, OUT, skCmd } from "./lib.mjs";
 import { inventory } from "./inventory.mjs";
 import { ROWS, inventoryKeys } from "./sanity-list.mjs";
 
@@ -235,7 +235,7 @@ if (on("B")) {
       await cmd(pg, "Sketch"); await pg.waitForTimeout(300);
       await pg.getByRole("button", { name: "Top (XY)" }).last().click(); await pg.waitForTimeout(1200);
       const n0 = await pg.evaluate(() => window.__sv.model.editor()?.sk?.ents?.length ?? window.__sv.model.editor()?.sketch?.ents?.length ?? 0);
-      const [fc] = await Promise.all([pg.waitForEvent("filechooser"), pg.click('#mc-tools [data-c="skdxf"]')]);
+      const [fc] = await Promise.all([pg.waitForEvent("filechooser"), skCmd(pg, "skdxf")]);
       await fc.setFiles(`${FX}/dxf/gasket.dxf`);
       await pg.waitForTimeout(1500);
       const n1 = await pg.evaluate(() => window.__sv.model.editor()?.sk?.ents?.length ?? window.__sv.model.editor()?.sketch?.ents?.length ?? 0);
@@ -436,7 +436,6 @@ if (on("F")) {
     await cmd(pg, "Hole"); await pg.waitForTimeout(500);
     await clickAt(pg, await P(-25, 10, 20)); await idle(pg);
     await clickAt(pg, await P(-25, 10, 20)); await idle(pg);
-    if ((await part(pg)).mode === "sketch") await ok(pg);
     await ok(pg);
     const r = await part(pg);
     check("F4", r.v < v - 50 && r.feats.includes("hole") && !r.bad.length, "Hole placed by a click on the top face drills the block", { v: r.v, before: v, bad: r.bad }, await snap(pg, "F4"));

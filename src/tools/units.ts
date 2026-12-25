@@ -26,7 +26,7 @@ const trim = (s: string) => {
 /** All internal values are millimetres; these format for display only. `even` keeps every decimal (a running readout). */
 export const fmtLen = (mm: number, withUnit = true, even = false) => {
   const s = (mm * UNITS[units.current].f).toFixed(places());
-  return (even ? s : trim(s)) + (withUnit ? ` ${units.current}` : "");
+  return (even ? s.replace(/^-(?=0\.?0*$)/, "") : trim(s)) + (withUnit ? ` ${units.current}` : "");
 };
 export const fmtArea = (mm2: number) => fmtNum(mm2 * UNITS[units.current].f ** 2) + ` ${units.current}²`;
 export const fmtVol = (mm3: number) => fmtNum(mm3 * UNITS[units.current].f ** 3) + ` ${units.current}³`;

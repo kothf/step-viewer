@@ -6,7 +6,7 @@
 // NIST = folder of the NIST MBE PMI test models (download: see the test list); ONLY = section letters (I, S, A, E, D, P, K, U).
 import { readdirSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { open, snap, idle, check, finish, openFiles, cmd, OUT, results } from "./lib.mjs";
+import { open, snap, idle, check, finish, openFiles, cmd, OUT, results, skCmd } from "./lib.mjs";
 const NIST = process.env.NIST || "/mnt/project-files/tests/import-export/nist";
 const ONLY = process.env.ONLY?.split(",");
 const want = k => !ONLY || ONLY.includes(k);
@@ -448,7 +448,7 @@ async function sketchFromDxf(pg, file) {
   await pg.waitForTimeout(300);
   await pg.getByRole("button", { name: "Top (XY)" }).last().click();
   await pg.waitForTimeout(1200);
-  const [fc] = await Promise.all([pg.waitForEvent("filechooser"), pg.click('#mc-tools [data-c="skdxf"]')]);
+  const [fc] = await Promise.all([pg.waitForEvent("filechooser"), skCmd(pg, "skdxf")]);
   await fc.setFiles(file);
   await pg.waitForTimeout(2500);
   return pg.evaluate(() => { const s = window.__sv.model?.editor?.()?.sk; const k = {}; for (const e of s?.ents ?? []) if (!e.cons) k[e.t] = (k[e.t] || 0) + 1; return k; });

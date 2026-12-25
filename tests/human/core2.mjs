@@ -230,7 +230,6 @@ await cmd(pg, "Hole");
 await pg.waitForTimeout(500);
 await clickAt(pg, await P(-35, -15, 20)); await idle(pg);
 await clickAt(pg, await P(-35, -15, 20)); await idle(pg);
-if ((await st()).mode === "sketch") await ok();
 await ok();
 await blank();
 S = await st();

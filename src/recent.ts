@@ -13,6 +13,8 @@ export interface RecentEntry {
   count: number;
   /** The vault file it was opened from or saved to: it opens through that vault again. */
   vault?: RecentVault;
+  /** A small picture of it (data URL), taken from the 3D view. */
+  thumb?: string;
 }
 /** A vault file behind a recent entry: the vault (its folder or browser storage name) and the file's id. */
 export interface RecentVault { vault: string; where: "folder" | "browser"; id: string }
@@ -44,7 +46,7 @@ export async function recentList(): Promise<RecentEntry[]> {
   try {
     await queue;
     const db = await open();
-    try { return (await all(db)).map(({ name, at, size, count, vault }) => ({ name, at, size, count, vault })); } finally { db.close(); }
+    try { return (await all(db)).map(({ name, at, size, count, vault, thumb }) => ({ name, at, size, count, vault, thumb })); } finally { db.close(); }
   } catch { return []; }
 }
 
@@ -74,12 +76,29 @@ async function put(files: { name: string; data: ArrayBuffer | Uint8Array | Blob 
     const db = await open();
     try {
       const tx = db.transaction(STORE, "readwrite"), st = tx.objectStore(STORE);
-      st.put({ key, name: list[0].name, at: Date.now(), size, count: list.length, files: list, ...(vault ? { vault } : {}) } satisfies Stored);
+      const thumb = ((await req(st.get(key))) as Stored | undefined)?.thumb;
+      st.put({ ...(thumb ? { thumb } : {}), key, name: list[0].name, at: Date.now(), size, count: list.length, files: list, ...(vault ? { vault } : {}) } satisfies Stored);
       const old = ((await req(st.getAll())) as Stored[]).sort((a, b) => b.at - a.at).slice(RECENT_MAX);
       for (const o of old) st.delete(o.key);
       await new Promise<void>((res, rej) => { tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); });
     } finally { db.close(); }
   } catch { /* private window or storage full: no recent list */ }
+}
+
+/** Keeps a picture with the newest entry called `name` (none by that name = nothing). */
+export function recentThumb(name: string, thumb: string): Promise<void> {
+  const run = queue.then(async () => {
+    try {
+      const db = await open();
+      try {
+        const e = (await all(db)).find(x => x.name === name);
+        if (!e || e.thumb === thumb) return;
+        await req(db.transaction(STORE, "readwrite").objectStore(STORE).put({ ...e, thumb }));
+      } finally { db.close(); }
+    } catch { /* no picture then */ }
+  });
+  queue = run;
+  return run;
 }
 
 /** The files of the i-th entry (newest first), or null. */

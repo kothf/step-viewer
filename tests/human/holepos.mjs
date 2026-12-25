@@ -52,14 +52,14 @@ const d = s.pts && Math.abs(s.pts[0][0] - s.pts[1][0]);
 const img3 = await snap(pg, "dimensioned");
 check("H3", !!box && Math.abs(d - 40) < 1e-6, "the holes can be dimensioned: a 40 mm horizontal dimension between the points", { dims: s.dims, d }, img3);
 
-// ✓ on the sketch: back to the hole, which takes the sketch's points.
-await pg.click("#mc-ok");
+// Type tab: back to the hole's settings, which take the sketch's points.
+await pg.click('#mc-pm [data-hsk="type"]');
 await pg.waitForFunction(() => window.__sv.modeller.mode.kind === "feature", null, { timeout: 30000 });
 await idle(pg);
 s = await state();
-const img4 = await snap(pg, "back-to-hole");
-const panel = await pg.evaluate(() => document.querySelector("#mc-pm")?.textContent ?? "");
-check("H4", s.type === "hole" && !!s.sketch && s.draftPts?.length === 2 && /Position sketch/.test(panel), "✓ on the sketch goes back to the hole panel, which shows the position sketch and 2 holes", { s: { sketch: s.sketch, pts: s.draftPts } }, img4);
+const img4 = await snap(pg, "back-to-type");
+const panel = await pg.evaluate(() => document.querySelector("#mc-pm")?.innerText ?? "");
+check("H4", s.type === "hole" && !!s.sketch && s.draftPts?.length === 2 && /2 holes at the points of Sketch2/.test(panel), "the Type tab goes back to the hole's settings, which say 2 holes at the points of its sketch", { s: { sketch: s.sketch, pts: s.draftPts } }, img4);
 
 await pg.click("#mc-ok");
 await pg.waitForFunction(() => window.__sv.modeller.mode.kind === "none", null, { timeout: 30000 });
@@ -105,10 +105,8 @@ await pg.click('#mc-pm [data-htab="pos"]');
 await clickAt(pg, await T(35, -20));
 await pg.waitForFunction(() => window.__sv.modeller.mode.kind === "sketch", null, { timeout: 30000 });
 await pg.waitForTimeout(600);
-await pg.click("#mc-ok");
-await pg.waitForFunction(() => window.__sv.modeller.mode.kind === "feature", null, { timeout: 30000 });
-await idle(pg);
 await pg.click("#mc-cancel");
+await pg.click("#confirm [data-a=ok]");
 await pg.waitForTimeout(300);
 await idle(pg);
 s = await state();

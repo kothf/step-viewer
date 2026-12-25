@@ -1312,6 +1312,12 @@ export class FlowUi {
   private problem(fl: FlowSetup) { return !this.opens(fl).length && fl.inside ? enclosureProblem(fl) : openingsProblem(this.opens(fl), o => { const l = this.lidShown(o); return l ? l.area * 1e-6 : null; }); }
 
   /** Why the study cannot be solved yet, in words; "" when it can. */
+  /** Where the study stands, for the strip of steps. */
+  stepState(st: Study): { tunnel: boolean; ready: boolean; solved: boolean } {
+    const fl = st.flow;
+    return { tunnel: fl?.type === "tunnel", ready: this.notReady() === "", solved: !!fl && !this.solving && this.result?.study === st.id && this.result.key === this.runKey(fl) };
+  }
+
   private notReady(): string {
     const fl = this.setup(), c = this.check;
     if (!fl) return t("Start a flow study first");

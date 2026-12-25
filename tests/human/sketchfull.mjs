@@ -3,7 +3,7 @@
 // bore, a hexagon, a slot and two holes mirrored about a centerline, relations from K, dimensions until fully
 // defined, then big dimension changes, a proportional scale of the under-defined copy, extrude, edit, undo/redo.
 // Every check also measures the shape: lines reversed, loops turned over, arcs to their other side.
-import { open, snap, cmd, idle, screenOf, clickAt, dblAt, check, finish, skTool, results, OUT } from "./lib.mjs";
+import { open, snap, cmd, idle, screenOf, clickAt, dblAt, check, finish, skTool, results, OUT, skCmd } from "./lib.mjs";
 import { writeFileSync } from "node:fs";
 const { browser, pg } = await open("skfull");
 const P = (x, y) => screenOf(pg, [x, y, 0]);
@@ -104,7 +104,7 @@ check("G1-draw", nOutline >= 7 && s.ents.filter(e => e.t === "arc").length >= 4 
   const slotLines = s.ents.filter(e => e.t === "line" && !e.cons && near((e.P.a[0] + e.P.b[0]) / 2, -55, 7) && near((e.P.a[1] + e.P.b[1]) / 2, -15, 3));
   const h1 = circleAt(s, [-65, -38]), h2 = circleAt(s, [-40, 30]);
   await pick([third(slotLines[0]), third(slotLines[1]), [slotArcs[0].P.c[0], slotArcs[0].P.c[1] + 5 * Math.sign(slotArcs[0].P.c[1] + 15)], [slotArcs[1].P.c[0], slotArcs[1].P.c[1] + 5 * Math.sign(slotArcs[1].P.c[1] + 15)], rim(h1), rim(h2), [0, -60]]);
-  await pg.click('#mc-tools [data-c="skmirror"]').catch(() => {});
+  await skCmd(pg, "skmirror").catch(() => {});
   await pg.waitForTimeout(500);
   await esc2();
 }

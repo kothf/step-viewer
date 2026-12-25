@@ -105,7 +105,7 @@ import { MotionManager } from "./motion/manager";
 import { flattenSubs } from "./asm/patterns";
 import { makeGrip, rememberDialogSizes } from "./resize";
 import { FileMenu, type LiveKind, type PackDoc } from "./fileMenu";
-import { recentAdd, recentFiles, recentItem, recentList } from "./recent";
+import { recentAdd, recentThumb, recentFiles, recentItem, recentList } from "./recent";
 import { drawingOf, peekDrawing, uniqueDrawings, type FoundDrawing, type ModelKey } from "./drawing/findDrawing";
 import { packAsm, ASM_EXT, unpackAsm } from "./asm/file";
 import { fileIn, memDir, writeRefs } from "./asm/refs";
@@ -243,7 +243,7 @@ const modeller = new ModelController({
     return askParams(got.plugin.name, got.cmd, f.params);
   },
   viewer,
-  saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
+  saved: (name, bytes) => { void recentAdd([{ name, data: bytes }]); recentPicture(300); },
   openAsmIn: async (name, bytes, folder, docId) => {
     await rememberAsmFolder(docId, folder);
     const file = new File([bytes as BlobPart], name);
@@ -330,7 +330,7 @@ const modeller = new ModelController({
 const asm = new AsmController({
   viewer,
   openNames: () => (docs?.tabs ?? []).map(x => x.label.replace(/\s*•$/, "").replace(/\.[^.]+$/, "")),
-  saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
+  saved: (name, bytes) => { void recentAdd([{ name, data: bytes }]); recentPicture(300); },
   partFiles: (files, subs) => { linked.savedWith(subs); tiePartTabs(files); },
   vp: vpEl,
   show: (parts, tree, first) => { autoColors(parts, asm.autoParts(), toneBook(asm.doc?.id ?? "")); showModelled(parts, tree, tree.name, first); },
@@ -646,7 +646,7 @@ const tutorial = initTutorial({
 const partListeners: (() => void)[] = [];
 const drawing = new DrawingWorkspace({
   appVersion: __APP_VERSION__,
-  saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
+  saved: (name, bytes) => { void recentAdd([{ name, data: bytes }]); recentPicture(300); },
   intoVault: async (name, bytes, src): Promise<VaultTie | null> => {
     // the model's vault file: its open document's tie, else the vault file that holds this model
     const id = modelVaultId(src) ?? (src && src.kind !== "file" && src.doc?.id ? await vaultPanel.modelFile(null, src.kind === "part" ? "part" : "assembly", src.doc.id) : null);
@@ -937,7 +937,11 @@ docs = new DocTabs({
   after: tab => linked.after(tab),
   shown: tab => linked.shown(tab),
   from: tab => linked.from(tab),
-  view: () => ($("#empty").hidden && viewer.parts.length ? viewer.getView() : null),
+  view: () => {
+    // the document leaves the screen: its picture for the start page, if the timer has not taken it yet
+    if (pictureTimer) recentPicture(0, true);
+    return $("#empty").hidden && viewer.parts.length ? viewer.getView() : null;
+  },
   park(kind) {
     if (kind === "part") return modeller.park();
     // an unsaved document going into a tab is kept by the journal too (a part keeps itself when it closes)
@@ -1321,20 +1325,50 @@ function restoreEmpty() {
   $("#empty .empty-main").hidden = false;
 }
 
+/** The 3D view as a small picture (no drawing or PCB over it), centred in w × h; `fill` = cut to fill it. */
+function viewPicture(W: number, H: number, fill = false): HTMLCanvasElement | null {
+  if (drawing.open || isPcbMode() || !viewer.parts.length || !$("#empty").hidden) return null;
+  const src = viewer.renderer.domElement;
+  viewer.render();
+  if (!src.width || !src.height) return null;
+  const k = (fill ? Math.max : Math.min)(W / src.width, H / src.height);
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const w = src.width * k, h = src.height * k;
+  c.getContext("2d")!.drawImage(src, (W - w) / 2, (H - h) / 2, w, h);
+  return c;
+}
+/** Keeps the live document's picture with its recent entry: a while after it shows, and when it is saved. */
+let pictureTimer = 0;
+function recentPicture(wait = 2500, now = false) {
+  clearTimeout(pictureTimer);
+  const take = () => {
+    pictureTimer = 0;
+    const name = plainLabel(docs?.active?.label ?? "");
+    if (!name || (viewer.animating && !now)) { if (name) recentPicture(600); return; }
+    // a command, a sketch or an analysis plot on screen is not how the document looks
+    if ($("#app").matches(".mc-cmd, .sketching")) return;
+    const c = viewPicture(480, 300, true);
+    if (c) void recentThumb(name, c.toDataURL("image/webp", 0.82));
+  };
+  if (now) take(); else pictureTimer = window.setTimeout(take, wait);
+}
+
 /** Start screen: the recent documents (File ▸ recent list), opened with one click. */
-const RECENT_SHOWN = 6;
+const RECENT_SHOWN = 8;
 async function renderStartRecent() {
   const box = document.getElementById("empty-recent");
   if (!box) return;
   const list = (await recentList()).slice(0, RECENT_SHOWN);
   if (!list.length) { box.innerHTML = `<div class="empty-none">${esc(t("No recent documents yet."))}</div>`; return; }
-  const KIND: Record<string, string> = { mcadprt: "PRT", mcadasm: "ASM", mcaddrw: "DRW" };
-  const ext = (n: string) => { const e = (/\.([a-z0-9]+)$/i.exec(n)?.[1] ?? "").toLowerCase(); return KIND[e] ?? e.slice(0, 6).toUpperCase(); };
+  const EXT = (n: string) => (/\.([a-z0-9]+)$/i.exec(n)?.[1] ?? "").toLowerCase();
+  const pic = (n: string) => { const e = EXT(n); return icon(e === "mcadprt" ? "part" : e === "mcadasm" || e === "sldasm" ? "assembly" : e === "mcaddrw" ? "drawing" : /^(zip|gbr|ger|drl|g[tb][lso]|gko)$/.test(e) ? "board" : "body", 56); };
   const when = (at: number) => {
     const d = new Date(at), now = new Date();
     return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString();
   };
-  box.innerHTML = list.map((r, i) => `<button class="empty-rec" data-recent="${i}" title="${esc(`${r.name}${r.count > 1 ? ` (+${r.count - 1})` : ""} · ${new Date(r.at).toLocaleString()}`)}"><span class="ext" translate="no">${esc(ext(r.name))}</span><span class="nm"><span translate="no">${esc(r.name)}</span>${r.count > 1 ? ` <span class="muted">+${r.count - 1}</span>` : ""}${r.vault ? ` <span class="muted rec-vault">${esc(t("in vault {name}", { name: r.vault.vault }))}</span>` : ""}</span><span class="when">${esc(when(r.at))}</span></button>`).join("");
+  // the kind is a word before the dot only: the name keeps its ending, which says the rest
+  box.innerHTML = list.map((r, i) => `<button class="empty-rec" data-recent="${i}" title="${esc(`${r.name}${r.count > 1 ? ` (+${r.count - 1})` : ""} · ${new Date(r.at).toLocaleString()}`)}"><span class="pic" aria-hidden="true">${r.thumb && /^data:image\//.test(r.thumb) ? `<img src="${esc(r.thumb)}" alt="" />` : pic(r.name)}</span><span class="nm"><span translate="no">${esc(r.name)}</span>${r.count > 1 ? ` <span class="muted">+${r.count - 1}</span>` : ""}</span><span class="when">${esc(when(r.at))}${r.vault ? ` · <span class="rec-vault">${esc(t("in vault {name}", { name: r.vault.vault }))}</span>` : ""}</span></button>`).join("");
   box.querySelectorAll<HTMLElement>("[data-recent]").forEach(b => b.addEventListener("click", async () => {
     if (!await openRecent(+b.dataset.recent!)) void renderStartRecent();
   }));
@@ -1354,7 +1388,9 @@ async function openRecent(i: number): Promise<boolean> {
   await openFiles(e.files);
   return true;
 }
-new MutationObserver(() => { if (!$("#empty").hidden) void renderStartRecent(); }).observe($("#empty"), { attributes: true, attributeFilter: ["hidden"] });
+const syncHome = () => $("#app").classList.toggle("home", !$("#empty").hidden);
+syncHome();
+new MutationObserver(() => { syncHome(); if (!$("#empty").hidden) void renderStartRecent(); }).observe($("#empty"), { attributes: true, attributeFilter: ["hidden"] });
 onLangChange(() => void renderStartRecent());
 void renderStartRecent();
 
@@ -1890,6 +1926,7 @@ function showModel(parts: PartData[], tree: TreeNode, name: string, key: string,
   pendingSrc = null;
   if (modelSrc) docs?.opened("model", name);
   thermal.modelShown();
+  recentPicture();
   hint("model");
   warmDrawing();
 }
@@ -1962,6 +1999,7 @@ function showModelled(parts: PartData[], tree: TreeNode, name: string, first: bo
   if (first && parts.length && tabView) { viewer.setView(tabView, false); tabView = null; }
   if (lastMassRun || mp.open) runMass();
   thermal.modelShown();
+  if (parts.length) recentPicture();
   for (const f of partListeners) f();
 }
 
@@ -2528,14 +2566,20 @@ function syncCmTabs() {
 /** Labels fold into icons (with tooltips) when the selected tab's buttons do not fit on one row. */
 function fitCm() {
   const cm = $("#cm"), body = $("#cm-body");
-  cm.classList.remove("cm-icons");
-  if (!cm.hidden && body.scrollWidth > body.clientWidth + 1) cm.classList.add("cm-icons");
+  cm.classList.remove("cm-icons", "cm-tiny");
+  for (const c of ["cm-icons", "cm-tiny"]) if (!cm.hidden && body.scrollWidth > body.clientWidth + 1) cm.classList.add(c);
+  // The row under it: the tabs close up, then Undo, Save and the switches lose their names, before a tab is cut off.
+  const foot = $(".cm-foot"), tabs = $("#cm-tabs");
+  if (isDesktop()) return; // it folds that row itself, with more in it
+  foot.classList.remove("ft-tabs", "ft-icons");
+  for (const c of ["ft-tabs", "ft-icons"]) if (!cm.hidden && tabs.scrollWidth > tabs.clientWidth + 1) foot.classList.add(c);
 }
 new MutationObserver(syncCmTabs).observe($("#app"), { attributes: true, attributeFilter: ["class"] });
 new MutationObserver(syncCmTabs).observe($("#empty"), { attributes: true, attributeFilter: ["hidden"] });
 {
   let queued = false;
-  new MutationObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; fitCm(); }); }).observe($("#cm-body"), { childList: true, subtree: true });
+  const seen = new MutationObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; fitCm(); }); });
+  for (const row of ["#cm-body", ".cm-foot"]) seen.observe($(row), { childList: true, subtree: true });
 }
 new ResizeObserver(() => fitCm()).observe($("#cm"));
 onCmTab(() => requestAnimationFrame(fitCm));
@@ -3553,15 +3597,8 @@ const vaultPanel = new VaultPanel($("#vault-panel"), {
   added: (id: string): Promise<void> => drawingsIntoVault(id).catch(e => toast(t("Could not save: {err}", { err: t((e as Error).message) }), true)),
   // The explorer's preview: a small picture of the 3D view (not of a drawing over it).
   thumb: async () => {
-    if (drawing.open || !viewer.parts.length || !$("#empty").hidden) return null;
-    const src = viewer.renderer.domElement;
-    viewer.render();
-    if (!src.width || !src.height) return null;
-    const W = 360, H = 270, k = Math.min(W / src.width, H / src.height);
-    const c = document.createElement("canvas");
-    c.width = W; c.height = H;
-    const w = src.width * k, h = src.height * k;
-    c.getContext("2d")!.drawImage(src, (W - w) / 2, (H - h) / 2, w, h);
+    const c = viewPicture(360, 270);
+    if (!c) return null;
     const blob = await new Promise<Blob | null>(res => c.toBlob(res, "image/png"));
     return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
   },
@@ -3584,6 +3621,11 @@ function showVault(force = false) {
   const win = document.getElementById("vault-win") as HTMLDialogElement | null;
   if (win?.open) return;
   const side = $("#tree-panel");
+  if ($("#app").classList.contains("home")) {
+    panels.show("left");
+    // the panel slides open there, so its width says nothing yet
+    if (innerWidth > 900 && !drawing.open) { showLeftTab("vault"); return; }
+  }
   if (!drawing.open && side.offsetParent !== null && side.getBoundingClientRect().width > 150) { showLeftTab("vault"); return; }
   let d = win;
   if (!d) {

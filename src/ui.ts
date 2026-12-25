@@ -352,7 +352,10 @@ export const breakpoint = (): Breakpoint => (innerWidth >= 1280 ? "desktop" : in
 export function initPanels(app: HTMLElement) {
   const key = (side: "left" | "right") => `sv:panel:${side}:${breakpoint()}`;
   const narrow = () => innerWidth <= 900;
+  // The start page has no model to list or inspect: both panels stay away until something asks for one.
+  const atHome = () => app.classList.contains("home"), homeOpen = new Set<string>(), carried = new Set<string>();
   const isOpen = (side: "left" | "right") => {
+    if (atHome()) return homeOpen.has(side);
     const pcb = app.classList.contains("gerber");
     // Narrow 3D layouts stack the panel under the view and have no button to fold it.
     if (!pcb && narrow()) return true;
@@ -371,6 +374,7 @@ export function initPanels(app: HTMLElement) {
   };
   const toggle = (side: "left" | "right") => {
     if (breakpoint() === "mobile" && app.classList.contains("gerber")) { setSheet(side === "left" ? "layers" : "tools"); return; }
+    if (atHome()) { if (!homeOpen.delete(side)) homeOpen.add(side); apply(); return; }
     if (narrow() && !app.classList.contains("gerber")) return;
     storage.set(key(side), isOpen(side) ? "closed" : "open");
     apply();
@@ -422,8 +426,20 @@ export function initPanels(app: HTMLElement) {
     apply();
   });
   // The PCB mode switch changes the tablet default.
-  let wasPcb = app.classList.contains("gerber");
+  let wasPcb = app.classList.contains("gerber"), wasHome = atHome();
   new MutationObserver(() => {
+    if (atHome() !== wasHome) {
+      wasHome = atHome();
+      // what was opened beside the start page (the vault, the Assistant, the tutorial) stays open beside the model, and
+      // is there again when the model goes (a discarded first try of the Assistant leads back here)
+      if (!wasHome) { carried.clear(); if (!app.classList.contains("gerber")) for (const side of homeOpen) { carried.add(side); storage.set(key(side as "left" | "right"), "open"); } }
+      const back = wasHome ? [...carried].filter(x => storage.get(key(x as "left" | "right")) !== "closed") : [];
+      // the page changes as a whole: the panels do not slide in with it
+      app.style.transition = "none";
+      requestAnimationFrame(() => requestAnimationFrame(() => { app.style.transition = ""; }));
+      homeOpen.clear(); for (const x of back) homeOpen.add(x);
+      apply();
+    }
     const pcb = app.classList.contains("gerber");
     if (pcb !== wasPcb) { wasPcb = pcb; if (!pcb && app.dataset.sheet) setSheet(""); apply(); }
   }).observe(app, { attributes: true, attributeFilter: ["class"] });

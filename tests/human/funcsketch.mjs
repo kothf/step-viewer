@@ -5,7 +5,7 @@
 // half a millimetre and the rest exactly. Tools already checked this way in sketch2.mjs (line chain, centre and
 // 3-point rectangles, circles, arcs, tangent arc, typed line length, trim, extend, Horizontal, Equal, Parallel,
 // Concentric) are listed in the doc and not repeated. ONLY = scenario ids (K-pgram, or a prefix such as K-dim).
-import { open, snap, check, finish, screenOf, clickAt, dblAt, skTool } from "./lib.mjs";
+import { open, snap, check, finish, screenOf, clickAt, dblAt, skTool, skCmd } from "./lib.mjs";
 import { part, near, rel, scenarios, sketchOn, exitSketch, extrude } from "./funclib.mjs";
 
 const { browser, pg } = await open("funcsketch");
@@ -227,7 +227,7 @@ await scenarios(pg, [
     await tool("cline"); await clicks([[40, -10], [40, 40]]); await esc2();
     const b = await sk(), src = of(b, "line")[0], axis = of(b, "line", true)[0];
     await select([17.5, 20], [40, 15]);
-    await pg.click('#mc-tools [data-c="skmirror"]'); await pg.waitForTimeout(400);
+    await skCmd(pg, "skmirror"); await pg.waitForTimeout(400);
     const s = await sk(), m = added(b, s).find(e => e.t === "line" && !e.cons);
     const ax = axis.P.a[0];
     const refl = p => [2 * ax - p[0], p[1]];

@@ -15,7 +15,6 @@ await cmd(pg, "Hole");
 await pg.waitForTimeout(500);
 await clickAt(pg, await P(30, 0, 20)); await idle(pg);
 await clickAt(pg, await P(30, 0, 20)); await idle(pg);
-if ((await st()).mode === "sketch") await ok();
 await ok();
 await blank();
 const hole = await pg.evaluate(() => window.__sv.model.store.doc.features.at(-1).id);
