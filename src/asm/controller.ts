@@ -81,6 +81,7 @@ import type { BodyProps, Frame, PartDoc, PlaneRef, RouteEnd, V3 } from "../model
 import { bodyMasses, combine, rotateSym, type MassBody, type OwnBody } from "../tools/inertia";
 import type { PartData, TreeNode } from "../topology";
 import type { Viewer } from "../viewer/Viewer";
+import { materialTone, NO_COLOR, type AutoPart } from "../viewer/autoColor";
 import { snap, restore, sameSnap, isSnapOf, snapSize, type Snap } from "../undoSnap";
 
 /** Open part, Edit in context, Insert part in place or Open sub-assembly: the document that gets a tab of its own. */
@@ -599,6 +600,16 @@ export class AsmController {
     const dir = folderOf(handle);
     if (dir) await rememberAsmFolder(opened.doc.id, dir);
     await this.attachFolder();
+  }
+
+  /** What the shown parts' automatic colours go by, in `shownIds` order: a part used many times is one tone. */
+  autoParts(): AutoPart[] {
+    const doc = this.expanded?.doc ?? this.doc;
+    const by = new Map(doc?.components.map(c => [c.id, c]));
+    return this.shownIds.map(id => {
+      const c = by.get(id), d = c ? doc!.parts[c.part]?.doc : undefined;
+      return { key: d?.id ?? c?.part ?? id, own: !!(c?.color ?? d?.color), material: d?.material };
+    });
   }
 
   /**
@@ -4669,7 +4680,8 @@ export class AsmController {
 
   private pickColor(cs: Component[]) {
     const c = cs[0];
-    if (c) pickColour(c.color ?? this.doc?.parts[c.part]?.doc.color ?? [0.72, 0.74, 0.78], v => this.setColors(cs.map(x => x.id), v));
+    const d = c && this.doc?.parts[c.part]?.doc;
+    if (c) pickColour(c.color ?? d?.color ?? materialTone(d?.material) ?? NO_COLOR, v => this.setColors(cs.map(x => x.id), v));
   }
 
   /** The components whose colour the shown parts `idx` take (a pattern's copies follow their seed), and every shown part that follows them. */

@@ -11,6 +11,8 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from "three-mesh-bvh";
 import type { PartData, TreeNode, V3 } from "../topology";
 import { PartBatch } from "./batch";
+import { GroundShadow } from "./Ground";
+import { lookColors } from "../model/looks";
 
 /** The view counts as moving until this long after the camera last moved (so a pause of a frame in a drag does
  *  not switch the batch to full meshes and back). */
@@ -71,6 +73,14 @@ export class Viewer {
     get camera() { return self.camera; }, get moving() { return self.moving; },
     invalidate: () => self.invalidate(), edgeSegs: p => self.edgeSegsOf(p.data),
   }))(this);
+
+  /** The light shadow on the ground under a shaded model (Ground.ts). */
+  readonly ground = ((self: Viewer) => new GroundShadow({
+    get parts() { return self.parts; }, get scene() { return self.scene; }, get renderer() { return self.renderer; },
+    invalidate: () => self.invalidate(),
+  }))(this);
+  /** Set by the app where a ground shadow is in the way (a sketch). */
+  groundOff: (() => boolean) | null = null;
 
   private dirty = true;
   private anim: ((t: number) => boolean) | null = null;
@@ -259,6 +269,7 @@ export class Viewer {
   private draw() {
     this.batch.sync();
     const useAO = this.aoEnabled && this.clipPlanes.length === 0 && this.mode !== "xray" && this.mode !== "wireframe";
+    this.ground.sync(!useAO && !this.bareKeep && this.clipPlanes.length === 0 && (this.mode === "shaded" || this.mode === "shadedEdges") && !this.groundOff?.());
     if (useAO) {
       this.renderPass.camera = this.camera;
       this.gtao.camera = this.camera;
@@ -269,6 +280,29 @@ export class Viewer {
   }
 
   // ---------- model ----------
+
+  /** Draw parts without a colour in their material's colour or a soft tone (autoColor.ts); off = the plain grey. */
+  autoColors = true;
+  /** The colour a part is drawn in when nobody changes it in the view. */
+  plainColor(d: PartData) { return new THREE.Color().setRGB(...(this.autoColors && d.auto ? d.auto : d.color), THREE.SRGBColorSpace); }
+  private vertexColors(d: PartData) {
+    return this.autoColors && d.auto && d.colors && d.faces.length ? lookColors(d, d.faces.map(f => f.color), d.auto) ?? d.colors : d.colors;
+  }
+  /** Puts a part back to its own colours. */
+  resetColor(p: Part) {
+    p.baseColor.copy(this.plainColor(p.data));
+    if (p.data.colors) p.mesh.geometry.setAttribute("color", new THREE.BufferAttribute(this.vertexColors(p.data)!, 3));
+    p.material.color.set(p.data.colors ? 0xffffff : p.baseColor);
+    p.material.vertexColors = !!p.data.colors;
+    p.material.needsUpdate = true;
+  }
+  setAutoColors(on: boolean) {
+    if (on === this.autoColors) return;
+    this.autoColors = on;
+    for (const p of this.parts) this.resetColor(p);
+    this.invalidate();
+  }
+  setGroundShadow(on: boolean) { this.ground.enabled = on; this.invalidate(); }
 
   clear() {
     for (const p of this.parts) {
@@ -300,14 +334,14 @@ export class Viewer {
       const geom = new THREE.BufferGeometry();
       geom.setAttribute("position", new THREE.BufferAttribute(data.positions, 3));
       geom.setAttribute("normal", new THREE.BufferAttribute(data.normals, 3));
-      if (data.colors) geom.setAttribute("color", new THREE.BufferAttribute(data.colors, 3));
+      if (data.colors) geom.setAttribute("color", new THREE.BufferAttribute(this.vertexColors(data)!, 3));
       geom.setIndex(new THREE.BufferAttribute(data.index, 1));
       geom.computeBoundingBox();
       geom.computeBoundingSphere();
       // Indirect keeps the index buffer in B-rep face order (triangle -> face lookups rely on it).
       geom.computeBoundsTree({ indirect: true } as Parameters<typeof geom.computeBoundsTree>[0]);
 
-      const baseColor = new THREE.Color().setRGB(...data.color, THREE.SRGBColorSpace);
+      const baseColor = this.plainColor(data);
       const material = new THREE.MeshStandardMaterial({
         color: data.colors ? 0xffffff : baseColor, vertexColors: !!data.colors,
         metalness: 0.15, roughness: 0.55, side: THREE.DoubleSide,
@@ -850,6 +884,7 @@ export class Viewer {
     this.renderer.setAnimationLoop(null);
     this.resizeObs.disconnect();
     this.clear();
+    this.ground.dispose();
     this.renderer.dispose();
   }
 }

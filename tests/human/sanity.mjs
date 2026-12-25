@@ -65,7 +65,8 @@ const simState = pg => pg.evaluate(() => window.__sv.sim.state());
 const solved = pg => pg.waitForFunction(() => { const s = window.__sv.sim.state(); return !s.running && !s.flow?.solving && (s.done || s.error || s.flow?.result || s.flow?.tunnel?.result || s.flow?.error); }, null, { timeout: 900000 });
 /** A standard view by its button, or through the ▾ menu when the bar is too narrow to show it. */
 const view = async (pg, v) => {
-  if (await pg.isVisible(`#views [data-view="${v}"]`)) await pg.click(`#views [data-view="${v}"]`);
+  if (await pg.isVisible('#hud [data-hud="views"]')) { await pg.click('#hud [data-hud="views"]'); await pg.click(`#hud-views [data-view="${v}"]`); }
+  else if (await pg.isVisible(`#views [data-view="${v}"]`)) await pg.click(`#views [data-view="${v}"]`);
   else { await pg.click("#views-more"); await pg.waitForSelector("#views-menu"); await pg.click(`#views-menu [data-view="${v}"]`); }
   await pg.waitForTimeout(900);
 };
@@ -262,8 +263,9 @@ if (on("C") || on("D")) {
     await row(pg, "C2", async () => {
       const modes = await pg.$$eval("#display-mode [data-mode]", es => es.map(e => e.dataset.mode));
       const got = {};
-      for (const m of modes) { await pg.click(`#display-mode [data-mode="${m}"]`); await pg.waitForTimeout(250); got[m] = await pg.evaluate(() => window.__sv.viewer.displayMode ?? window.__sv.viewer.mode ?? ""); }
-      await pg.click('#display-mode [data-mode="shaded"]');
+      const style = async m => { if (await pg.isVisible('#hud [data-hud="style"]')) await pg.click('#hud [data-hud="style"]'); await pg.click(`#display-mode [data-mode="${m}"]`); };
+      for (const m of modes) { await style(m); await pg.waitForTimeout(250); got[m] = await pg.evaluate(() => window.__sv.viewer.displayMode ?? window.__sv.viewer.mode ?? ""); }
+      await style("shaded");
       check("C2", modes.length >= 4 && new Set(Object.values(got)).size === modes.length, "each display mode (shaded, wireframe, hidden lines, x-ray) switches the view", got, await snap(pg, "display"));
     });
     await row(pg, "C3", async () => {

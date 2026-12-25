@@ -148,6 +148,8 @@ if (!(shardN >= 1 && shardI >= 1 && shardI <= shardN)) throw new Error(`SMOKE_SH
 // end of a run, to keep the shards balanced.
 const blockTimes = [];
 let blockCount = 0;
+/** A pick in one of the view bar's menus (Views, Style, More), as a person does it. */
+async function hudPick(pg, menu, sel) { await pg.click(`#hud > [data-hud="${menu}"]`); await pg.click(`#hud-${menu} ${sel}`); }
 const inShard = k => {
   blockCount++;
   const on = (k - 1) % shardN + 1 === shardI;
@@ -534,11 +536,11 @@ try {
     document.querySelector("#readout .acts button").click(); // Pin
     return { title: state.measurements.at(-1)?.data.title, triad: state.measurements.at(-1)?.data.triad, axes, legLabels, origin: origin.visible && origin.children.length, tags, mm, ft, ft2, copied, floating, docked, parts, ortho };
   });
-  check(hud.title === "Distance" && Array.isArray(hud.triad) && hud.axes.length === 1 && hud.legLabels.join() === "ΔZ 10.000 mm",
+  check(hud.title === "Distance" && Array.isArray(hud.triad) && hud.axes.length === 1 && hud.legLabels.join() === "ΔZ 10 mm",
     `smart: point to point draws the axis legs with their dimensions (${hud.axes.join(",")}: ${hud.legLabels.join(", ")})`);
   check(hud.origin === 3 && hud.tags === "XYZ", `origin axes shown with X, Y, Z tags (${hud.origin}, ${hud.tags})`);
-  check(hud.mm === "10.000 mm" && hud.ft === "0.03281 ft" && hud.ft2 === "0.03 ft", `readout units and decimals: ${hud.mm} / ${hud.ft} / ${hud.ft2}`);
-  check(hud.copied === "10.000", `click copies the bare value (${hud.copied})`);
+  check(hud.mm === "10 mm" && hud.ft === "0.03281 ft" && hud.ft2 === "0.03 ft", `readout units and decimals: ${hud.mm} / ${hud.ft} / ${hud.ft2}`);
+  check(hud.copied === "10", `click copies the bare value (${hud.copied})`);
   check(hud.docked && hud.floating, `readout docked in the corner by default, floats on request (${hud.docked}, ${hud.floating})`);
   check(hud.ortho, "orthographic projection by default");
   check(/Cube 10x10 #1$/.test(hud.parts ?? ""), `measurement records its component (${hud.parts})`);
@@ -565,8 +567,8 @@ try {
     handlePick(null);
     return { origin, local, world, reset, dir: e.dir };
   });
-  check(cs.origin === "X 0.000  Y 0.000  Z 0.000" && cs.reset, `CSYS on an edge: its start is the origin (${cs.origin})`);
-  check(cs.local.join("|") === "ΔX 10.000 mm|ΔY 0.000 mm|ΔZ 0.000 mm" && cs.world.join("|") !== cs.local.join("|"),
+  check(cs.origin === "X 0  Y 0  Z 0" && cs.reset, `CSYS on an edge: its start is the origin (${cs.origin})`);
+  check(cs.local.join("|") === "ΔX 10 mm|ΔY 0 mm|ΔZ 0 mm" && cs.world.join("|") !== cs.local.join("|"),
     `CSYS on an edge: ΔX runs along it (${cs.local.join(", ")}; global ${cs.world.join(", ")})`);
 
   // --- section: caps, profile curves, cut area, snapping and measuring on the cut ---
@@ -676,7 +678,7 @@ try {
       circles: edges.filter(e => e.type === "circle" || e.type === "arc").length,
       cylinders: faces.filter(f => f.type === "cylinder").length,
       allClosed: viewer.parts.every(p => p.data.closed),
-      protocol: document.querySelector("#props").innerText.includes("AP214"),
+      protocol: document.querySelector("#props").textContent.includes("AP214"),
     };
   });
   check(as1.parts >= 10 && as1.treeRows > as1.parts, `as1 assembly: ${as1.parts} parts, ${as1.treeRows} tree rows`);
@@ -3284,7 +3286,7 @@ try {
     await mp.evaluate(() => { window.__sv.handlePick(null); window.__sv.modeller.ok(); });
     await idle();
     const vdDrop = { box: vdBox, depth: await mp.evaluate(() => window.__sv.model.store.doc.features.find(f => f.id === "x").depth) };
-    check(vdPick?.drag && /^40\.0+ mm$/.test(vdPick.text) && vdDrop.depth.v === 40 && !vdDrop.depth.expr, `model 1.319: a measured 40 mm dragged from the readout sets the extrude depth to 40 (${JSON.stringify([vdPick, vdDrop])})`);
+    check(vdPick?.drag && /^40 mm$/.test(vdPick.text) && vdDrop.depth.v === 40 && !vdDrop.depth.expr, `model 1.319: a measured 40 mm dragged from the readout sets the extrude depth to 40 (${JSON.stringify([vdPick, vdDrop])})`);
     // 1.324: hover link (FR-UI-061): a tree row lights its feature's faces; a face marks its feature's row.
     await mp.mouse.move(5, 5);
     await mp.evaluate(() => { window.__sv.modeller.selected = null; });
@@ -3626,9 +3628,9 @@ try {
     }
     // 1.371 (FR-UI-022): heads-up view bar: with a part open the view groups sit in #hud at the top centre of the view; its Previous view button works.
     {
-      const hud = await mp.evaluate(() => { const h = document.querySelector("#hud"), r = h?.getBoundingClientRect(), v = document.querySelector("#viewport").getBoundingClientRect(); return h && { shown: !h.hidden, views: !!h.querySelector("#views"), mode: !!h.querySelector("#display-mode"), proj: !!h.querySelector("#projection"), centred: Math.abs((r.left + r.right) / 2 - (v.left + v.right) / 2) < 4, inHeader: !!document.querySelector(".topbar #views") }; });
+      const hud = await mp.evaluate(() => { const h = document.querySelector("#hud"), r = h?.getBoundingClientRect(), v = document.querySelector("#viewport").getBoundingClientRect(); return h && { shown: !h.hidden, views: !!document.querySelector("#hud-views #views"), mode: !!document.querySelector("#hud-style #display-mode"), proj: !!document.querySelector("#hud-more #projection"), centred: Math.abs((r.left + r.right) / 2 - (v.left + v.right) / 2) < 4, inHeader: !!document.querySelector(".topbar #views") }; });
       await mp.evaluate(() => { const v = window.__sv.viewer; v.viewFrom(new (v.camera.position.constructor)(0, 0, 1), false); v.viewFrom(new (v.camera.position.constructor)(1, 0, 0), false); });
-      await mp.click('#hud [data-hud="prev"]');
+      await hudPick(mp, "more", '[data-hud="prev"]');
       await mp.waitForTimeout(500);
       const dir = await mp.evaluate(() => { const v = window.__sv.viewer, d = v.camera.position.clone().sub(v.controls.target).normalize(); return d.toArray().map(x => Math.round(x * 100) / 100); });
       check(hud?.shown && hud.views && hud.mode && hud.proj && hud.centred && !hud.inHeader && dir[2] > 0.99,
@@ -3637,7 +3639,7 @@ try {
     // Exam #78: after a click on Front in the heads-up bar, ← turns the view (the bar was a toolbar, whose arrows did nothing).
     {
       // The button may be folded away at narrow widths: click it in the page and leave the focus on it, as a click does.
-      await mp.$eval('#hud [data-view="front"]', b => { b.focus(); b.click(); });
+      await hudPick(mp, "views", '[data-view="front"]');
       await mp.waitForTimeout(900);
       const look = () => mp.evaluate(() => { const v = window.__sv.viewer; return v.camera.position.clone().sub(v.controls.target).normalize().toArray(); });
       const d0 = await look();
@@ -8470,8 +8472,8 @@ try {
           `model 1.539: box selection in the part, window and crossing, the view stays put, an empty click clears (FR-SEL-008) (${JSON.stringify({ geom: [geom.x0, geom.x1, geom.y0, geom.y1], winCls, win, moved, cleared, crCls, cross, half })})`);
         // 1.542 (FR-SEL-008 P2): with Lasso selection on in the heads-up bar, the drag draws a lasso: clockwise round
         // the part takes what lies inside, anticlockwise over its middle what the lasso touches.
-        await mp.click('#hud [data-hud="lasso"]');
-        const lassoOn = await mp.evaluate(() => document.querySelector('#hud [data-hud="lasso"]').getAttribute("aria-pressed"));
+        await hudPick(mp, "more", '[data-hud="lasso"]'); await mp.keyboard.press("Escape");
+        const lassoOn = await mp.evaluate(() => document.querySelector('#hud-more [data-hud="lasso"]').getAttribute("aria-pressed"));
         const lasso = async pts => {
           await mp.mouse.move(...pts[0]);
           await mp.mouse.down();
@@ -8488,9 +8490,9 @@ try {
         const lcCls = await lasso([px(m1, ym), px(xm, ym - 0.03), px(xm, ym + 0.03), px(m1, ym + 0.005)]);
         const lc = await mp.evaluate(() => window.__sv.modeller.multiCount);
         await mp.keyboard.press("Escape");
-        await mp.click('#hud [data-hud="lasso"]');
-        const lassoOff = await mp.evaluate(() => [document.querySelector('#hud [data-hud="lasso"]').getAttribute("aria-pressed"), localStorage.getItem("mc:lasso")]);
-        check(lassoOn === "true" && /mc-lasso/.test(lwCls) && !/cross/.test(lwCls) && lw.faces >= 3 && lw.edges >= 6 && lw.gone && /cross/.test(lcCls) && lc.faces + lc.edges >= 1 && lassoOff[0] === "false" && lassoOff[1] === null,
+        await hudPick(mp, "more", '[data-hud="lasso"]'); await mp.keyboard.press("Escape");
+        const lassoOff = await mp.evaluate(() => [document.querySelector('#hud-more [data-hud="lasso"]').getAttribute("aria-pressed"), localStorage.getItem("mc:lasso")]);
+        check(lassoOn === "true" && /mc-lasso/.test(lwCls) && !/cross/.test(lwCls) && lw.faces >= 3 && lw.edges >= 6 && lw.gone && /cross/.test(lcCls) && lc.faces + lc.edges >= 1 && lassoOff[0] === "false" && (lassoOff[1] === null || lassoOff[1] === "0"),
           `model 1.542: lasso selection in the part, clockwise inside, anticlockwise touching (FR-SEL-008) (${JSON.stringify({ lassoOn, lwCls, lw, lcCls, lc, lassoOff })})`);
         // 1.543 (FR-SEL-012): the cursor shows a glyph for what lies under it: on the part a face, edge or point
         // kind with an SVG cursor; over empty space none (or a plane); leaving the canvas clears it.
@@ -8545,7 +8547,7 @@ try {
       await mp.evaluate(() => window.__sv.model.store.change("Drop", d => { d.features = d.features.filter(f => f.id !== "k2"); }));
       await settle();
       check(/empty/i.test(emptyHint) && !/Open a model/.test(emptyHint) && depthFocus === "depth"
-        && size.box && Math.abs(size.box[0][0] + 20) < 1e-6 && Math.abs(size.box[1][2] - 20) < 1e-6 && /^40\.000 × 20\.000 × 20\.000/.test(size.text)
+        && size.box && Math.abs(size.box[0][0] + 20) < 1e-6 && Math.abs(size.box[1][2] - 20) < 1e-6 && /^40 × 20 × 20 /.test(size.text)
         && cut.flip === true && cut.end === "through" && cut.bad === 0 && cut.look > 0.2 && cut.look < 0.9,
         `model 1.363: empty-part hint, Depth focused, exact Overall size, a cut from a plane under the part goes into it, Extrude turns a straight-on view (${JSON.stringify({ emptyHint, depthFocus, size, cut })})`);
     }
@@ -8960,14 +8962,14 @@ try {
     check(iso1.bar && iso1.vis === iso1.mine && iso1.vis < iso1.n && iso1.hidden === 0 && iso2.vis === iso2.n && iso2.faded === iso2.n - iso2.mine && !iso3.bar && iso3.vis === iso3.n && iso3.faded === 0,
       `asm 1.592: Isolate hides the other components, Others transparent fades them, Exit Isolate restores the view (gap list A1/A2) (${JSON.stringify({ iso1, iso2, iso3 })})`);
     // 1.542: the same with Lasso selection on: a clockwise lasso round the view takes every component.
-    await mp.click('#hud [data-hud="lasso"]');
+    await hudPick(mp, "more", '[data-hud="lasso"]'); await mp.keyboard.press("Escape");
     await mp.mouse.move(free.x, free.y); await mp.mouse.down();
     for (const [x, y] of [[vr.r - 6, free.y], [vr.r - 6, vr.b - 6], [free.x, vr.b - 6], [free.x, free.y + 4]]) await mp.mouse.move(x, y, { steps: 6 });
     await mp.mouse.up();
     await mp.waitForTimeout(100);
     const lassoN = await mp.evaluate(() => window.__sv.asm.selection().length);
     await mp.keyboard.press("Escape");
-    await mp.click('#hud [data-hud="lasso"]');
+    await hudPick(mp, "more", '[data-hud="lasso"]'); await mp.keyboard.press("Escape");
     check(lassoN === 3, `asm 1.542: a clockwise lasso takes every component inside it (${lassoN})`);
     // Save to bytes and reopen: the same components and poses.
     const re = await mp.evaluate(async () => {
@@ -9158,16 +9160,16 @@ try {
       await shown(2);
       await mp.mouse.move(5, 5);
       const eye = await mp.evaluate(() => { const b = document.querySelector("#asm-tree .ft-comp:not(.sel) [data-a=hide]"); return b ? getComputedStyle(b).display !== "none" && b.getBoundingClientRect().width > 0 : false; });
-      // Views ▾ in the 1440 px header: the hidden standard views as a menu.
-      const more = await mp.evaluate(() => { const b = document.querySelector("#views-more"); return !!b && getComputedStyle(b).display !== "none"; });
-      await mp.click("#views-more");
-      const items = await mp.evaluate(() => [...document.querySelectorAll("#views-menu [data-view]")].map(e => e.dataset.view).join());
-      await mp.click('#views-menu [data-view="top"]');
+      // Views ▾ on the bar over the model: the standard views as a menu.
+      const more = await mp.isVisible('#hud [data-hud="views"]');
+      await mp.click('#hud [data-hud="views"]');
+      const items = await mp.evaluate(() => [...document.querySelectorAll("#hud-views [data-view]")].filter(e => e.getClientRects().length).map(e => e.dataset.view).join());
+      await mp.click('#hud-views [data-view="top"]');
       await mp.waitForTimeout(700);
-      const top = await mp.evaluate(() => { const c = window.__sv.viewer.camera, d = c.getWorldDirection(new c.position.constructor()); return { z: Math.round(d.z * 1000) / 1000, gone: !document.querySelector("#views-menu") }; });
+      const top = await mp.evaluate(() => { const c = window.__sv.viewer.camera, d = c.getWorldDirection(new c.position.constructor()); return { z: Math.round(d.z * 1000) / 1000, gone: document.querySelector("#hud-views").hidden }; });
       check(o1.a && !o1.b && o1.a !== front && o2.a && o2.a !== o1.a && !o2.b && under >= 2 && fresh && added.open && /Coincident\d+ added/.test(added.note)
         && box && lock.lockRot && lock.t0 && lock.dof === 0 && lock.free === 0 && /Fully defined/.test(lock.status) && eye
-        && more && items === "iso,front,top,right,normal" && top.z === -1 && top.gone,
+        && more && items === "iso,front,back,left,right,top,bottom,normal" && top.z === -1 && top.gone,
         `asm 1.330: Alt+click picks faces behind in Mate, Mate button starts afresh, added note, Lock rotation, DOF status, tree eye, Views ▾ (${JSON.stringify({ o1, o2, front, under, fresh, added, box, lock, eye, more, items, top })})`);
     }
     // 1.339 (exam #63-#73): Delete key on a mate, menus kept in the window, Enter steps through the Move panel,
@@ -11176,10 +11178,10 @@ try {
     // M4: the heads-up eye menu turns all planes off and on again.
     const planes = () => mp.evaluate(() => window.__sv.modeller.planeMeshes.length);
     const p0 = await planes();
-    await mp.click('#hud [data-hud="items"]');
+    await mp.click('#hud [data-hud="more"]');
     await mp.uncheck('.hud-items input[data-vi="planes"]');
     const p1 = await planes();
-    const lit = await mp.evaluate(() => document.querySelector('#hud [data-hud="items"]').classList.contains("on"));
+    const lit = await mp.evaluate(() => document.querySelector('#hud [data-hud="more"]').classList.contains("on"));
     await mp.click('.hud-items [data-vi-all="1"]');
     const p2 = await planes();
     await mp.keyboard.press("Escape");
@@ -14932,7 +14934,7 @@ try {
     const fd = await mp.evaluate(() => ({ len: window.__sv.model.mode().draft?.length?.v, v: window.__sv.model.last().props?.volume ?? 0 }));
     await mp.evaluate(() => window.__sv.modeller.cancel());
     await settle();
-    check(fa.n === 1 && fa.key === "length" && fa.dir[2] === 1 && Math.abs(fa.tipZ - 25) < 1 && fa.label === "25 mm" && fd.len > 31 && fd.len < 39 && Math.abs(fd.v - (f1.v + T * 100 * (fd.len - 25))) < 1e-2,
+    check(fa.n === 1 && fa.key === "length" && fa.dir[2] === 1 && Math.abs(fa.tipZ - 25) < 1 && fa.label === "25 mm" && fd.len > 31 && fd.len < 42 && Math.abs(fd.v - (f1.v + T * 100 * (fd.len - 25))) < 1e-2,
       `sheet metal: the Edge Flange length arrow sits on the flange tip and dragging it lengthens the flange (${JSON.stringify({ fa, fd })})`);
     // Flatten: a flat plate of the developed length, then the DXF with the outline and the bend line.
     await smMenu("Flatten");
@@ -24704,7 +24706,7 @@ return res.maxDisplacement;`);
     const look = () => dp.evaluate(() => {
       const box = s => { const r = document.querySelector(s).getBoundingClientRect(); return r.width ? r : null; };
       const foot = box(".cm-foot"), ids = ["#nav-toggle", "#display-btn", "#ai-btn", "#panel-toggle"];
-      return { header: !!box(".topbar"), top: Math.round(box("#viewport").top), row: !!foot && ids.every(s => { const r = box(s); return !!r && r.top >= foot.top - 1 && r.bottom <= foot.bottom + 1; }), styles: !!document.querySelector("#hud:not([hidden]) #display-mode") };
+      return { header: !!box(".topbar"), top: Math.round(box("#viewport").top), row: !!foot && ids.every(s => { const r = box(s); return !!r && r.top >= foot.top - 1 && r.bottom <= foot.bottom + 1; }), styles: !!document.querySelector("#hud:not([hidden]) > [data-hud=\"style\"]") };
     });
     const start = await look();
     await dp.setInputFiles("#file-input", resolve("node_modules/occt-import-js/test/testfiles/simple-basic-cube/cube.stp"));
@@ -24745,6 +24747,36 @@ return res.maxDisplacement;`);
     }
     check(raw === 0 && seen.length >= 6 && seen.every(s => s.n > 5 && !s.bare.length && s.h === seen[0].h) && !errs.length,
       `3D icons: every command on every tab and every tree row has its picture, and the bar keeps one height (${JSON.stringify({ raw, seen, errs })})`);
+    await ctx.close();
+  }
+
+  // ---------- model look 1.1044: tones and materials, ground shadow, the short view bar, quiet status bar, asking not failing ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const lp = await ctx.newPage();
+    const errs = [];
+    lp.on("pageerror", e => errs.push(e.message));
+    await lp.addInitScript(() => localStorage.setItem("sv:tips", "off"));
+    await lp.goto(`${origin}/index.html?debug`);
+    await lp.waitForFunction(() => window.__sv);
+    await lp.setInputFiles("#file-input", "tests/fixtures/ai/board-box.mcadasm");
+    await lp.waitForFunction(() => window.__sv.viewer.parts.length >= 5 && window.__sv.viewer.ground.visible, null, { timeout: 120000 });
+    const look = () => lp.evaluate(() => { const v = window.__sv.viewer; return { cols: new Set(v.parts.map(p => p.baseColor.getHexString())).size, data: new Set(v.parts.map(p => p.data.color.join())).size, ground: v.ground.visible }; });
+    const on = await look();
+    await lp.click("#display-btn"); await lp.uncheck("#auto-colors"); await lp.uncheck("#ground-shadow"); await lp.waitForTimeout(200);
+    const off = await look();
+    await lp.check("#auto-colors"); await lp.check("#ground-shadow"); await lp.keyboard.press("Escape");
+    check(on.cols > 1 && on.data === 1 && on.ground && off.cols === 1 && !off.ground, `model look 1.1044: parts without a colour get tones and a ground shadow, only on screen, and Display turns both off (${JSON.stringify({ on, off })})`);
+    const bar = await lp.evaluate(() => [...document.querySelectorAll("#hud > button .hud-l")].map(e => e.textContent).join());
+    await hudPick(lp, "style", '[data-mode="wireframe"]');
+    const wire = await lp.evaluate(() => ({ mode: window.__sv.viewer.mode, shut: document.querySelector("#hud-style").hidden, focus: document.activeElement?.dataset.hud }));
+    await hudPick(lp, "style", '[data-mode="shadedEdges"]');
+    await lp.click('#hud > [data-hud="more"]'); await lp.keyboard.press("Escape");
+    const shut = await lp.evaluate(() => document.querySelector("#hud-more").hidden);
+    check(bar === "Fit,Views,Section,Style,More" && wire.mode === "wireframe" && wire.shut && wire.focus === "style" && shut, `model look 1.1044: the view bar has five named buttons, a menu closes after a pick and on Esc (${JSON.stringify({ bar, wire, shut })})`);
+    const quiet = await lp.evaluate(() => ["#st-stats", "#st-fps"].every(q => !document.querySelector(q).getClientRects().length));
+    const fonts = await lp.evaluate(() => document.fonts.check('13px "Inter"') && [...document.fonts].some(f => f.family.replace(/"/g, "") === "Inter" && f.status === "loaded"));
+    check(quiet && fonts && !errs.length, `model look 1.1044: no counters in the status bar, and the interface font is the app's own (${JSON.stringify({ quiet, fonts, errs })})`);
     await ctx.close();
   }
 

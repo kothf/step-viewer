@@ -142,7 +142,7 @@ ${tryIt("asm:mate", "Начать сопряжение")}
     id: "asm-planes", group: "asm", title: ["Planes in assemblies", "Плоскости в сборке"], keys: "plane datum offset angle midway tangent front top right плоскость смещение угол посередине касательная спереди сверху справа",
     en: `
 <ul>
-<li><b>Front (XZ), Top (XY) and Right (YZ)</b> stand at the top of the tree with the <b>Origin</b>. They are hidden to begin with: click one to see it, or its eye to keep it in the view. The eye button above the view has <b>Planes</b>, which hides them all at once.</li>
+<li><b>Front (XZ), Top (XY) and Right (YZ)</b> stand at the top of the tree with the <b>Origin</b>. They are hidden to begin with: click one to see it, or its eye to keep it in the view. <b>More</b> above the view has <b>Planes</b>, which hides them all at once.</li>
 <li><b>Plane</b> (Assembly tab) makes a reference plane. Click up to three things in the view or the tree: faces, straight or round edges, vertices, cylinders and other planes. Each gets a condition you can change:<ul class="hp-sub">
 <li><b>Offset distance</b> from a face or plane (the first click starts with 10 mm). Type the distance or drag the arrow; <b>Number of planes</b> makes several at equal steps.</li>
 <li><b>At angle</b> to a face, about an edge or an axis.</li>
@@ -158,7 +158,7 @@ ${tryIt("asm:plane", "Make a plane")}
 `,
     ru: `
 <ul>
-<li><b>Спереди (XZ), Сверху (XY) и Справа (YZ)</b> стоят вверху дерева вместе с <b>началом координат</b>. Сначала они скрыты: щёлкните плоскость, чтобы увидеть её, или её глаз, чтобы оставить в окне. В кнопке с глазом над видом есть пункт <b>Плоскости</b>, он скрывает их все сразу.</li>
+<li><b>Спереди (XZ), Сверху (XY) и Справа (YZ)</b> стоят вверху дерева вместе с <b>началом координат</b>. Сначала они скрыты: щёлкните плоскость, чтобы увидеть её, или её глаз, чтобы оставить в окне. В меню <b>Ещё</b> над видом есть пункт <b>Плоскости</b>, он скрывает их все сразу.</li>
 <li><b>Плоскость</b> (вкладка «Сборка») создаёт справочную плоскость. Щёлкните в окне или в дереве до трёх опор: грани, прямые или круглые кромки, вершины, цилиндры и другие плоскости. У каждой своё условие, его можно сменить:<ul class="hp-sub">
 <li><b>Смещение на расстояние</b> от грани или плоскости (первый щелчок даёт 10 мм). Введите расстояние или потяните стрелку; <b>Число плоскостей</b> создаёт несколько с равным шагом.</li>
 <li><b>Под углом</b> к грани, вокруг кромки или оси.</li>

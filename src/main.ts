@@ -27,6 +27,7 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { Viewer, type DisplayMode, type Part } from "./viewer/Viewer";
+import { autoColors, filePartKeys, ToneBook } from "./viewer/autoColor";
 import { NavCube } from "./viewer/NavCube";
 import { openDocs } from "./openDocs";
 import { DocTabs, type DocTab } from "./docTabs";
@@ -61,7 +62,7 @@ import { openExportDialog } from "./exportDlg";
 import { meshQuality, parseMeshQuality, setMeshQuality, type MeshQuality } from "./tools/meshQuality";
 import type { ExportMesh } from "./kernel/occ";
 import { csys, makeCsys, type Csys } from "./tools/csys";
-import { fmtArea, fmtLen, fmtMass, fmtNum, fmtVec, fmtVol, unitMm, units, type Unit } from "./tools/units";
+import { fmtAngle, fmtArea, fmtLen, fmtMass, fmtNum, fmtVec, fmtVol, unitMm, units, type Unit } from "./tools/units";
 import { readStepMeta, type StepMeta } from "./stepMeta";
 import { analyzeMesh, convertTree, type EdgeInfo, type PartData, type TreeNode, type V3 } from "./topology";
 import { IMPORT_QUALITY } from "./importQuality";
@@ -96,7 +97,7 @@ import { SimController } from "./sim/ui";
 import { asmModel, partModel, type AsmModel } from "./sim/model";
 import { gestureDialog } from "./gestureUi";
 import { openPrefs, type SettingsPage } from "./prefsUi";
-import { autosaveDelay, getPref, nativeWanted, onPrefs } from "./prefs";
+import { autosaveDelay, getPref, nativeWanted, onPrefs, setPrefs } from "./prefs";
 import { DrawingWorkspace } from "./drawing/workspace";
 import { isDrawingName } from "./drawing/file";
 import { AsmController, TOOLBOX_MIME } from "./asm/controller";
@@ -332,7 +333,7 @@ const asm = new AsmController({
   saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
   partFiles: (files, subs) => { linked.savedWith(subs); tiePartTabs(files); },
   vp: vpEl,
-  show: (parts, tree, first) => showModelled(parts, tree, tree.name, first),
+  show: (parts, tree, first) => { autoColors(parts, asm.autoParts(), toneBook(asm.doc?.id ?? "")); showModelled(parts, tree, tree.name, first); },
   partAt: (x, y) => {
     const r = viewer.renderer.domElement.getBoundingClientRect();
     const f = faceUnder(x - r.left, y - r.top);
@@ -1866,6 +1867,7 @@ function showModel(parts: PartData[], tree: TreeNode, name: string, key: string,
   resetForNewModel();
   setPcbMode(false);
   $("#back-pcb").hidden = !key.startsWith("sv:pcb:");
+  if (!pcbBody) autoColors(result.parts, filePartKeys(result.parts), new ToneBook());
   viewer.load(result.parts, result.tree);
   if (surfAna.kind) void surfAna.refresh();
   state.fileName = name;
@@ -1905,8 +1907,14 @@ function warmDrawing() {
   setTimeout(() => drawing.warm(), 4000);
 }
 
+/** Which tone each part of a document has, kept while the app runs so a part keeps its tone when others come and go. */
+const toneBooks = new Map<string, ToneBook>();
+function toneBook(id: string) { let b = toneBooks.get(id); if (!b) toneBooks.set(id, b = new ToneBook()); return b; }
+
 /** A modelled part's body after a rebuild: the first time like a newly opened file, later keeping the view and tools. */
 function showPartModel(data: PartData | null, name: string, first: boolean) {
+  const d = modeller.store?.doc;
+  if (data && d) autoColors([data], [{ key: d.id, own: !!d.color, material: d.material }], toneBook(d.id));
   showModelled(data ? [data] : [], { name, parts: data ? [0] : [], children: [] }, name, first);
 }
 
@@ -2256,6 +2264,8 @@ function overallSize(): THREE.Vector3 {
   return viewer.computeBounds().getSize(new THREE.Vector3());
 }
 
+/** Properties ▸ File details is open (the STEP header, folded at first). */
+let fileDetails = false;
 function renderProps() {
   const el = $("#props");
   if (!viewer.parts.length) {
@@ -2286,7 +2296,7 @@ function renderProps() {
       const ed = e.edge;
       rows.push(["Curve", t(ed.type)], ["Length", fmtLen(ed.length)]);
       if (ed.radius) rows.push(["Radius", fmtLen(ed.radius)], ["Diameter", fmtLen(ed.radius * 2)], ["Centre", fmtVec(viewer.toWorld(p, ed.center!))]);
-      if (ed.sweep && ed.type === "arc") rows.push(["Sweep", `${((ed.sweep * 180) / Math.PI).toFixed(3)}°`]);
+      if (ed.sweep && ed.type === "arc") rows.push(["Sweep", fmtAngle(ed.sweep)]);
       if (ed.dir) rows.push(["Direction", fmtVec(viewer.dirToWorld(p, ed.dir), false)]);
       rows.push(["Start", fmtVec(viewer.toWorld(p, ed.start))], ["End", fmtVec(viewer.toWorld(p, ed.end))]);
     }
@@ -2324,22 +2334,24 @@ function renderProps() {
     const rows: [string, string][] = [];
     const m = state.meta;
     const s = overallSize();
+    const file: [string, string][] = [];
     rows.push(["Parts", String(viewer.parts.length)], ["Overall size", `${fmtLen(s.x, false)} × ${fmtLen(s.y, false)} × ${fmtLen(s.z)}`]);
     if (m) {
-      rows.push(["Protocol", esc(m.protocol)], ["Schema", esc(m.schema)]);
-      if (m.system) rows.push(["Created with", esc(m.system)]);
-      if (m.timestamp) rows.push(["Timestamp", esc(m.timestamp)]);
-      if (m.author.trim()) rows.push(["Author", esc(m.author)]);
-      if (m.organization.trim()) rows.push(["Organisation", esc(m.organization)]);
-      if (m.description) rows.push(["Description", esc(m.description)]);
-      rows.push(["STEP entities", m.entityCount.toLocaleString()], ["Products", String(m.products.length)]);
+      file.push(["Protocol", esc(m.protocol)], ["Schema", esc(m.schema)]);
+      if (m.system) file.push(["Created with", esc(m.system)]);
+      if (m.timestamp) file.push(["Timestamp", esc(m.timestamp)]);
+      if (m.author.trim()) file.push(["Author", esc(m.author)]);
+      if (m.organization.trim()) file.push(["Organisation", esc(m.organization)]);
+      if (m.description) file.push(["Description", esc(m.description)]);
+      file.push(["STEP entities", m.entityCount.toLocaleString()], ["Products", String(m.products.length)]);
       if (m.materials.length) rows.push(["Materials", esc(m.materials.join(", "))]);
       const pmi = Object.entries(m.pmi);
-      rows.push(["PMI / GD&T", pmi.length ? esc(pmi.map(([k, v]) => `${k.toLowerCase().replace(/_/g, " ")} ${v}`).join(", ")) + " " + t("(listed; not drawn)") : t("none")]);
+      file.push(["PMI / GD&T", pmi.length ? esc(pmi.map(([k, v]) => `${k.toLowerCase().replace(/_/g, " ")} ${v}`).join(", ")) + " " + t("(listed; not drawn)") : t("none")]);
     }
-    html += kv(rows) + `<p class="muted">${asm.active && asm.isLight ? t("Opened lightweight: click a part in the tree, or build all parts to inspect faces and edges.") : t("Click a face or edge to inspect it, or a part in the tree.")}</p>`;
+    html += kv(rows) + (file.length ? `<details class="file-details"${fileDetails ? " open" : ""}><summary>${t("File details")}</summary>${kv(file)}</details>` : "") + `<p class="muted">${asm.active && asm.isLight ? t("Opened lightweight: click a part in the tree, or build all parts to inspect faces and edges.") : t("Click a face or edge to inspect it, or a part in the tree.")}</p>`;
   }
   el.innerHTML = html;
+  el.querySelector<HTMLDetailsElement>(".file-details")?.addEventListener("toggle", ev => { fileDetails = (ev.target as HTMLDetailsElement).open; });
   bindPropControls();
 }
 
@@ -2370,10 +2382,7 @@ function bindPropControls() {
   $("#p-reset")?.addEventListener("click", () => {
     if (own?.ids.length && asm.doc?.components.some(c => c.color && own.ids.includes(c.id))) asm.setColors(own.ids, null);
     ps.forEach(p => {
-      p.baseColor.setRGB(...p.data.color, THREE.SRGBColorSpace);
-      p.material.color.set(p.data.colors ? 0xffffff : p.baseColor);
-      p.material.vertexColors = !!p.data.colors;
-      p.material.needsUpdate = true;
+      viewer.resetColor(p);
       p.opacity = 1;
       viewer.applyPartAppearance(p);
     });
@@ -3240,7 +3249,7 @@ function hover() {
   const tag = snap.section && snap.kind !== "onCap" ? t("Cut {what}", { what: t(labels[snap.kind]).toLowerCase() }) : t(labels[snap.kind]);
   marker.innerHTML = `<i class="glyph"></i>` + (snap.kind === "onFace" ? "" : `<span class="snap-tag">${tag}</span>`);
   $("#st-snap").textContent = tag;
-  $("#st-coord").textContent = fmtVec(snap.point) + (snap.normal ? `   n ${fmtVec(snap.normal, false)}` : "");
+  $("#st-coord").textContent = fmtVec(snap.point, true, true) + (snap.normal ? `   n ${fmtVec(snap.normal, false)}` : "");
   const ent = entityFromSnap(snap);
   showEntity(hl.hoverFace, hl.hoverEdge, ent.kind === "point" ? null : ent);
 }
@@ -3644,17 +3653,20 @@ vaultPanel.listeners.add(() => vaultMenu.stale());
 $("#vault-btn").addEventListener("click", e => vaultMenu.toggle(e.currentTarget as HTMLElement));
 
 // ---------- display / views ----------
+/** The view bar's style button and More button follow what they stand for (set where the bar is made). */
+let syncHudStyle = () => {}, syncHudMore = () => {};
 function setMode(m: DisplayMode) {
   viewer.setMode(m);
   edgeDepth(hl.hoverEdge); edgeDepth(hl.selEdge);
   section.rebuild();
-  $$("#display-mode button").forEach(b => b.classList.toggle("on", b.dataset.mode === m));
+  $$("#display-mode button").forEach(b => { b.classList.toggle("on", b.dataset.mode === m); b.setAttribute("aria-pressed", String(b.dataset.mode === m)); });
+  syncHudStyle();
 }
 $$("#display-mode button").forEach(b => b.addEventListener("click", () => setMode(b.dataset.mode as DisplayMode)));
 function setProjection(p: "perspective" | "orthographic") {
   viewer.setProjection(p);
   storage.set("sv:proj", p);
-  $$("#projection button").forEach(b => b.classList.toggle("on", b.dataset.proj === p));
+  $$("#projection button").forEach(b => { b.classList.toggle("on", b.dataset.proj === p); b.setAttribute("aria-pressed", String(b.dataset.proj === p)); });
   if (dragControls) dragControls.camera = viewer.camera;
   section.updateCamera();
 }
@@ -3760,9 +3772,10 @@ const nav = bindNavigation({
   },
 });
 const sessionViews = new Map<string, NamedView[]>();
-// Heads-up view bar (FR-UI-022): with a part or an assembly open, the view commands float at the top centre of the
-// view (as in other CAD apps): Zoom to area, Previous view, the standard views, projection and display style. The
-// header's own groups are moved there (their buttons and handlers stay the same) and go back for model files.
+// Heads-up view bar (FR-UI-022): with a part or an assembly open, five named buttons float at the top centre of the
+// view: Fit, Views, Section, the display style and More (zoom to area, previous view, projection, lasso, what is shown).
+// The header's own groups (views, projection, display style) are moved into its menus, with the same buttons and
+// handlers, and go back to the header for model files.
 {
   const hud = document.createElement("div");
   hud.id = "hud";
@@ -3770,68 +3783,112 @@ const sessionViews = new Map<string, NamedView[]>();
   // A plain group, not role=toolbar: a toolbar's arrow keys would move focus along it, so after a click on Front the
   // arrows did nothing at all; here they turn the view, as in other CAD apps (exam #78).
   hud.setAttribute("role", "group");
-  hud.setAttribute("aria-label", t("View"));
   hud.hidden = true;
-  hud.innerHTML = `<div class="seg" role="group"><button type="button" data-hud="area" title="${t("Zoom to area")}" aria-label="${t("Zoom to area")}">${icon("zoomArea")}</button>`
-    + `<button type="button" data-hud="prev" title="${t("Previous view (Alt+Z)")}" aria-label="${t("Previous view (Alt+Z)")}">${icon("prevView")}</button>`
-    + `<button type="button" data-hud="section" aria-pressed="false" title="${t("Section view")}" aria-label="${t("Section view")}">${icon("section")}</button>`
-    // Lasso selection (FR-SEL-008 P2): while on, a left drag from empty space draws a lasso instead of a box.
-    + `<button type="button" data-hud="lasso" aria-pressed="${lassoMode()}" title="${t("Lasso selection: drag clockwise for what is wholly inside, anticlockwise for what it touches")}" aria-label="${t("Lasso selection")}">${icon("lasso")}</button></div>`;
-  hud.querySelector('[data-hud="lasso"]')!.addEventListener("click", e => { const b = e.currentTarget as HTMLElement, on = !lassoMode(); setLassoMode(on); b.setAttribute("aria-pressed", String(on)); b.classList.toggle("on", on); });
-  hud.querySelector('[data-hud="lasso"]')!.classList.toggle("on", lassoMode());
-  hud.querySelector('[data-hud="section"]')!.addEventListener("click", () => toggleSectionView());
-  hud.querySelector('[data-hud="area"]')!.addEventListener("click", () => nav.startZoomArea());
-  hud.querySelector('[data-hud="prev"]')!.addEventListener("click", () => nav.previousView());
-  // Hide/Show item types (gap list M4): an eye menu with one switch per kind of reference item, plus all at once.
-  {
-    const seg = hud.querySelector(".seg")!;
-    const btn = document.createElement("button");
-    btn.type = "button"; btn.dataset.hud = "items"; btn.setAttribute("aria-haspopup", "true"); btn.setAttribute("aria-expanded", "false");
-    btn.innerHTML = `${icon("show")}▾`;
-    seg.append(btn);
-    const menu = document.createElement("div");
-    menu.className = "hud-items"; menu.hidden = true; menu.setAttribute("role", "group");
-    const draw = () => {
-      const on = viewItems();
-      // Redrawn on every switch: keep the keyboard focus on the same control, so Esc and Tab still work.
-      const had = document.activeElement instanceof HTMLElement && menu.contains(document.activeElement) ? document.activeElement : null;
-      const focusSel = had ? (had.dataset.vi ? `[data-vi="${had.dataset.vi}"]` : had.dataset.viAll ? `[data-vi-all="${had.dataset.viAll}"]` : null) : null;
-      menu.innerHTML = `<div class="hud-items-h">${t("Hide/Show items")}</div>`
-        + VIEW_ITEMS.map(([k, label]) => `<label><input type="checkbox" data-vi="${k}"${on[k] ? " checked" : ""}> ${t(label)}</label>`).join("")
-        + `<div class="hud-items-all"><button type="button" data-vi-all="1">${t("Show all")}</button><button type="button" data-vi-all="0">${t("Hide all")}</button></div>`;
-      const any = VIEW_ITEMS.some(([k]) => !on[k]);
-      btn.classList.toggle("on", any);
-      btn.title = t(any ? "Hide/Show items (some hidden)" : "Hide/Show items"); btn.setAttribute("aria-label", t("Hide/Show items"));
-      if (focusSel) menu.querySelector<HTMLElement>(focusSel)?.focus();
-    };
-    draw();
-    menu.addEventListener("change", e => { const i = e.target as HTMLInputElement; if (i.dataset.vi) setViewItem(i.dataset.vi as ViewItem, i.checked); });
-    menu.addEventListener("click", e => { const b = (e.target as HTMLElement).closest<HTMLElement>("[data-vi-all]"); if (b) setViewItem(null, b.dataset.viAll === "1"); });
-    onViewItems(draw);
-    onLangChange(draw);
-    const open = (on: boolean) => {
-      menu.hidden = !on; btn.setAttribute("aria-expanded", String(on));
-      if (!on) return;
-      const r = btn.getBoundingClientRect(), vp = $("#viewport").getBoundingClientRect();
-      menu.style.top = `${r.bottom - vp.top + 6}px`;
-      menu.style.left = `${Math.max(8, Math.min(r.left - vp.left, vp.width - menu.offsetWidth - 8))}px`;
-      menu.querySelector<HTMLElement>("input")?.focus();
-    };
-    btn.addEventListener("click", () => open(menu.hidden));
-    document.addEventListener("pointerdown", e => { if (!menu.hidden && !menu.contains(e.target as Node) && !btn.contains(e.target as Node)) open(false); });
-    // Esc closes it wherever the focus is (a click in it may leave the focus on the page).
-    window.addEventListener("keydown", e => { if (e.key === "Escape" && !menu.hidden) { e.stopPropagation(); e.preventDefault(); open(false); btn.focus(); } }, true);
-    $("#viewport").append(menu);
+  const caret = `<span class="hud-v" aria-hidden="true">▾</span>`;
+  const part = (k: string, pic: string, menu = false) => `<button type="button" data-hud="${k}"${menu ? ` aria-haspopup="true" aria-expanded="false" aria-controls="hud-${k}"` : ""}><span class="hud-i">${pic}</span><span class="hud-l"></span>${menu ? caret : ""}</button>`;
+  hud.innerHTML = part("fit", icon("fit")) + part("views", icon("view"), true) + part("section", icon("section")) + part("style", "", true) + part("more", icon("show"), true);
+  const btn = (k: string) => hud.querySelector<HTMLButtonElement>(`:scope > [data-hud="${k}"]`)!;
+  btn("section").setAttribute("aria-pressed", "false");
+  btn("fit").addEventListener("click", () => viewer.fit());
+  btn("section").addEventListener("click", () => toggleSectionView());
+
+  // The three menus: one open at a time; Esc, a click outside or a pick closes it.
+  const pops = new Map<string, HTMLElement>();
+  const open = (k: string | null, focus = false) => {
+    for (const [name, m] of pops) {
+      const on = name === k;
+      if (!on && !m.hidden && focus) btn(name).focus();
+      m.hidden = !on;
+      btn(name).setAttribute("aria-expanded", String(on));
+      if (!on) continue;
+      const r = btn(name).getBoundingClientRect(), vp = $("#viewport").getBoundingClientRect();
+      m.style.top = `${r.bottom - vp.top + 7}px`;
+      m.style.left = `${Math.max(8, Math.min(r.left - vp.left, vp.width - m.offsetWidth - 8))}px`;
+      m.style.maxHeight = `${Math.max(120, vp.bottom - r.bottom - 16)}px`;
+      m.querySelector<HTMLElement>("button.on, button:not([hidden]), input")?.focus();
+    }
+  };
+  for (const k of ["views", "style", "more"]) {
+    const m = document.createElement("div");
+    m.id = `hud-${k}`; m.className = "hud-pop"; m.hidden = true; m.setAttribute("role", "group");
+    // a view, a style or a tool is one choice; the switches (what is shown, the lasso) stay open for the next
+    m.addEventListener("click", e => { if ((e.target as HTMLElement).closest("button:not([data-stay], [data-vi-all])")) open(null, true); });
+    m.addEventListener("keydown", e => {
+      const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+      if (!step) return;
+      const all = [...m.querySelectorAll<HTMLElement>("button, input")].filter(x => x.getClientRects().length);
+      e.preventDefault(); e.stopPropagation();
+      all[(all.indexOf(document.activeElement as HTMLElement) + step + all.length) % all.length]?.focus();
+    });
+    pops.set(k, m);
+    btn(k).addEventListener("click", () => open(m.hidden ? k : null));
+    $("#viewport").append(m);
   }
+  document.addEventListener("pointerdown", e => { const at = e.target as Node; if (![...pops].some(([k, m]) => m.contains(at) || btn(k).contains(at))) open(null); }, true);
+  // Esc closes it wherever the focus is (a click in it may leave the focus on the page).
+  window.addEventListener("keydown", e => { if (e.key === "Escape" && [...pops.values()].some(m => !m.hidden)) { e.stopPropagation(); e.preventDefault(); open(null, true); } }, true);
+
+  const more = pops.get("more")!;
+  more.innerHTML = `<button type="button" data-hud="area">${icon("zoomArea")}<span></span></button><button type="button" data-hud="prev">${icon("prevView")}<span></span><kbd>Alt+Z</kbd></button>`
+    + `<div class="hud-slot" data-slot="projection"></div>`
+    // Lasso selection (FR-SEL-008 P2): while on, a left drag from empty space draws a lasso instead of a box.
+    + `<button type="button" data-hud="lasso" data-stay aria-pressed="false">${icon("lasso")}<span></span></button><div class="hud-items" role="group"></div>`;
+  more.querySelector('[data-hud="area"]')!.addEventListener("click", () => nav.startZoomArea());
+  more.querySelector('[data-hud="prev"]')!.addEventListener("click", () => nav.previousView());
+  more.querySelector('[data-hud="lasso"]')!.addEventListener("click", () => setPrefs({ lasso: !lassoMode() }));
+  // Hide/Show item types (gap list M4): one switch per kind of reference item, plus all at once.
+  const items = more.querySelector<HTMLElement>(".hud-items")!;
+  const drawItems = () => {
+    const on = viewItems();
+    // Redrawn on every switch: keep the keyboard focus on the same control, so Esc and Tab still work.
+    const had = document.activeElement instanceof HTMLElement && items.contains(document.activeElement) ? document.activeElement : null;
+    const focusSel = had ? (had.dataset.vi ? `[data-vi="${had.dataset.vi}"]` : had.dataset.viAll ? `[data-vi-all="${had.dataset.viAll}"]` : null) : null;
+    items.setAttribute("aria-label", t("Hide/Show items"));
+    items.innerHTML = `<div class="hud-items-h">${t("Hide/Show items")}</div>`
+      + VIEW_ITEMS.map(([k, label]) => `<label><input type="checkbox" data-vi="${k}"${on[k] ? " checked" : ""}> ${t(label)}</label>`).join("")
+      + `<div class="hud-items-all"><button type="button" data-vi-all="1">${t("Show all")}</button><button type="button" data-vi-all="0">${t("Hide all")}</button></div>`;
+    if (focusSel) items.querySelector<HTMLElement>(focusSel)?.focus();
+    markMore();
+  };
+  /** More is lit while something in it changes what the view shows or how it picks, and its tooltip says what. */
+  const markMore = () => {
+    const on = viewItems(), hidden = VIEW_ITEMS.some(([k]) => !on[k]), lasso = lassoMode(), b = btn("more");
+    b.classList.toggle("on", hidden || lasso);
+    b.title = [t("View and selection tools"), ...(hidden ? [t("Hide/Show items (some hidden)")] : []), ...(lasso ? [t("Lasso selection")] : [])].join(" · ");
+  };
+  syncHudMore = markMore;
+  items.addEventListener("change", e => { const i = e.target as HTMLInputElement; if (i.dataset.vi) setViewItem(i.dataset.vi as ViewItem, i.checked); });
+  items.addEventListener("click", e => { const b = (e.target as HTMLElement).closest<HTMLElement>("[data-vi-all]"); if (b) setViewItem(null, b.dataset.viAll === "1"); });
+  onViewItems(drawItems);
+
+  /** The style button wears the style in use. */
+  syncHudStyle = () => {
+    const b = $("#display-mode").querySelector<HTMLElement>("button.on"), s = btn("style");
+    if (!b) return;
+    s.querySelector(".hud-i")!.innerHTML = b.querySelector("svg")!.outerHTML;
+    const name = b.querySelector("span")!.textContent ?? "";
+    s.title = t("Display style: {name}", { name }); s.setAttribute("aria-label", s.title);
+  };
+  const words = () => {
+    hud.setAttribute("aria-label", t("View"));
+    const say = (k: string, label: string, tip: string) => { const b = btn(k); b.querySelector(".hud-l")!.textContent = t(label); b.title = t(tip); };
+    say("fit", "Fit", "Fit all (F)"); say("views", "Views", "Standard views"); say("section", "Section", "Section view"); say("style", "Style", "Display style"); say("more", "More", "View and selection tools");
+    for (const [k, label] of [["area", "Zoom to area"], ["prev", "Previous view"], ["lasso", "Lasso selection"]] as const) more.querySelector(`[data-hud="${k}"] > span`)!.textContent = t(label);
+    more.querySelector<HTMLElement>('[data-hud="lasso"]')!.title = t("Lasso selection: drag clockwise for what is wholly inside, anticlockwise for what it touches");
+    pops.get("views")!.setAttribute("aria-label", t("Standard views")); pops.get("style")!.setAttribute("aria-label", t("Display style")); more.setAttribute("aria-label", t("More"));
+    drawItems();
+    syncHudStyle();
+  };
   $("#viewport").append(hud);
-  const moved = ["#views", "#projection", "#display-mode"].map(sel => { const el = $(sel), mark = document.createComment(sel); el.before(mark); return { el, mark }; });
+  const moved = ([["#views", "views"], ["#projection", "more"], ["#display-mode", "style"]] as const).map(([sel, k]) => { const el = $(sel), mark = document.createComment(sel); el.before(mark); return { el, mark, to: pops.get(k)!.querySelector<HTMLElement>(".hud-slot") ?? pops.get(k)! }; });
   const sync = () => {
     const app = $("#app"), modelled = app.classList.contains("model") || app.classList.contains("asm");
     // The desktop app has no header row (desktopRow below), so there an opened STEP file uses this bar as well.
     const on = (modelled || (isDesktop() && $("#empty").hidden)) && !app.classList.contains("gerber");
     if (on === !hud.hidden) return;
     hud.hidden = !on;
-    for (const { el, mark } of moved) { if (on) hud.append(el); else mark.after(el); }
+    if (!on) open(null);
+    for (const { el, mark, to } of moved) { if (on) to.append(el); else mark.after(el); }
     requestAnimationFrame(fitToolbar);
     place();
   };
@@ -3853,12 +3910,9 @@ const sessionViews = new Map<string, NamedView[]>();
   new MutationObserver(sync).observe($("#app"), { attributes: true, attributeFilter: ["class"] });
   new MutationObserver(sync).observe($("#empty"), { attributes: true, attributeFilter: ["hidden"] });
   sync();
-  onLangChange(() => {
-    for (const [k, label] of [["area", "Zoom to area"], ["prev", "Previous view (Alt+Z)"], ["section", "Section view"]] as const) {
-      const b = hud.querySelector<HTMLElement>(`[data-hud="${k}"]`)!;
-      b.title = t(label); b.setAttribute("aria-label", t(label));
-    }
-  });
+  words();
+  // after the page's own texts are translated, which the style's name comes from
+  onLangChange(() => setTimeout(words, 0));
 }
 void nav;
 /** Normal to the sketch plane, or the selected flat face; again flips to the other side, a third time goes back. */
@@ -3926,17 +3980,27 @@ window.addEventListener("keydown", e => {
 });
 $<HTMLInputElement>("#tangent-edges").checked = viewer.tangentEdges;
 $<HTMLInputElement>("#tangent-edges").addEventListener("change", e => viewer.setTangentEdges((e.target as HTMLInputElement).checked));
+$<HTMLInputElement>("#auto-colors").addEventListener("change", e => setPrefs({ autoColors: (e.target as HTMLInputElement).checked }));
+$<HTMLInputElement>("#ground-shadow").addEventListener("change", e => setPrefs({ groundShadow: (e.target as HTMLInputElement).checked }));
+viewer.groundOff = () => $("#app").classList.contains("sketching");
 // Settings ▸ View and selection: the view's own toggles (toolbar, Display menu, heads-up bar) write the same keys.
 const applyViewPrefs = (_p?: unknown, changed?: string[]) => {
   const has = (k: string) => !changed || changed.includes(k);
   if (has("tangentEdges") && getPref("tangentEdges") !== viewer.tangentEdges) viewer.setTangentEdges(getPref("tangentEdges"));
   $<HTMLInputElement>("#tangent-edges").checked = viewer.tangentEdges;
+  viewer.setAutoColors(getPref("autoColors"));
+  viewer.setGroundShadow(getPref("groundShadow"));
+  if (changed?.includes("autoColors")) { buildTree(); renderProps(); section.rebuild(); }
+  $<HTMLInputElement>("#auto-colors").checked = viewer.autoColors;
+  $<HTMLInputElement>("#ground-shadow").checked = viewer.ground.enabled;
+  document.documentElement.classList.toggle("st-numbers", getPref("statusNumbers"));
   $("#navcube").hidden = !getPref("navCube");
   viewer.animateViews = getPref("animateView");
   snapper.radiusPx = getPref("pickRadius");
   const lasso = getPref("lasso");
   if (lasso !== lassoMode()) setLassoMode(lasso);
-  document.querySelectorAll<HTMLElement>('#hud [data-hud="lasso"]').forEach(b => { b.setAttribute("aria-pressed", String(lasso)); b.classList.toggle("on", lasso); });
+  document.querySelectorAll<HTMLElement>('#hud-more [data-hud="lasso"]').forEach(b => { b.setAttribute("aria-pressed", String(lasso)); b.classList.toggle("on", lasso); });
+  syncHudMore();
   if (changed?.includes("projection")) setProjection(getPref("projection"));
 };
 applyViewPrefs();
@@ -3950,6 +4014,7 @@ $<HTMLSelectElement>("#analysis").addEventListener("change", e => surfAna.set(((
 
 function applyThemeToViewer() {
   const dark = document.documentElement.dataset.theme === "dark";
+  viewer.ground.strength = dark ? 0.55 : 0.28;
   viewer.setEdgeColor(dark ? 0x0b0d12 : 0x14181f);
 }
 function setTheme(next: "light" | "dark") {

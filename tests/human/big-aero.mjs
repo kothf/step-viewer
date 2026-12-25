@@ -74,7 +74,7 @@ async function waitSolve(label) {
   return Math.round((Date.now() - ts) / 1000);
 }
 const hidePlanes = async () => {
-  await pg.click('#hud [data-hud="items"]').catch(() => {});
+  await pg.click('#hud [data-hud="more"]').catch(() => {});
   const pl = await pg.$('.hud-items input[data-vi="planes"]');
   if (pl && (await pl.isChecked())) await pl.click();
   await pg.keyboard.press("Escape");

@@ -1,7 +1,11 @@
-/* Cyrillic fallbacks for systems without Segoe UI / Roboto (Linux): only Cyrillic code points use
-   them (unicode-range), so Latin text keeps its metrics. */
-@font-face { font-family: "UI Cyrillic"; src: local("Noto Sans"), local("DejaVu Sans"), local("Liberation Sans"), local("Ubuntu"), local("Arial"); unicode-range: U+0400-052F, U+1C80-1C8F, U+2DE0-2DFF, U+A640-A69F; }
-@font-face { font-family: "UI Cyrillic Mono"; src: local("DejaVu Sans Mono"), local("Noto Sans Mono"), local("Liberation Mono"), local("Consolas"); unicode-range: U+0400-052F, U+1C80-1C8F, U+2DE0-2DFF, U+A640-A69F; }
+/* The interface fonts travel with the app (Inter and JetBrains Mono, SIL Open Font License), so it looks the same on
+   every computer. Only the letters a page shows are loaded; a sign neither font has comes from the system. */
+@font-face { font-family: "Inter"; font-weight: 100 900; font-display: swap; src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2"); unicode-range: U+0-FF, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+304, U+308, U+329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Inter"; font-weight: 100 900; font-display: swap; src: url("@fontsource-variable/inter/files/inter-cyrillic-wght-normal.woff2") format("woff2"); unicode-range: U+301, U+400-45F, U+490-491, U+4B0-4B1, U+2116; }
+@font-face { font-family: "Inter"; font-weight: 100 900; font-display: swap; src: url("@fontsource-variable/inter/files/inter-greek-wght-normal.woff2") format("woff2"); unicode-range: U+370-3FF; }
+@font-face { font-family: "JetBrains Mono"; font-weight: 100 800; font-display: swap; src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); unicode-range: U+0-FF, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "JetBrains Mono"; font-weight: 100 800; font-display: swap; src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-cyrillic-wght-normal.woff2") format("woff2"); unicode-range: U+301, U+400-45F, U+490-491, U+4B0-4B1, U+2116; }
+@font-face { font-family: "JetBrains Mono"; font-weight: 100 800; font-display: swap; src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-greek-wght-normal.woff2") format("woff2"); unicode-range: U+370-3FF; }
 
 :root {
   /* Design tokens. Every text/background pair meets WCAG 2.1 AA (4.5:1) in both themes. */
@@ -19,7 +23,7 @@
   --danger: #d32f2f;
   --warn-text: #8a5600;
   --scrim: rgba(15, 20, 30, 0.45);
-  --font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "UI Cyrillic", sans-serif;
+  --font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --fs-caption: 12px;
   --fs-body: 14px;
   --fs-subtitle: 18px;
@@ -28,7 +32,7 @@
   --vp-top: #f8fafc;
   --vp-bottom: #c9d2de;
   --shadow: 0 6px 24px rgba(20, 30, 50, 0.12);
-  --mono: ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, "UI Cyrillic Mono", monospace;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, monospace;
   color-scheme: light;
 }
 :root[data-theme="dark"] {
@@ -57,11 +61,13 @@
 html, body { margin: 0; height: 100%; }
 body {
   font: 13px/1.4 var(--font);
+  /* Inter runs a little wide at these sizes */
+  letter-spacing: -0.011em;
   color: var(--text);
   background: var(--bg);
   overflow: hidden;
 }
-button, select, input { font: inherit; color: inherit; }
+button, select, input, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
 #app.gerber, .modal, .toasts { font-size: var(--fs-body); }
 
 /* ---------- interaction states: default, hover, active, focus (keyboard), disabled ---------- */
@@ -195,7 +201,7 @@ input[type="color"] { width: 28px; height: 24px; padding: 0; border: 1px solid v
 .tb-sr, .cm-icons #tools .tb-lbl, .tb-icons .tb-lbl {
   position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
 }
-#app:not(.gerber) #display-mode button, #app:not(.gerber) #projection button, #app:not(.gerber) #views button[data-view="fit"] { padding: 4px 7px; display: inline-grid; place-items: center; }
+#app:not(.gerber) .topbar :is(#display-mode button, #projection button, #views button[data-view="fit"]) { padding: 4px 7px; display: inline-grid; place-items: center; }
 .topbar.tb-nobrand .brand-txt { display: none; }
 .topbar.tb-nodisp .disp-lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
 .topbar.tb-wrap { flex-wrap: wrap; overflow: visible; row-gap: 0; padding-top: 7px; }
@@ -454,6 +460,8 @@ details > :last-child { margin-bottom: 12px; }
 .snaps { display: flex; gap: 8px; align-items: center; color: var(--muted); }
 .st-snap { color: var(--warn-text); font-weight: 600; min-width: 70px; }
 .st-kernel { color: var(--muted); white-space: nowrap; }
+/* Model counts, rebuild time, frames per second and "Exact geometry" once it is there: only when Settings asks for them. */
+html:not(.st-numbers) #app:not(.gerber) :is(#st-stats, #st-fps, .st-kernel[data-state="ready"]), html:not(.st-numbers) #app.gerber #st-fps { display: none; }
 /* Smart measure's prompt lives here, CAD app style, never over the model. */
 .st-hint { color: var(--muted); min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .st-hint b { color: var(--text); font-weight: 600; }
@@ -697,11 +705,11 @@ dialog table.keys td:first-child { font-family: inherit; font-size: inherit; whi
   #app:not(.gerber) .open-grp { gap: 2px; }
   #app:not(.gerber) .open-long { display: none; }
   #app:not(.gerber) .open-short { display: inline; }
-  #app:not(.gerber) #views button:not([data-view="fit"]):not([data-view="more"]) { display: none; }
+  #app:not(.gerber) .topbar #views button:not([data-view="fit"]):not([data-view="more"]) { display: none; }
 }
 /* The views hidden in a narrow header are in the ▾ menu beside Fit (exam #61). */
 #views-more { display: none; min-width: 24px; min-height: 24px; }
-@media (max-width: 1599px) { #app:not(.gerber) #views-more { display: inline-flex; } }
+@media (max-width: 1599px) { #app:not(.gerber) .topbar #views-more { display: inline-flex; } }
 @media (max-width: 1359px) { #app:not(.gerber) .brand-txt { display: none; } }
 @media (max-width: 1279px) {
   #app:not(.gerber) .seg button { padding: 5px 6px; font-size: 12px; }
@@ -914,6 +922,10 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 .pm-def[data-state=full] { color: var(--text); }
 .pm-def[data-state=under] { color: var(--accent-text); }
 .pm-def[data-state=over] { color: var(--danger); }
+.pm-colours { margin: 2px 0 6px; font-size: 12px; }
+.pm-colours, .file-details { padding: 0; border: 0; }
+.pm-colours > summary, .file-details > summary { width: fit-content; padding: 2px 0; font-weight: 400; color: var(--accent-text); }
+.file-details { margin: 8px 0; }
 .pm-legend { list-style: none; margin: 4px 0 6px; padding: 0; font-size: 12px; color: var(--muted); }
 .pm-legend li { display: flex; align-items: center; gap: 6px; padding: 1px 0; }
 .pm-legend .sw { flex: none; width: 18px; height: 0; border-top: 3px solid; }
@@ -1022,7 +1034,7 @@ html.desktop .drw-right [data-a="help"] { display: none; }
 .cm-foot .doc :is(.doc-dot, .doc-name) { display: none; }
 .cm-foot.ft-tabs .cm-tabs button { padding-inline: 5px; }
 .cm-foot.ft-nodisp .disp-lbl, .cm-foot.ft-icons .cm-quick .mc-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-#app:not(.model, .asm) #hud :is([data-hud="lasso"], [data-hud="items"]) { display: none; }
+#app:not(.model, .asm) #hud-more :is([data-hud="lasso"], .hud-items) { display: none !important; }
 #viewport:has(.hud:not([hidden])) #th-summary { top: 52px; }
 #pack-dlg .pack-list { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin: 8px 0; max-height: 40vh; overflow-y: auto; }
 #pack-dlg .pm-field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
@@ -1125,7 +1137,7 @@ html.desktop .drw-right [data-a="help"] { display: none; }
 .ft-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 .ft-row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 .ft-row.dragging { opacity: .5; }
-.ft-ext { font-size: 11px; font-weight: 700; padding: 0 2px; color: var(--muted, #6b7280); font-family: ui-monospace, monospace; }
+.ft-ext { font-size: 11px; font-weight: 700; padding: 0 2px; color: var(--muted, #6b7280); font-family: var(--mono); }
 .ft-rel { font-size: 11px; font-weight: 700; padding: 0 2px; }
 .ft-row.ft-parent .ft-rel { color: var(--accent-text); }
 .ft-row.ft-child .ft-rel { color: #7c3aed; }
@@ -1380,7 +1392,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .motion .mo-f input[type=text] { width: 9em; }
 .motion .mo-f input.mo-n { width: 4.5em; }
 .motion .mo-pts { align-items: flex-start; }
-.motion .mo-f input.mo-expr { width: 14em; font-family: ui-monospace, monospace; }
+.motion .mo-f input.mo-expr { width: 14em; font-family: var(--mono); }
 .motion .mo-pts textarea { width: 12em; font: inherit; font-variant-numeric: tabular-nums; resize: vertical; }
 .motion select, .motion input[type=text], .motion textarea { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px; min-height: 24px; }
 .motion .mo-ib { width: 26px; height: 24px; font-size: 13px; color: var(--text); }
@@ -1702,8 +1714,27 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 /* Heads-up view bar (FR-UI-022): view commands at the top centre of the view for parts and assemblies */
 .hud { position: absolute; top: 8px; left: 8px; z-index: 5; display: flex; gap: 4px; padding: 3px; background: color-mix(in srgb, var(--panel) 90%, transparent); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow); backdrop-filter: blur(3px); }
 .hud[hidden] { display: none; }
-.hud .seg { background: var(--panel); }
-.hud [data-hud] { font-size: 14px; line-height: 1; padding: 4px 8px; min-height: 24px; min-width: 24px; }
+.hud > button { display: inline-flex; align-items: center; gap: 5px; height: 28px; min-width: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: none; cursor: pointer; font-size: 12px; white-space: nowrap; }
+.hud > button:hover, .hud > button[aria-expanded="true"] { background: var(--panel-2); }
+.hud > button.on, .hud > button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }
+.hud .hud-i { display: inline-flex; }
+.hud .hud-v { font-size: 9px; color: var(--muted); }
+/* Its menus: the header's groups as named rows, with their keys. */
+.hud-pop { position: absolute; z-index: 6; min-width: 200px; padding: 5px; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow); font-size: 13px; }
+.hud-pop :is(.seg, .hud-slot > .seg) { display: flex; flex-direction: column; border: 0; border-radius: 0; overflow: visible; }
+#app:not(.gerber) .hud-pop button:not([data-vi-all]) { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 28px; padding: 4px 8px; border: 0; border-radius: 6px; background: none; cursor: pointer; text-align: start; white-space: nowrap; }
+#app:not(.gerber) .hud-pop button:not([data-vi-all]):hover { background: var(--panel-2); }
+#app:not(.gerber) .hud-pop button.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.hud-pop .tb-sr { position: static !important; width: auto; height: auto; overflow: visible; clip: auto; clip-path: none; }
+.hud-pop button[data-key]::after { content: attr(data-key); margin-inline-start: auto; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font: 400 11.5px var(--mono); }
+.hud-pop kbd { margin-inline-start: auto; }
+#app:not(.gerber) .hud-pop #views :is([data-view="fit"], [data-view="more"]) { display: none; }
+.topbar #views button:not([data-view="fit"]) svg, .topbar #views :is([data-view="back"], [data-view="left"], [data-view="bottom"]) { display: none; }
+.hud-slot, .hud-items { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.hud-slot { border-bottom: 1px solid var(--line); margin-bottom: 4px; padding-bottom: 4px; }
+/* A narrow view: the icons say it, the names stay in the tooltips. */
+#viewport { container: view / inline-size; }
+@container view (max-width: 760px) { .hud .hud-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .hud > button { padding: 0 6px; } }
 /* The status line, filter, fly-out tree and breadcrumbs start below the heads-up bar, so it never covers them. */
 #viewport:has(.hud:not([hidden])) .mc-bar { top: 48px; }
 
@@ -1868,13 +1899,11 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 /* Over an assembly only its planes can be turned off at once: its parts show no other reference items. */
 #app.asm .hud-items :is(label:not(:has([data-vi="planes"])), .hud-items-all) { display: none; }
 .ft-row.ft-plane.off .ft-name, .ft-row.ft-plane.off .ft-ico { opacity: 0.6; }
-#hud [data-hud="items"].on { color: var(--accent); }
-.hud-items { position: absolute; z-index: 6; min-width: 180px; padding: 6px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
-.hud-items[hidden] { display: none; }
+.hud-items { padding: 6px 8px 2px; display: flex; flex-direction: column; gap: 2px; }
 .hud-items-h { font-weight: 600; margin-bottom: 2px; }
 .hud-items label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
 .hud-items-all { display: flex; gap: 6px; margin-top: 4px; }
-.hud-items-all button { flex: 1; font-size: 11px; }
+.hud-items-all button { flex: 1; font-size: 12px; min-height: 24px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: pointer; }
 /* Isolate in assemblies (gap list A1/A2): a small bar at the bottom of the view while isolated. */
 .asm-iso { position: absolute; bottom: 12px; left: 16px; right: 16px; margin-inline: auto; width: fit-content; max-width: calc(100% - 32px); z-index: 6; display: flex; gap: 8px; align-items: center; padding: 5px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow); font-size: 12px; }
 .asm-iso select, .asm-iso button { font-size: 12px; }
@@ -2381,4 +2410,4 @@ dl.pm-kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
 @media (prefers-reduced-motion: reduce) { .ai-btn[data-state="busy"] .ai-dot { animation: none; } }
 
 /* the view bar over the model is narrow beside the view cube */
-#hud svg.i3 { width: 16px; height: 16px; }
+#hud svg.i3, .hud-pop svg.i3 { width: 18px; height: 18px; flex: none; }

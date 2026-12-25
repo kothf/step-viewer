@@ -26,6 +26,7 @@ import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import type { Viewer } from "../viewer/Viewer";
+import { materialTone, NO_COLOR } from "../viewer/autoColor";
 import type { EdgeInfo, FaceInfo, PartData } from "../topology";
 import { pickFacts, NO_PICK, type Pick } from "../ai/pick";
 import { edgeLoop, sameEdges, tangentChain } from "./chain";
@@ -228,7 +229,7 @@ type Mode =
   /** Picking a sketch plane: for a new sketch, or for an existing one (`edit`: Edit sketch plane, FR-SK-007). */
   | { kind: "plane"; edit?: { id: string; plane: PlaneRef; xAxis?: SketchFeature["xAxis"]; pickX?: boolean } }
   | { kind: "sketch"; id: string; editor: SketchEditor; entry: string; isNew: boolean }
-  | { kind: "feature"; draft: Feature; index: number; isNew: boolean; focus?: Focus; instant?: boolean }
+  | { kind: "feature"; draft: Feature; index: number; isNew: boolean; focus?: Focus; instant?: boolean; tried?: boolean }
   | { kind: "props"; draft: PartDoc }
   | { kind: "eq"; draft: GlobalVar[] }
   | { kind: "cfg" };
@@ -271,7 +272,7 @@ function freePoints(sk: Feature): { id: string; x: number; y: number }[] {
 /** Features whose result mirror and patterns can copy. */
 const SEED_TYPES = new Set(["extrude", "revolve", "mirror", "lpattern", "cpattern", "spattern", "hole"]);
 
-const DEFAULT_COLOR: V3 = [0.72, 0.75, 0.8];
+const DEFAULT_COLOR: V3 = NO_COLOR;
 const STD_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
 /** Tree icons by feature type. */
 /** Feature commands that never take a plane: the standard planes stay out of the view while they are open. */
@@ -2675,6 +2676,8 @@ export class ModelController {
 
   ok(repeat = false) {
     const m = this.mode;
+    // ✓ tried on a command that still lacks something: from now on the panel says it as an error.
+    if (m.kind === "feature" && m.isNew && !m.tried) { m.tried = true; queueMicrotask(() => { if (this.mode === m) this.renderPanel(); }); }
     if (m.kind === "sketch") {
       // Picks waiting in Convert entities go in, as the sketch's ✓ would in other CAD apps.
       if (m.editor.tool === "convert" && m.editor.converting?.items.length) m.editor.convertOk();
@@ -2947,6 +2950,8 @@ export class ModelController {
   }
 
   private exitMode(_keep: boolean) {
+    // The colour legend has been seen in this sketch: later ones start with it folded, unless it was set by hand.
+    if (this.mode.kind === "sketch") { try { if (localStorage.getItem("mc:skLegend") === null) this.keepLegend(false); } catch { /* view only */ } }
     const m = this.mode;
     if (m.kind === "sketch") {
       if (this.holeParked?.sketch === m.id) this.holeParked = null;
@@ -5656,7 +5661,7 @@ export class ModelController {
 
   /** Opens the browser's colour picker for a face or feature appearance (gap list M2). */
   private pickAppearance(kind: "face" | "feature", key: string) {
-    const cur = (kind === "face" ? this.doc.faceColors?.[key] : this.doc.featureColors?.[key]) ?? this.doc.color ?? DEFAULT_COLOR;
+    const cur = (kind === "face" ? this.doc.faceColors?.[key] : this.doc.featureColors?.[key]) ?? this.doc.color ?? materialTone(this.doc.material) ?? DEFAULT_COLOR;
     pickColour(cur, c => this.setAppearance(kind, key, c));
   }
 
@@ -6278,7 +6283,7 @@ export class ModelController {
     const len = (v: number) => trimNum(v * fu, Math.max(dec, 2)), ang = (v: number) => trimNum(v, 2);
     const s = holeSection(f), lines = holeCallout(f, len, ang, x => t(x), holeCount(f));
     return `<div class="pm-hpreview" data-hpreview>${s ? holeDiagram(s) : ""}<div class="pm-hcallout" translate="no" aria-label="${esc(t("Callout"))}">${lines.map(l => `<div>${esc(l)}</div>`).join("")}</div>`
-      + `<p class="pm-help muted">${esc(f.sketch ? t("The hole centres are the points of the position sketch: dimension and constrain them there. Click the face to add a point.") : f.plane ? t("Click on the face: the position sketch opens with the Point tool, so the holes can be dimensioned. Or pick a sketch with points in the tree.") : t("Click the flat face (or a plane) for the holes, or pick a sketch with points in the tree."))}</p></div>`;
+      + `<p class="pm-help muted">${esc(f.sketch ? t("The hole centres are the points of the position sketch: dimension and constrain them there. Click the face to add a point.") : f.plane ? t("Click on the face: the position sketch opens with the Point tool, so the holes can be dimensioned. Or pick a sketch with points in the tree.") : t("Or pick a sketch with points in the tree."))}</p></div>`;
   }
 
   /**
@@ -8450,6 +8455,9 @@ export class ModelController {
     });
   }
 
+  /** What a command just opened still needs picked (the panel's step line), "" once it has it. */
+  private asking = "";
+
   /** The status bar line of the open command: what a click in the view does now (it follows the focused box). */
   private syncModeStatus() {
     const m = this.mode;
@@ -8462,7 +8470,7 @@ export class ModelController {
         : m.kind === "feature" && m.draft.type === "shell" ? t(m.focus === "mthick" ? "Click walls that need their own thickness; click again to remove." : "Click the faces to leave open; click again to remove.")
         : m.kind === "feature" && m.draft.type === "sketch3d" ? $("#mc-status").textContent
         : m.kind === "feature" && m.draft.type === "delbody" ? t("Red bodies are deleted. Click a face to pick or drop one.")
-        : m.kind === "feature" ? t("Set the values; the view shows the result.") : "";
+        : m.kind === "feature" ? m.isNew && !m.tried && this.asking || t("Set the values; the view shows the result.") : "";
       // The open panel says it under its title, so the view stays free; screen readers still hear it from here.
       const quiet = (m.kind === "plane" && !m.edit?.pickX) || (m.kind === "feature" && m.draft.type !== "sketch3d");
       $("#mc-status").classList.toggle("sr-only", quiet);
@@ -9873,7 +9881,7 @@ export class ModelController {
     let html = row("folder:bodies", open ? "▾" : "▸", t("Solid Bodies ({n})", { n: list.length }), "", " ft-bodies", ` aria-expanded="${open}"`);
     if (!open) return html;
     const st = this.doc.bodies ?? {};
-    const hex = (c?: V3) => "#" + (c ?? this.doc.color ?? DEFAULT_COLOR).map(x => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, "0")).join("");
+    const hex = (c?: V3) => "#" + (c ?? this.doc.color ?? materialTone(this.doc.material) ?? DEFAULT_COLOR).map(x => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, "0")).join("");
     for (const b of list) {
       const hidden = !!st[b.key]?.hidden, name = this.bodyName(b.key);
       const tools = `<span class="ft-tools"><button class="icon ft-eye${hidden ? " off" : ""}" tabindex="-1" data-a="bhide" title="${esc(hidden ? t("Show body") : t("Hide body"))}" aria-label="${esc(hidden ? t("Show body") : t("Hide body"))}: ${esc(name)}">${hidden ? EYE_OFF : EYE}</button>`
@@ -10208,7 +10216,10 @@ export class ModelController {
     const sketchSel = (cur: string, rev = false) => `<label class="pm-field"><span>${esc(t("Sketch"))}</span><select data-k="sketch">${sketches.filter(s => !rev || s.id === cur || !loneLine(s)).map(s => `<option value="${s.id}"${s.id === cur ? " selected" : ""}>${esc(featureLabel(s.name))}</option>`).join("")}</select></label>`;
     const name = `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="name" value="${esc(featureLabel(f.name))}" spellcheck="false" translate="no" /></label>`;
     const status = (f.type === "fillet" || f.type === "chamfer") ? this.last?.preview?.status as FeatureStatus | undefined : this.last?.statuses.find(s => s.id === f.id);
-    const err = status && !status.ok ? `<p class="pm-err" role="alert">⚠ ${esc(statusText(status))}</p>` : "";
+    // A command just opened is only waiting for its first pick: that is the panel's step, not an error, until ✓ is tried.
+    const asks = m.isNew && !m.tried && !!status && !status.ok && /^(Pick|Click|Select) /.test(status.message ?? "");
+    const err = status && !status.ok && !asks ? `<p class="pm-err" role="alert">⚠ ${esc(statusText(status))}</p>` : "";
+    if (asks !== !!this.asking || asks) { this.asking = asks ? statusText(status!) : ""; this.syncModeStatus(); }
     let body = "";
     let title = "";
     // Property panel-style group boxes (FR-UI-040).
@@ -10414,7 +10425,7 @@ export class ModelController {
           + (f.plane && !psk && f.pts.length ? `<button class="btn small" data-k="addPt">${esc(t("Add hole"))}</button> ` : "")
           + (f.spots?.length ? `<ul class="pm-items pm-hpts" aria-label="${esc(t("Holes on other faces"))}">${f.spots.map((sp, i) => `<li><span>${f.pts.length + i + 1}</span><span class="muted" translate="no">${esc(this.refLabel({ face: sp.face }))}</span><button class="icon" data-rms="${i}" title="${esc(t("Remove"))}" aria-label="${esc(t("Remove"))} ${esc(t("Hole {n}", { n: f.pts.length + i + 1 }))}">✕</button></li>`).join("")}</ul>` : "")
           + ((psk ? f.spots?.length : holeCount(f)) ? `<button class="btn small" data-k="clearPts">${esc(psk ? t("Clear holes on other faces") : t("Clear holes"))}</button>` : "")
-          + `<p class="pm-help muted">${esc(psk ? t("The hole centres are the points of the position sketch: dimension and constrain them there. Click the face to add a point.") : f.plane ? t("Click on the face: the position sketch opens with the Point tool, so the holes can be dimensioned. Or pick a sketch with points in the tree.") : t("Click the flat face (or a plane) for the holes, or pick a sketch with points in the tree."))}</p>`
+          + `<p class="pm-help muted">${esc(psk ? t("The hole centres are the points of the position sketch: dimension and constrain them there. Click the face to add a point.") : f.plane ? t("Click on the face: the position sketch opens with the Point tool, so the holes can be dimensioned. Or pick a sketch with points in the tree.") : t("Or pick a sketch with points in the tree."))}</p>`
           + (f.plane && "face" in f.plane ? `<p class="pm-help muted">${esc(t("Click another face, flat or curved, for a hole square to it there."))}</p>` : ""));
       const tabBtn = (k: "type" | "pos", label: string) => `<button type="button" role="tab" data-tab="${k}" data-htab="${k}" class="${tab === k ? "on" : ""}" aria-selected="${tab === k}" tabindex="${tab === k ? 0 : -1}">${esc(label)}</button>`;
       body = `<div class="tabs pm-htabs" role="tablist" aria-label="${esc(t("Hole"))}">${tabBtn("type", t("Type"))}${tabBtn("pos", holeCount(f) ? `${t("Positions")} (${holeCount(f)})` : t("Positions"))}</div>`
@@ -11715,7 +11726,7 @@ export class ModelController {
   /** Part properties, material and colour (FR-DOC-007, FR-MAT-001/003). */
   private renderPropsPanel(pm: HTMLElement, d: PartDoc) {
     const text = (k: string, label: string, v: string | undefined) => `<label class="pm-field"><span>${esc(label)}</span><input type="text" data-p="${k}" value="${esc(v ?? "")}" spellcheck="false" translate="no" /></label>`;
-    const col = d.color ?? DEFAULT_COLOR;
+    const col = d.color ?? materialTone(d.material) ?? DEFAULT_COLOR;
     const hex = `#${col.map(c => Math.round(c * 255).toString(16).padStart(2, "0")).join("")}`;
     pm.innerHTML = okHead(t("Part properties"))
       + text("name", t("Name"), d.name) + text("title", t("Title"), d.props.title) + text("partNumber", t("Part number"), d.props.partNumber)
@@ -11773,6 +11784,10 @@ export class ModelController {
     pm.querySelector("[data-a=cancel]")!.addEventListener("click", () => void this.cancel());
   }
 
+  /** The sketch colour legend is open in the first sketch ever, then folded; opening or closing it by hand is kept. */
+  private legendOpen() { try { return (localStorage.getItem("mc:skLegend") ?? "open") === "open"; } catch { return true; } }
+  private keepLegend(open: boolean) { try { localStorage.setItem("mc:skLegend", open ? "open" : "closed"); } catch { /* view only */ } }
+
   private renderSketchPanel(pm: HTMLElement, ed: SketchEditor) {
     if (ed.pattern) { this.renderPatternPanel(pm, ed); return; }
     if (ed.tool === "convert" && ed.converting && !ed.reattaching && !ed.piercing) { this.renderConvertPanel(pm, ed); return; }
@@ -11786,7 +11801,7 @@ export class ModelController {
     this.syncSketchStatus();
     pm.innerHTML = okHead(featureLabel(sk.name), { ok: t("Exit sketch (Enter)"), noTranslate: true })
       + `<p class="pm-help muted">${esc(t("Plane"))}: <span class="pm-skplane" translate="no">${esc(plane)}</span> · <b class="pm-def" data-state="${ed.empty ? "empty" : isOver(info) ? "over" : info.dof === 0 ? "full" : "under"}">${esc(def)}</b>${!isOver(info) && info.dof > 0 ? ` <button class="btn small" data-a="fulldef" title="${esc(t("Add horizontal/vertical relations and dimensions from the origin until nothing is free"))}">${esc(t("Fully define sketch"))}</button>` : ""}</p>`
-      + `<ul class="pm-legend" aria-label="${esc(t("Sketch colours"))}"><li><i class="sw under"></i>${esc(t("Blue: under defined, can still move"))}</li><li><i class="sw full"></i><span class="on-light">${esc(t("Black: fully defined by dimensions and relations"))}</span><span class="on-dark">${esc(t("White: fully defined by dimensions and relations"))}</span></li><li><i class="sw over"></i>${esc(t("Red: over defined, relations or dimensions conflict"))}</li><li><i class="sw cons"></i>${esc(t("Dashed: construction geometry, not in profiles"))}</li><li><i class="sw hot"></i>${esc(t("Thick turquoise: under the cursor, what a click takes"))}</li><li><i class="sw sel"></i>${esc(t("Orange: selected"))}</li><li><i class="sw fill"></i>${esc(t("Light blue fill: a closed region a feature can use"))}</li><li><i class="sw open"></i>${esc(t("Orange dot: an open end, joined to nothing"))}</li></ul>`
+      + `<details class="pm-colours"${this.legendOpen() ? " open" : ""}><summary>${esc(t("Colours"))}</summary><ul class="pm-legend"><li><i class="sw under"></i>${esc(t("Blue: under defined, can still move"))}</li><li><i class="sw full"></i><span class="on-light">${esc(t("Black: fully defined by dimensions and relations"))}</span><span class="on-dark">${esc(t("White: fully defined by dimensions and relations"))}</span></li><li><i class="sw over"></i>${esc(t("Red: over defined, relations or dimensions conflict"))}</li><li><i class="sw cons"></i>${esc(t("Dashed: construction geometry, not in profiles"))}</li><li><i class="sw hot"></i>${esc(t("Thick turquoise: under the cursor, what a click takes"))}</li><li><i class="sw sel"></i>${esc(t("Orange: selected"))}</li><li><i class="sw fill"></i>${esc(t("Light blue fill: a closed region a feature can use"))}</li><li><i class="sw open"></i>${esc(t("Orange dot: an open end, joined to nothing"))}</li></ul></details>`
       + `<div class="pm-sec"><h4>${esc(t("Selected"))}: ${nSel + picks.length}</h4>`
       + (picks.length ? `<ul class="pm-convlist" translate="no">${picks.map(it => `<li data-pick="${esc(it.key)}"><span>${esc(it.label)}</span><button type="button" class="pm-x" data-pickx="${esc(it.key)}" aria-label="${esc(t("Remove {name} from the list", { name: it.label }))}">×</button></li>`).join("")}</ul>` : "")
       + (nSel ? `<div class="pm-rels">${rels.map(r => `<button class="btn small rel-btn" data-rel="${r}" title="${esc(t(REL_NAME[r]))}">${relPic(r)}<span>${esc(t(REL_NAME[r]))}</span></button>`).join("")}</div>`
@@ -11822,6 +11837,7 @@ export class ModelController {
     pm.querySelector("[data-a=cons]")?.addEventListener("click", () => ed.toggleConstruction());
     pm.querySelector<HTMLInputElement>("[data-a=forcons]")?.addEventListener("change", e => ed.setForCons((e.target as HTMLInputElement).checked));
     pm.querySelector("[data-a=merge]")?.addEventListener("click", () => { ed.mergePoints(); this.renderPanel(); });
+    pm.querySelector<HTMLDetailsElement>(".pm-colours")?.addEventListener("toggle", e => { const open = (e.target as HTMLDetailsElement).open; if (open !== this.legendOpen()) this.keepLegend(open); });
     pm.querySelector("[data-a=fulldef]")?.addEventListener("click", () => { ed.fullyDefineUi(); this.renderPanel(); });
     pm.querySelector("[data-a=del]")?.addEventListener("click", () => { ed.deleteSelection(); this.renderPanel(); });
     pm.querySelectorAll<HTMLElement>("[data-dim]").forEach(b => b.addEventListener("click", () => ed.editDim(b.dataset.dim!)));

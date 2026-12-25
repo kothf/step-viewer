@@ -1,6 +1,6 @@
 {
   "name": "step-viewer",
-  "version": "1.1043.0",
+  "version": "1.1044.0",
   "description": "Browser STEP/IGES viewer and Gerber PCB viewer for engineers: B-rep aware measurements, sections with caps, exploded view, mass properties.",
   "scripts": {
     "predev": "node scripts/copy-occt.mjs",
@@ -26,6 +26,8 @@
     "three-mesh-bvh": "^0.8.3"
   },
   "devDependencies": {
+    "@fontsource-variable/inter": "^6.0.0",
+    "@fontsource-variable/jetbrains-mono": "^6.0.0",
     "@types/node": "^20.19.43",
     "@types/three": "^0.170.0",
     "axe-core": "^4.14.0",

@@ -84,7 +84,7 @@ await pg.context().close();
 pg = await openPage(browser);
 await openFiles(pg, [CUBE]); await ready(pg);
 l = await layout(pg);
-await pg.click("#hud [data-mode=wireframe]");
+await pg.click("#hud [data-hud=style]"); await pg.click("#hud-style [data-mode=wireframe]");
 const wire = await pg.evaluate(() => document.querySelector("#display-mode .on").dataset.mode);
 check("DR-8", !l.top && l.modes && l.hud && inRow(l, l.disp) && wire === "wireframe", "STEP file: display styles and views float over the model", JSON.stringify(l.hud), await shot(pg, "step"));
 await openFiles(pg, [ASM]); await pg.waitForFunction(() => document.querySelector("#app").classList.contains("asm")); await pg.waitForTimeout(4000);

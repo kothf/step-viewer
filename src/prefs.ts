@@ -8,7 +8,7 @@ export type PrefKey =
   | "rotateToSketch" | "quality" | "verify" | "autosave" | "lenStep" | "angStep" | "middle" | "wheel"
   | "autoRels" | "showRels" | "modelSnap" | "slotDims" | "addDims" | "grid" | "gridSnap" | "gridStep"
   | "shade" | "snaps" | "importQuality" | "projectFace" | "newMaterial"
-  | "tangentEdges" | "projection" | "animateView" | "navCube" | "lasso" | "pickRadius"
+  | "tangentEdges" | "autoColors" | "groundShadow" | "statusNumbers" | "projection" | "animateView" | "navCube" | "lasso" | "pickRadius"
   | "diskCache" | "cacheLimit" | "spareKernel" | "kernelWorkers" | "simThreads" | "drawHelper" | "nativeSolver" | "flowGpu"
   | "drwSize" | "drwPortrait" | "drwFormat" | "drwProjection" | "drwText" | "drwArrow" | "drwLines" | "drwLin" | "drwAng" | "drwAuthor" | "drwCompany"
   | "asmCollide" | "toolboxAuto" | "asmFillHoles" | "asmBom" | "asmLightFrom" | "simPasses" | "simAmbient" | "simAuto" | "flowLevel" | "tunnelLevel" | "windSpeed";
@@ -51,6 +51,12 @@ export interface Prefs {
   newMaterial: string;
   /** Draw the edges between faces that meet smoothly (fillets, seams). */
   tangentEdges: boolean;
+  /** Draw parts without a colour in their material's colour, or in a soft tone of their own (viewer/autoColor.ts). */
+  autoColors: boolean;
+  /** A light shadow on the ground under a shaded model (viewer/Ground.ts). */
+  groundShadow: boolean;
+  /** Model counts, rebuild time and frames per second in the status bar. */
+  statusNumbers: boolean;
   /** Camera of the 3D view (the toolbar and P / O change it too). */
   projection: "orthographic" | "perspective";
   /** Move the camera smoothly to a new view (off: at once; reduced motion is always at once). */
@@ -128,7 +134,7 @@ export const DEFAULT_PREFS: Prefs = {
   slotDims: false, addDims: false,
   grid: false, gridSnap: false, gridStep: 0,
   shade: true, snaps: snapsText(DEFAULT_SNAPS), importQuality: "normal", newMaterial: "",
-  tangentEdges: true, projection: "orthographic", animateView: true, navCube: true, lasso: false, pickRadius: 15,
+  tangentEdges: true, autoColors: true, groundShadow: true, statusNumbers: false, projection: "orthographic", animateView: true, navCube: true, lasso: false, pickRadius: 15,
   diskCache: true, cacheLimit: 0, spareKernel: true, kernelWorkers: -1, simThreads: 0, drawHelper: true, nativeSolver: true, flowGpu: false,
   drwSize: "A3", drwPortrait: false, drwFormat: "iso", drwProjection: "first", drwText: 3.5, drwArrow: "filled", drwLines: 0.35, drwLin: -1, drwAng: -1,
   drwAuthor: "", drwCompany: "",
@@ -179,7 +185,7 @@ export const PREF_STORE: Record<PrefKey, string> = {
   autoRels: "mc:autoRels", showRels: "mc:skRels", modelSnap: "mc:modelSnap", slotDims: "mc:slotDims", addDims: "mc:skAutoDims",
   grid: "mc:skGrid", gridSnap: "mc:skGridSnap", gridStep: "mc:skGridStep",
   shade: "mc:skShade", snaps: "mc:skSnaps", importQuality: "mc:importQuality", newMaterial: "mc:newMaterial",
-  tangentEdges: "mc:tangentEdges", projection: "sv:proj", animateView: "mc:animateView", navCube: "mc:navCube", lasso: "mc:lasso", pickRadius: "mc:pickRadius",
+  tangentEdges: "mc:tangentEdges", autoColors: "mc:autoColors", groundShadow: "mc:groundShadow", statusNumbers: "mc:statusNumbers", projection: "sv:proj", animateView: "mc:animateView", navCube: "mc:navCube", lasso: "mc:lasso", pickRadius: "mc:pickRadius",
   diskCache: "mc:diskCache", cacheLimit: "mc:cacheLimit", spareKernel: "mc:spareKernel", kernelWorkers: "mc:kernelWorkers",
   simThreads: "mc:simThreads", drawHelper: "mc:drawHelper", nativeSolver: "mc:native", flowGpu: "mc:flowGpu",
   drwSize: "mc:drwSize", drwPortrait: "mc:drwPortrait", drwFormat: "mc:drwFormat", drwProjection: "mc:drwProjection", drwText: "mc:drwText",

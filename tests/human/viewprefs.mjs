@@ -12,7 +12,7 @@ const state = () => pg.evaluate(() => ({
   cube: !document.querySelector("#navcube").hidden,
   tangent: window.__sv.viewer.tangentEdges, tangentBox: document.querySelector("#tangent-edges").checked,
   anim: window.__sv.viewer.animateViews, radius: window.__sv.snapper.radiusPx,
-  lasso: document.querySelector('#hud [data-hud="lasso"]')?.getAttribute("aria-pressed"),
+  lasso: document.querySelector('#hud-more [data-hud="lasso"]')?.getAttribute("aria-pressed"),
 }));
 
 await makeBlock(pg, 80, 50, 20);
@@ -59,7 +59,8 @@ await pg.keyboard.press("o");
 await pg.click("#display-btn");
 await pg.check("#tangent-edges");
 await pg.keyboard.press("Escape");
-const lassoBtn = await pg.$('#hud [data-hud="lasso"]');
+if (await pg.isVisible('#hud [data-hud="more"]')) await pg.click('#hud [data-hud="more"]');
+const lassoBtn = await pg.$('#hud-more [data-hud="lasso"]');
 if (lassoBtn) await lassoBtn.click();
 await settings();
 const shown3 = Object.fromEntries(await pg.evaluate(() => [...document.querySelectorAll("#pp-view [data-p]")].map(e => [e.dataset.p, e.type === "checkbox" ? e.checked : e.value])));

@@ -140,10 +140,12 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
       + group("Display",
         row("Projection", "How depth is shown. The P and O keys and the bar above the model switch it too.", sel(`data-p="projection"`, opt("orthographic", "Orthographic", p.projection) + opt("perspective", "Perspective", p.projection)))
         + chk("tangentEdges", "Show tangent edges", "Lines where faces meet smoothly, such as the edges of fillets.")
+        + chk("autoColors", "Colour parts by material", "Parts without a colour take their material's; those with no material get soft tones, so the parts of an assembly tell apart. Files and exports are not changed.")
+        + chk("groundShadow", "Ground shadow", "A light shadow under the model in the shaded styles.")
         + chk("navCube", "Show the view cube", "The cube in the top right corner; click a face, edge or corner to look from there.")
         + chk("animateView", "Smooth camera moves", "The camera glides to its new place. Off, it jumps at once; with reduced motion turned on in the system it always jumps."))
       + group("Selection",
-        chk("lasso", "Select with a lasso", "Dragging from empty space draws a free shape instead of a box. The lasso button above the model switches it too.")
+        chk("lasso", "Select with a lasso", "Dragging from empty space draws a free shape instead of a box. The More menu above the model switches it too.")
         + row("Pick distance", "How close the pointer must come to a point or an edge to snap to it.", num("pickRadius", "px", String(PICK_RADIUS[0]), "", String(PICK_RADIUS[1])))),
     mouse: group("Buttons and wheel",
       `<ul class="set-note">${["Left drag: rotate the view (in a sketch: draw or select).", "Right drag: pan, or a mouse gesture when gestures are on.", "Wheel: zoom about the pointer."].map(s => `<li>${esc(t(s))}</li>`).join("")}</ul>`
@@ -214,7 +216,9 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
         row("Grid level, internal flow", "1 is coarse and fast, 7 fine and slow.", sel(`data-p="flowLevel"`, [1, 2, 3, 4, 5, 6, 7].map(n => opt(String(n), String(n), String(p.flowLevel), true)).join("")))
         + row("Grid level, wind tunnel", "1 is coarse and fast, 7 fine and slow.", sel(`data-p="tunnelLevel"`, [1, 2, 3, 4, 5, 6, 7].map(n => opt(String(n), String(n), String(p.tunnelLevel), true)).join("")))
         + row("Wind speed", "", id => `<input id="${id}" type="number" min="0.001" max="1000" step="any" data-p="windSpeed" value="${p.windSpeed}" /> <span class="muted">m/s</span>`)),
-    performance: group("Disk cache",
+    performance: group("Status bar",
+      chk("statusNumbers", "Show model counts and speed", "Features, volume, rebuild time and frames per second at the right end of the status bar."))
+      + group("Disk cache",
       chk("diskCache", "Keep built geometry on disk", "Reopening a part, an assembly, a drawing or a file reads what was built last time instead of building it again.")
       + row("Size limit", "Past this, what was opened longest ago goes first.", sel(`data-p="cacheLimit"`, CACHE_CHOICES.map(mb => opt(String(mb), mb ? mbText(mb) : t("Automatic ({size})", { size: mbText(CACHE_LIMIT / 1048576) }), String(p.cacheLimit), true)).join("")))
       + `<div class="set-row" data-find="${find("Stored now", "Clear all", "Clearing only costs time: the next open builds again.")}"><span class="set-l"><span class="set-t">${esc(t("Stored now"))}</span><span class="set-help" data-v="cachesize" aria-live="polite">${esc(t("Counting…"))}</span></span>`

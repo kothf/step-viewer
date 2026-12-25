@@ -5,6 +5,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1044.0] - 2026-12-25
+
+### Added
+
+- Parts without a colour are drawn in their material's colour. Parts with no material get soft tones of their own, so the parts of an assembly tell apart. Files and exports are not changed; Display ▸ Colour parts by material turns it off.
+- A light shadow on the ground under a shaded model (Display ▸ Ground shadow).
+
+### Changed
+
+- The bar above the model has five named buttons instead of 18 unnamed ones: Fit, Views, Section, Style and More. Each menu names its rows and shows their keys.
+- Hole, Mirror, Rib and the other commands open with a plain line saying what to pick. It turns red only after ✓. A new study does the same until Solve.
+- The sketch colour legend folds to one line after the first sketch.
+- The status bar keeps the hint, the selection and the units. Model counts, rebuild time and frames per second are in Settings ▸ Performance.
+- With automatic decimals, sizes leave out empty zeros: 40 × 9 × 22.5 mm.
+- Properties of a STEP file show its size first; the file's header is folded under File details.
+- The interface fonts come with the app, so it looks the same on every computer.
+
 ## [1.1043.0] - 2026-12-24
 
 ### Changed
@@ -7618,7 +7635,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1043.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1044.0...HEAD
+[1.1044.0]: https://github.com/kothf/step-viewer/compare/v1.1043.0...v1.1044.0
 [1.1043.0]: https://github.com/kothf/step-viewer/compare/v1.1042.0...v1.1043.0
 [1.1042.0]: https://github.com/kothf/step-viewer/compare/v1.1041.0...v1.1042.0
 [1.1041.0]: https://github.com/kothf/step-viewer/compare/v1.1040.0...v1.1041.0
