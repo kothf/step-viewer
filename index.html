@@ -345,6 +345,14 @@
     <button data-sheet="tools" aria-pressed="false"><i3 n="props" s="22"></i3><span>Properties</span></button>
   </nav>
 
+  <!-- Phones and small tablets, 3D view: the side panels are sheets that slide up from this bar. -->
+  <nav class="bottom-nav step-only" id="m-nav" aria-label="Panels">
+    <button data-msheet="" class="on" aria-pressed="true"><i3 n="body" s="22"></i3><span>View</span></button>
+    <button data-msheet="left" aria-pressed="false" aria-controls="tree-panel"><i3 n="tree" s="22"></i3><span>Tree</span></button>
+    <button data-msheet="right" aria-pressed="false" aria-controls="right"><i3 n="props" s="22"></i3><span>Properties</span></button>
+    <button data-msheet="ai" aria-pressed="false" aria-controls="right"><i3 n="ai" s="22"></i3><span>Assistant</span></button>
+  </nav>
+
   <nav id="doc-tabs" class="doc-tabs" aria-label="Open documents" hidden></nav>
   <footer class="status">
     <div class="snaps gerber-only" title="PCB snapping">

@@ -462,10 +462,6 @@ details > :last-child { margin-bottom: 12px; }
   border-radius: var(--r-l); padding: 6px 12px; font-size: var(--fs-caption);
 }
 .tool-hint b { color: var(--accent-text); }
-@media (max-width: 900px) {
-  #app.home { grid-template-columns: 1fr !important; }
-  #app.home.no-right { grid-template: "top" var(--top-h) "cm" auto "vp" 1fr "right" 0 "tabs" auto "status" 28px / 1fr !important; }
-}
 /* The start page: the whole window, no side panels, what to start and what was open lately with its picture. */
 .empty { position: absolute; inset: 0; display: grid; justify-items: center; align-items: safe center; z-index: 1; overflow: auto; padding: 24px 28px; }
 .empty-card { width: min(1080px, 100%); font-size: var(--fs-body); }
@@ -620,13 +616,44 @@ dialog td { padding: 3px 12px 3px 0; vertical-align: top; }
 dialog td:first-child { font-family: var(--mono); font-size: var(--fs-caption); white-space: nowrap; }
 
 /* ---------- small screens ---------- */
+/* Phones and small tablets: the view takes the window; tree and properties are sheets that slide up from the bottom bar, the
+   commands are one row to swipe with the tab's name as a menu in front, and the header is one row. */
 @media (max-width: 900px) {
-  #app { grid-template: "top" var(--top-h) "cm" auto "vp" 1fr "right" 38vh "tabs" auto "status" 28px / 1fr; }
-  .left { display: none; }
-  #app:not(.gerber) .nav-toggle, #app:not(.gerber) .panel-toggle { display: none; }
-  .right { border-left: 0; border-top: 1px solid var(--line); }
+  #app:not(.gerber) { grid-template: "top" 46px "cm" auto "vp" 1fr "sheet" auto "nav" auto "tabs" auto "status" 28px / minmax(0, 1fr) !important; transition: none; }
   .snaps { display: none; }
-  .navcube { width: 84px; height: 84px; }
+  .navcube { width: 72px; height: 72px; }
+  #app:not(.gerber, .home) > #m-nav { grid-area: nav; display: flex; height: 54px; padding-bottom: env(safe-area-inset-bottom); background: var(--panel); border-top: 1px solid var(--line); }
+  #app:not(.gerber) > :is(#tree-panel, #right) { grid-area: sheet; height: 44dvh; min-height: 0; border: 0; border-top: 1px solid var(--line); border-radius: var(--r-l) var(--r-l) 0 0; box-shadow: var(--shadow); animation: sheet-in 200ms ease-in-out; }
+  #app.home > #tree-panel { height: 60dvh; }
+  #app.no-left:not(.gerber) > #tree-panel, #app.no-right:not(.gerber) > #right { display: none !important; }
+  /* the open panel shows its own ✓ and ✕ right under the model */
+  #mc-confirm, #asm-confirm { display: none; }
+  #cm .mc-caret, #cm.cm-tiny .mc-caret { width: 28px; min-height: 40px; }
+  #app:not(.gerber) .topbar { flex-wrap: nowrap; padding: 0 8px; }
+  #app:not(.gerber, .drawing) .nav-toggle, #app:not(.gerber) .panel-toggle { display: none; }
+  #app:not(.gerber) .topbar #ai-btn { display: none; }
+  #app:not(.gerber) .doc { flex: 1 1 auto; min-width: 0; }
+  /* one row of commands */
+  #cm { flex-direction: row; align-items: stretch; }
+  #cm .cm-body { flex: 1; min-width: 0; min-height: 50px; padding: 3px 4px; scrollbar-width: none; }
+  #cm .cm-body :is(.mc-b, .tb-group button) { min-width: 40px; min-height: 40px; }
+  #cm .cm-foot { order: -1; display: contents; }
+  #cm .cm-tabs { order: -1; position: relative; flex: none; display: block; overflow: visible; align-self: center; margin-left: 6px; }
+  #cm .cm-tabs button { display: none; min-height: 40px; padding: 0 10px; text-align: left; font-size: var(--fs-body); }
+  #cm .cm-tabs button.on { display: flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: var(--r-m); box-shadow: none; }
+  #cm .cm-tabs button.on::after { content: ""; width: 12px; height: 12px; background: currentColor; -webkit-mask: var(--chevron) center / 12px no-repeat; mask: var(--chevron) center / 12px no-repeat; transform: rotate(90deg); }
+  #cm.tabs-open { z-index: 40; padding-left: calc(var(--tab-w, 90px) + 6px); }
+  #cm.tabs-open .cm-tabs { position: absolute; top: 4px; left: 0; display: flex; flex-direction: column; min-width: 180px; padding: 4px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--panel); box-shadow: var(--shadow); }
+  #cm.tabs-open .cm-tabs button { display: flex; border: 0; border-radius: var(--r-m); color: var(--text); }
+  #cm.tabs-open .cm-tabs button.on { background: var(--accent-soft); color: var(--accent-text); }
+  #cm .cm-quick { order: 3; align-self: center; max-width: 38vw; overflow-x: auto; scrollbar-width: none; border-left: 1px solid var(--line); padding: 0 4px; }
+  #cm .cm-quick .mc-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #cm .cm-quick .mc-b { min-width: 36px; min-height: 40px; justify-content: center; }
+}
+@media (max-width: 639px) {
+  /* New, Vault and Settings are in the File menu */
+  #app:not(.gerber) .topbar :is(#new-part, #new-more, #vault-btn, #settings-btn, #theme) { display: none; }
+  #cm .cm-quick [data-c="filter"], #cm .cm-quick [data-c="filter"] + .mc-sep { display: none; }
 }
 .readout .cp { cursor: copy; font-weight: inherit; border-radius: var(--r-s); }
 .readout .cp:hover { background: var(--accent-soft); color: var(--accent-text); }

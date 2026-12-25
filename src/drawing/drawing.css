@@ -88,11 +88,14 @@
 .drw-st-msg { flex: 1; min-width: 0; }
 .drw-xy { flex: none; font-variant-numeric: tabular-nums; white-space: pre; }
 .drw-status.warn { color: var(--warn-text); }
-@media (max-width: 767px) {
+/* Small screens: the sheet takes the window, the side panel slides up from the header's panel button. */
+@media (max-width: 900px) {
   .drw-body { flex-direction: column-reverse; }
-  .drw-side { width: auto !important; max-height: 40vh; border-right: 0; border-top: 1px solid var(--line); }
+  .drw-side { width: auto !important; height: 44dvh; border-right: 0; border-top: 1px solid var(--line); border-radius: var(--r-l) var(--r-l) 0 0; box-shadow: var(--shadow); animation: sheet-in 200ms ease-in-out; }
   .drw-body > .grip { display: none; }
-  .drw-top .btn span { display: none; }
+  .drw-top .btn span, .drw-cfoot .cm-tabs::-webkit-scrollbar { display: none; }
+  .drw-cmds { scrollbar-width: none; }
+  .drw-cb { min-width: 40px; min-height: 40px; }
   .drw-name { max-width: 14ch; }
   .drw-vault { max-width: 16ch; }
 }

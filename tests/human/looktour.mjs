@@ -1,10 +1,12 @@
 // Pictures of every kind of screen in one run (design review items 19, 21, 22): part, sketch, feature panel, study, step
 // file, assembly, drawing, circuit board, settings, vault. THEME=dark, ONLY=part,drawing,… , W/H = window size.
 import { readdirSync } from "node:fs";
-import { open, snap, finish, idle, makeBlock, clickAt, screenOf, openFiles, cmd } from "./lib.mjs";
+import { open, snap as snap0, finish, idle, makeBlock, clickAt, screenOf, openFiles, cmd } from "./lib.mjs";
 const want = k => !process.env.ONLY || process.env.ONLY.split(",").includes(k), fx = p => new URL(`../fixtures/${p}`, import.meta.url).pathname;
 const { browser, pg } = await open("look");
-await pg.setViewportSize({ width: +(process.env.W ?? 1440), height: +(process.env.H ?? 900) });
+// The steps run at 1440 × 900; each picture is taken at the size asked for.
+const W = +(process.env.W ?? 1440), H = +(process.env.H ?? 900);
+const snap = async (pg, name) => { await pg.setViewportSize({ width: W, height: H }); await pg.waitForTimeout(W < 1000 ? 600 : 50); await snap0(pg, name); await pg.setViewportSize({ width: 1440, height: 900 }); await pg.waitForTimeout(W < 1000 ? 400 : 0); };
 if (process.env.THEME === "dark") await pg.click("#theme");
 const step = async (k, f) => { if (want(k)) try { await f(); } catch (e) { console.log(`${k}: ${String(e).slice(0, 200)}`); } };
 await step("start", () => snap(pg, "start"));

@@ -777,6 +777,8 @@ export class DrawingWorkspace {
 
   show() {
     if (!this.store) return;
+    // on a phone the sheet comes first: the side panel waits behind the header's panel button
+    if (this.el.hidden) this.el.classList.toggle("no-side", innerWidth <= 900);
     this.el.hidden = false;
     document.getElementById("app")!.classList.add("drawing");
     this.host.onToggle?.(true);
