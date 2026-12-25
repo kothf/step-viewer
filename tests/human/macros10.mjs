@@ -15,7 +15,7 @@ const macState = async () => JSON.parse(await pg.evaluate(async () => JSON.strin
 const runDone = async n => { for (let i = 0; i < 3000; i++) { const s = await macState(); if (s.runs >= n && !s.running) return s; await pg.waitForTimeout(100); } return macState(); };
 const openMacros = async () => {
   const inDrawing = await pg.evaluate(() => document.querySelector("#app").classList.contains("drawing"));
-  await pg.click(inDrawing ? ".drw-top [data-a=file]" : "#file-btn");
+  await pg.click("#file-btn");
   await pg.click('#file-menu button[data-f="macros"]');
   await pg.waitForSelector("#mac-dlg[open]");
 };

@@ -14,7 +14,7 @@ await makeBlock(pg); await idle(pg);
 await step("part", async () => {
   await snap(pg, "part");
   await cmd(pg, "Fillet"); await idle(pg); await snap(pg, "fillet"); await pg.keyboard.press("Escape"); await pg.keyboard.press("Escape");
-  await cmd(pg, "Extrude").catch(() => {}); await idle(pg); await snap(pg, "extrude"); await pg.click(".pm-cancel").catch(() => {}); await idle(pg);
+  await cmd(pg, "Extrude").catch(() => {}); await idle(pg); await snap(pg, "extrude"); await pg.keyboard.press("Escape"); await pg.keyboard.press("Escape"); await idle(pg);
 });
 await step("study", async () => {
   await pg.click("#cm-t-simulation"); await pg.waitForTimeout(300); await pg.click('[data-s="new"]'); await pg.waitForTimeout(500);

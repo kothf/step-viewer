@@ -49,18 +49,6 @@
       <button data-view="normal" title="Normal to the selected flat face or the sketch (N); again for the other side" data-key="N"><i3 n="normal" s="18"></i3>Normal to</button>
       <button data-view="more" id="views-more" title="More views" aria-label="More views" aria-haspopup="menu" aria-expanded="false"><i class="chev" data-d="down" aria-hidden="true"></i></button>
     </div>
-    <div class="sep gerber-only"></div>
-    <div class="seg gerber-only" id="g-dim" role="group" aria-label="2D or 3D board">
-      <button data-gdim="2d" class="on" aria-pressed="true" title="Flat layer view (2)">2D</button>
-      <button data-gdim="3d" aria-pressed="false" title="3D board: outline, copper, mask, silkscreen and holes; drag to orbit (3)">3D</button>
-    </div>
-    <div class="seg gerber-only" id="g-view" role="group" aria-label="PCB view">
-      <button data-gview="fit" title="Fit board (F)">Fit</button>
-      <button data-gview="in" class="g-zoom" title="Zoom in (+)" aria-label="Zoom in">+</button>
-      <button data-gview="out" class="g-zoom" title="Zoom out (−)" aria-label="Zoom out">−</button>
-      <button data-gview="flip" title="View from the bottom, mirrored (B)" aria-pressed="false" aria-label="Bottom view"><span class="flip-long">Bottom view</span><span class="flip-short" aria-hidden="true"><i3 n="flipSides" s="18"></i3></span></button>
-      <button data-gview="thermal" title="The thermal package's board-face temperatures under the layers" aria-pressed="false" hidden>Thermal</button>
-    </div>
     <div class="spacer"></div>
     <button class="btn small step-only" id="display-btn" aria-haspopup="true" aria-expanded="false" aria-controls="display-menu" title="Display: origin axes, ambient occlusion, analysis and measurement colour"><i3 n="display" s="18"></i3><span class="disp-lbl">Display</span><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="icon ai-btn step-only" id="ai-btn" title="Assistant (Ctrl+I)" aria-label="Assistant (Ctrl+I)" aria-controls="rp-ai"><i3 n="ai" s="18"></i3><span class="ai-dot" aria-hidden="true"></span></button>
@@ -70,6 +58,45 @@
     <button class="icon" id="help-btn" title="Help: features, measuring and shortcuts (F1)" aria-label="Help: features, measuring and shortcuts (F1)" aria-haspopup="dialog"><i3 n="help" s="18"></i3></button>
     <button class="icon panel-toggle" id="panel-toggle" title="Toggle right panel (Ctrl+])" aria-label="Toggle right panel (Ctrl+])" aria-expanded="true" aria-controls="g-right right"><i3 n="panelRight" s="18"></i3></button>
   </header>
+  <!-- The board's command bar: the same frame as parts and assemblies have. -->
+  <div id="g-cm" class="cm gerber-only">
+    <div class="cm-body">
+      <div class="cm-pane" role="toolbar" aria-label="Board commands">
+        <div class="tb-group" id="g-tools" role="group" aria-label="Measuring tools">
+          <button data-gtool="smart" class="on" title="Click a feature for its size and metadata, a second for pitch and clearance (Q)"><i3 n="smart" s="24"></i3><span class="tb-lbl">Smart</span></button>
+          <button data-gtool="distance" title="Point to point with ΔX / ΔY (M)"><i3 n="distance" s="24"></i3><span class="tb-lbl">Point–point</span></button>
+          <button data-gtool="clearance" title="Edge-to-edge gap between two features (C)"><i3 n="clearance" s="24"></i3><span class="tb-lbl">Clearance</span></button>
+          <button data-gtool="polyline" title="Multi-segment path length (L)"><i3 n="polyline" s="24"></i3><span class="tb-lbl">Polyline</span></button>
+          <button data-gtool="area" title="Area of a clicked polygon (A)"><i3 n="area" s="24"></i3><span class="tb-lbl">Area</span></button>
+        </div>
+        <div class="tb-group" id="g-dim" role="group" aria-label="2D or 3D board">
+          <button data-gdim="2d" class="on" aria-pressed="true" title="Flat layer view (2)"><i3 n="layers" s="24"></i3><span class="tb-lbl">2D</span></button>
+          <button data-gdim="3d" aria-pressed="false" title="3D board: outline, copper, mask, silkscreen and holes; drag to orbit (3)"><i3 n="board" s="24"></i3><span class="tb-lbl">3D</span></button>
+        </div>
+        <div class="tb-group" id="g-view" role="group" aria-label="PCB view">
+          <button data-gview="fit" title="Fit board (F)"><i3 n="fit" s="24"></i3><span class="tb-lbl">Fit</span></button>
+          <button data-gview="in" class="g-zoom" title="Zoom in (+)" aria-label="Zoom in"><i3 n="zoom" s="24"></i3><span class="tb-lbl">Zoom in</span></button>
+          <button data-gview="out" class="g-zoom" title="Zoom out (−)" aria-label="Zoom out"><i3 n="zoomOut" s="24"></i3><span class="tb-lbl">Zoom out</span></button>
+          <button data-gview="flip" title="View from the bottom, mirrored (B)" aria-pressed="false"><i3 n="flipSides" s="24"></i3><span class="tb-lbl">Bottom view</span></button>
+          <button data-gview="thermal" title="The thermal package's board-face temperatures under the layers" aria-pressed="false" hidden><i3 n="thmap" s="24"></i3><span class="tb-lbl">Thermal</span></button>
+        </div>
+        <div class="tb-group">
+          <button id="g-body" title="Open the board body (outline, holes, thickness) in the 3D model view: thickness, hole Ø, angles, sections, mass properties and STL / glTF export"><i3 n="model" s="24"></i3><span class="tb-lbl">Measure as 3D model</span></button>
+        </div>
+      </div>
+    </div>
+    <div class="cm-foot">
+      <div class="cm-tabs" role="tablist" aria-label="Command tabs"><button role="tab" class="on" aria-selected="true">Board</button></div>
+      <div class="cm-quick" role="group" aria-label="Units and export">
+        <span class="fld"><label for="g-units">Units</label> <select id="g-units"><option value="mm">mm</option><option value="in">in</option><option value="mil">mil</option></select></span>
+        <span class="fld"><label for="g-decimals">Decimals</label> <select id="g-decimals"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>4</option></select></span>
+        <span class="mc-sep"></span>
+        <button class="btn small" id="g-png" title="Current view with measurements">PNG</button>
+        <button class="btn small" id="g-svg" title="Current view as vector SVG with measurements">SVG</button>
+        <button class="btn small" id="g-step" title="Board body as a STEP solid (outline, cut-outs, drilled holes, thickness) for mechanical CAD">STEP</button>
+      </div>
+    </div>
+  </div>
   <div id="cm" class="cm step-only" hidden>
     <div class="cm-body" id="cm-body">
       <div class="cm-pane hb-tools" id="cm-eval" data-cm-pane="evaluate" role="toolbar" aria-label="Evaluate">
@@ -236,31 +263,10 @@
     <div id="loading" class="loading" hidden role="status" aria-live="polite"><div class="spinner" aria-hidden="true"></div><div id="loading-text">Loading…</div><div class="bar" aria-hidden="true"><i id="loading-bar"></i></div></div>
   </main>
 
-  <aside class="right panel gerber-only sheet" id="g-right" aria-label="Measure, board and export">
-    <div class="sheet-head"><h2>Tools</h2><button class="icon sheet-close" aria-label="Close panel" title="Close (Esc)">✕</button></div>
-    <details open><summary>Measure</summary>
-      <div class="tools-grid" id="g-tools" role="group" aria-label="Measuring tools">
-        <button data-gtool="smart" class="on" title="Click a feature for its size and metadata, a second for pitch and clearance (Q)"><i3 n="smart" s="18"></i3> Smart</button>
-        <button data-gtool="distance" title="Point to point with ΔX / ΔY (M)"><i3 n="distance" s="18"></i3> Point–point</button>
-        <button data-gtool="clearance" title="Edge-to-edge gap between two features (C)"><i3 n="clearance" s="18"></i3> Clearance</button>
-        <button data-gtool="polyline" title="Multi-segment path length (L)"><i3 n="polyline" s="18"></i3> Polyline</button>
-        <button data-gtool="area" title="Area of a clicked polygon (A)"><i3 n="area" s="18"></i3> Area</button>
-      </div>
-      <div class="units-row">
-        <span class="fld"><label for="g-units">Units</label> <select id="g-units"><option value="mm">mm</option><option value="in">in</option><option value="mil">mil</option></select></span>
-        <span class="fld"><label for="g-decimals">Decimals</label> <select id="g-decimals"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>4</option></select></span>
-      </div>
-    </details>
+  <aside class="right panel gerber-only sheet" id="g-right" aria-label="Board properties">
+    <div class="sheet-head"><h2>Properties</h2><button class="icon sheet-close" aria-label="Close panel" title="Close (Esc)">✕</button></div>
     <details open><summary>Board</summary><div class="skel-group" aria-hidden="true"><i class="skel"></i><i class="skel s2"></i><i class="skel"></i></div><div id="g-stats" class="kv"></div>
-      <div class="units-row"><span class="fld"><label for="g-thick">Thickness (3D)</label> <input type="number" id="g-thick" min="0.2" max="10" step="0.1" value="1.6" style="width:70px" /> mm</span></div>
-      <div class="row wrap"><button class="btn small" id="g-body" title="Open the board body (outline, holes, thickness) in the 3D model view: thickness, hole Ø, angles, sections, mass properties and STL / glTF export">Measure as 3D model</button></div></details>
-    <details open><summary>Export</summary>
-      <div class="row wrap">
-        <button class="btn small" id="g-png" title="Current view with measurements">PNG</button>
-        <button class="btn small" id="g-svg" title="Current view as vector SVG with measurements">SVG</button>
-        <button class="btn small" id="g-step" title="Board body as a STEP solid (outline, cut-outs, drilled holes, thickness) for mechanical CAD">STEP</button>
-      </div>
-    </details>
+      <div class="units-row"><span class="fld"><label for="g-thick">Thickness (3D)</label> <input type="number" id="g-thick" min="0.2" max="10" step="0.1" value="1.6" style="width:70px" /> mm</span></div></details>
   </aside>
 
   <aside class="right panel step-only" id="right" aria-label="Properties and tools">
@@ -336,7 +342,7 @@
     <button data-sheet="" class="on" aria-pressed="true"><i3 n="board" s="22"></i3><span>Board</span></button>
     <button data-sheet="layers" aria-pressed="false"><i3 n="layers" s="22"></i3><span>Layers</span></button>
     <button data-sheet="measures" aria-pressed="false" title="Measurements"><i3 n="measure" s="22"></i3><span>Results</span></button>
-    <button data-sheet="tools" aria-pressed="false"><i3 n="display" s="22"></i3><span>Tools</span></button>
+    <button data-sheet="tools" aria-pressed="false"><i3 n="props" s="22"></i3><span>Properties</span></button>
   </nav>
 
   <nav id="doc-tabs" class="doc-tabs" aria-label="Open documents" hidden></nav>

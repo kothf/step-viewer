@@ -618,7 +618,7 @@ const gerber = new GerberView($("#gerber"), {
   status: (coord, snap) => { $("#st-coord").textContent = coord; $("#st-snap").textContent = snap; },
   download: (b, n) => download(b, n),
 });
-const panels = initPanels($("#app"));
+const panels = initPanels($("#app"), () => drawing.toggleSide());
 initModals();
 initConfirmCorners();
 for (const id of ["mc-pm", "sim-pm", "asm-pm"]) watchGroups($(`#${id}`));
@@ -654,8 +654,7 @@ const drawing = new DrawingWorkspace({
     const id = modelVaultId(src) ?? (src && src.kind !== "file" && src.doc?.id ? await vaultPanel.modelFile(null, src.kind === "part" ? "part" : "assembly", src.doc.id) : null);
     return id ? vaultPanel.addBeside(id, name, bytes) : null;
   },
-  fileMenu: btn => fileMenu.toggle(btn),
-  help: () => help.open(),
+  titled: () => headDrawing(),
   occtBase: new URL("occt/", document.baseURI).href,
   async currentModel() {
     const live = modeller.store?.doc;
@@ -722,7 +721,10 @@ const drawing = new DrawingWorkspace({
   download: (blob, name) => download(blob, name),
   beforeOpen: () => docs?.beforeDrawing(),
   opened: label => docs?.opened("drawing", label),
-  onToggle: open => { if (!open) docs?.drawingHidden(); },
+  onToggle: open => {
+    if (open) headDrawing(); else { setDoc(...docState); docs?.drawingHidden(); }
+    $("#nav-toggle").setAttribute("aria-expanded", String(open ? drawing.sideShown : !$("#app").classList.contains("no-left")));
+  },
 });
 // New ▾ Linkage from path… (FR-LS-001): the dialog and its solver load on first use.
 const linkageHost = {
@@ -1044,6 +1046,7 @@ window.addEventListener("beforeunload", e => {
 let docState: [string, "idle" | "loading" | "ready" | "error"] = ["", "idle"];
 function setDoc(name: string, st: "idle" | "loading" | "ready" | "error") {
   docState = [name, st];
+  if (drawing?.open) { headDrawing(); docs?.render(); return; }
   const label = t({ idle: "no file open", loading: "loading", ready: "open", error: "could not open" }[st]);
   // A vault file's status (version, lifecycle state, check-out) goes in its own chip with a tooltip that spells it out.
   let tie: VaultTie | null = null;
@@ -1059,6 +1062,21 @@ function setDoc(name: string, st: "idle" | "loading" | "ready" | "error") {
   $("#doc-status").setAttribute("aria-label", t("Status: {s}", { s: label }));
   docs?.render();
 }
+/** Over a drawing the header names the drawing; the 3D document under it comes back with the view. */
+function headDrawing() {
+  if (!drawing?.open) return;
+  const tie = drawing.vault, name = drawing.headName, chip = $("#doc-vault");
+  $("#doc-name").textContent = name;
+  chip.hidden = !tie;
+  chip.textContent = tie?.label ?? "";
+  $("#doc").title = tie ? `${name}\n${tie.hint ?? tie.label}` : name;
+  $("#doc").dataset.state = $("#doc-status").dataset.state = "ready";
+  $("#doc-status").setAttribute("aria-label", t("Status: {s}", { s: t("open") }));
+}
+// The header's own commands end the drawing's running one first, as the drawing bar's File button did.
+$(".topbar").addEventListener("click", e => {
+  if (drawing.open && (e.target as HTMLElement).closest("#file-btn, #new-part, #new-more, #vault-btn")) drawing.settle();
+}, true);
 /** The vault tie of the document shown in the header, if any. */
 function liveVaultTie(): VaultTie | null {
   const k = fileMenuLive();
@@ -1066,9 +1084,11 @@ function liveVaultTie(): VaultTie | null {
 }
 function setPcbMode(on: boolean) {
   $("#app").classList.toggle("gerber", on);
+  // the status bar is shared: what the other view last said about its cursor goes
+  $("#st-coord").textContent = ""; $("#st-snap").textContent = "";
   if (on) $("#back-pcb").hidden = true;
   panels.apply();
-  if (on) { $("#empty").hidden = true; } else { $("#st-coord").textContent = ""; $("#st-snap").textContent = ""; }
+  if (on) $("#empty").hidden = true;
 }
 const isPcbMode = () => $("#app").classList.contains("gerber");
 

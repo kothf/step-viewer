@@ -349,7 +349,7 @@ export const breakpoint = (): Breakpoint => (innerWidth >= 1280 ? "desktop" : in
  * over the board and starts closed. On phones the PCB panels open as full-screen sheets
  * from the bottom navigation bar.
  */
-export function initPanels(app: HTMLElement) {
+export function initPanels(app: HTMLElement, drawingSide?: () => boolean) {
   const key = (side: "left" | "right") => `sv:panel:${side}:${breakpoint()}`;
   const narrow = () => innerWidth <= 900;
   // The start page has no model to list or inspect: both panels stay away until something asks for one.
@@ -373,6 +373,8 @@ export function initPanels(app: HTMLElement) {
     }
   };
   const toggle = (side: "left" | "right") => {
+    // a drawing has one side panel, on the left; the 3D view's panels under it stay as they are
+    if (app.classList.contains("drawing")) { if (side === "left" && drawingSide) $("#nav-toggle").setAttribute("aria-expanded", String(drawingSide())); return; }
     if (breakpoint() === "mobile" && app.classList.contains("gerber")) { setSheet(side === "left" ? "layers" : "tools"); return; }
     if (atHome()) { if (!homeOpen.delete(side)) homeOpen.add(side); apply(); return; }
     if (narrow() && !app.classList.contains("gerber")) return;

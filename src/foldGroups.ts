@@ -15,6 +15,12 @@ function writeFold(store: string, key: string, fold: boolean) {
   if (fold) f.add(key); else f.delete(key);
   try { localStorage.setItem(store, JSON.stringify([...f])); } catch { /* storage off */ }
 }
+// Enter means OK in a panel; on a group's heading it folds. The panels listen on the window before the page does, so this
+// listener is made as the module loads, ahead of theirs.
+if (typeof window !== "undefined") window.addEventListener("keydown", e => {
+  const b = (e.key === "Enter" || e.key === " ") && !e.ctrlKey && !e.metaKey ? (e.target as HTMLElement).closest?.<HTMLElement>(".pm-fold") : null;
+  if (b) { e.preventDefault(); e.stopImmediatePropagation(); b.click(); }
+}, true);
 /** A group the command waits for, or one with an answer refused, is never left folded. */
 const wanted = (g: HTMLElement) => !!g.querySelector(".pm-box.focus, [aria-invalid=true], .pm-err:not([hidden])");
 
@@ -40,8 +46,6 @@ export function foldGroups(host: HTMLElement, scope: string, opts: { store?: str
       writeFold(store, key, f);
     };
     b.addEventListener("click", e => { e.stopPropagation(); turn(); });
-    // Enter means OK in a panel; on the heading it folds.
-    b.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); turn(); } });
   });
 }
 

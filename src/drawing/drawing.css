@@ -1,17 +1,21 @@
 /* Drawing workspace (FRS section 11): a full-window sheet editor over the 3D view. */
 .drw { position: fixed; inset: 0; z-index: 1050; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font-size: var(--fs-body); }
-.drw-top { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.drw-top .btn svg, .drw-top .icon svg { vertical-align: -3px; }
-.drw-top .btn span { margin-left: 4px; }
+/* Quick commands at the right of the tab row, as the part and assembly bars have them. */
+.drw-top { display: flex; align-items: center; gap: 2px; margin-left: auto; flex: none; min-width: 0; padding-bottom: 2px; }
+.drw-top :is(.btn, .icon) { display: inline-flex; align-items: center; gap: 4px; height: 24px; min-height: 24px; padding: 0 6px; border-color: transparent; background: none; font-size: var(--fs-caption); }
+.drw-top .icon { width: 28px; padding: 0; justify-content: center; }
+.drw-top :is(.btn, .icon):hover:not(:disabled) { background: var(--panel-2); border-color: var(--line); }
+.drw-top svg.i3 { width: 18px; height: 18px; }
+.drw.no-side :is(.drw-side, .grip) { display: none; }
 .drw-name { font-weight: 600; flex: 0 1 auto; min-width: 8ch; max-width: 48ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.drw-right { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.drw-right { display: flex; align-items: center; gap: 2px; }
 /* Command bar: icon-over-label buttons in groups, like the 3D command bar (.mc-b). */
 .drw-cmds { display: flex; align-items: stretch; gap: 4px; padding: 3px 8px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin; }
 .drw-cg { display: flex; align-items: stretch; gap: 2px; }
 .drw-cg[hidden] { display: none; }
 .drw-cg > .drw-sep { align-self: center; height: 34px; margin: 0 4px; }
 .drw-cb.on[aria-haspopup] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
-.drw-cfoot { display: flex; align-items: flex-end; padding: 0 8px; min-height: 26px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.drw-cfoot { display: flex; align-items: flex-end; gap: 8px; padding: 0 8px; min-height: 26px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .drw-pal-h { flex: 1; margin: 0; padding: 8px 12px 6px; font-size: var(--fs-caption); font-weight: 600; color: var(--text); }
 .drw-cg > .drw-dd { display: flex; }
 .drw-cb { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; min-width: 50px; max-width: 92px; padding: 4px 4px 3px; border: 1px solid transparent; border-radius: var(--r-m); background: none; color: var(--text); font: inherit; cursor: pointer; }
@@ -211,3 +215,5 @@ dialog .gt-rows td, dialog .gt-rows td:first-child { padding: 3px 6px 3px 0; ver
 
 /* A view's crop, breaks: what is there now and how to take it off. */
 .drw-state { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+.drw-pm-head + .pm-group { margin-top: 0; border-top: 0; }

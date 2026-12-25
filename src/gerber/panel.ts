@@ -115,7 +115,7 @@ export function bindGerberPanel(g: GerberView, opts: { copy: (text: string) => v
       el.style.setProperty("--c", "#22d3ee");
       const title = `${i + 1}. ${t(m.title)}`, val = m.text();
       el.innerHTML = `<span class="dot" aria-hidden="true"></span><button class="m-main" aria-pressed="${m.id === g.selected}" title="${esc(`${title}: ${val}`)}"><span class="t">${esc(title)}</span><span class="val">${esc(val)}</span></button>
-        <span class="acts"><button class="vis" title="${t("Show / hide")}" aria-label="${t(m.visible ? "Hide measurement {n}" : "Show measurement {n}", { n: i + 1 })}" aria-pressed="${m.visible}">${icon(m.visible ? "show" : "hide", 16)}</button><button class="del" title="${t("Delete")}" aria-label="${t("Delete measurement {n}", { n: i + 1 })}">✕</button></span>`;
+        <span class="acts"><button class="vis" title="${t("Show / hide")}" aria-label="${t(m.visible ? "Hide measurement {n}" : "Show measurement {n}", { n: i + 1 })}" aria-pressed="${m.visible}">${icon(m.visible ? "show" : "hide", 16)}</button><button class="del" title="${t("Delete")}" aria-label="${t("Delete measurement {n}", { n: i + 1 })}">${icon("delete", 16)}</button></span>`;
       el.querySelector(".m-main")!.addEventListener("click", () => { g.selected = m.id; g.drawOverlay(); renderAll(); });
       el.querySelector(".vis")!.addEventListener("click", e => { e.stopPropagation(); m.visible = !m.visible; g.drawOverlay(); renderAll(); });
       el.querySelector(".del")!.addEventListener("click", e => { e.stopPropagation(); g.deleteMeasurement(m.id); });
@@ -147,7 +147,7 @@ export function bindGerberPanel(g: GerberView, opts: { copy: (text: string) => v
     const s = g.stats();
     const L = (v: number | null) => (v === null ? "–" : g.fmtLen(v));
     const rows: [string, string][] = [];
-    if (s.bb) rows.push(["Board", `${g.fmtLen(s.bb[2] - s.bb[0], false)} × ${g.fmtLen(s.bb[3] - s.bb[1])}`]);
+    if (s.bb) rows.push(["Size", `${g.fmtLen(s.bb[2] - s.bb[0], false)} × ${g.fmtLen(s.bb[3] - s.bb[1])}`]);
     rows.push(["Layers", String(g.layers.length)], ["Copper tracks", s.tracks.toLocaleString()], ["Copper pads", s.pads.toLocaleString()]);
     if (s.holes) rows.push(["Holes", `${s.holes.toLocaleString()} (${t("{n} sizes", { n: s.drillSizes })})`], ["Smallest hole", L(s.minHole)]);
     if (s.minTrack !== null) rows.push(["Narrowest track", L(s.minTrack)]);

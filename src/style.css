@@ -216,7 +216,7 @@ dialog.sized { max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); mi
   min-width: 0; overflow-x: auto;
 }
 #app.gerber .topbar { overflow: hidden; }
-.open-short, .flip-short { display: none; }
+.open-short { display: none; }
 .doc { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; max-width: 300px; font-size: var(--fs-caption); color: var(--muted); }
 .doc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .doc[data-state="ready"] .doc-name { color: var(--text); font-weight: 600; }
@@ -716,13 +716,13 @@ input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 1px 
 
 /* Tablet, 768–1279 px: the PCB layer panel floats over the board and collapses; the tool panel stays docked. */
 @media (min-width: 768px) and (max-width: 1279px) {
-  #app.gerber { grid-template: "top top top" 46px "left vp right" 1fr "status status status" 28px / 0 1fr var(--right-w, 280px); }
+  #app.gerber { grid-template: "top top top" 46px "cm cm cm" auto "left vp right" 1fr "tabs tabs tabs" auto "status status status" 28px / 0 1fr var(--right-w, 280px); }
   #app.gerber.no-right { grid-template-columns: 0 1fr 0; }
   #app.gerber .right { border-top: 0; border-left: 1px solid var(--line); }
   #app.gerber .snaps.gerber-only { display: flex; }
   #app.gerber:not(.no-left) #g-left { display: flex; }
   #app.gerber #g-left {
-    grid-area: unset; position: fixed; z-index: 900; top: 46px; bottom: 28px; left: 0; width: 300px; max-width: 85vw;
+    grid-area: unset; position: fixed; z-index: 900; top: 131px; bottom: 28px; left: 0; width: 300px; max-width: 85vw;
     box-shadow: var(--shadow); animation: slide-in 180ms ease-in-out;
   }
 }
@@ -730,9 +730,12 @@ input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 1px 
 
 /* Phone, < 768 px: bottom navigation bar; panels open as full-screen sheets. */
 @media (max-width: 767px) {
-  #app.gerber { grid-template: "top" 46px "vp" 1fr "nav" 58px / 100%; }
-  #app.gerber .status, #app.gerber .nav-toggle, #app.gerber .panel-toggle, #app.gerber .g-zoom, #app.gerber .brand-txt, #app.gerber .open-long, #app.gerber .flip-long { display: none; }
-  #app.gerber .open-short, #app.gerber .flip-short { display: inline; }
+  #app.gerber { grid-template: "top" 46px "cm" auto "vp" 1fr "tabs" auto "nav" 58px / 100%; }
+  /* the commands stay one swipe away above the board */
+  #app.gerber #g-cm .cm-tabs { display: none; }
+  #app.gerber #g-cm .cm-foot { overflow-x: auto; scrollbar-width: none; }
+  #app.gerber .status, #app.gerber .nav-toggle, #app.gerber .panel-toggle, #app.gerber .g-zoom, #app.gerber .brand-txt, #app.gerber .open-long { display: none; }
+  #app.gerber .open-short { display: inline; }
   #app.gerber .topbar { gap: 4px; padding: 0 6px; }
   #app.gerber .brand { margin-right: 0; }
   #app.gerber .bottom-nav {
@@ -1009,6 +1012,7 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 .pm-bare { margin: 12px 0 4px; }
 .pm-sec { margin: 10px 0 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--line); }
 .pm-sec h4 { margin: 0 0 4px; }
+.pm-sec > p.muted { margin: 4px 0; font-size: var(--fs-caption); }
 .pm-dims { list-style: none; margin: 0; padding: 0; font-size: var(--fs-caption); }
 .pm-dims li { padding: 1px 0; }
 /* 3D sketch dimensions: name, value, unit and ✕ on one row. */
@@ -1113,11 +1117,10 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 .file-menu .fm-n { display: inline-block; min-width: 1em; text-decoration: underline; }
 .file-btn { display: inline-flex; align-items: center; gap: 6px; }
 /* the desktop app has a real File menu in its menu bar: no second one in the page (header and drawing bar) */
-html.desktop #file-btn, html.desktop .drw-file { display: none; }
+html.desktop #file-btn { display: none; }
 /* …nor the page's copies of its other menus: New (File), Vault (its own menu), Settings (Edit), theme and language
    (View), Help, and the name and version (the window title, Help ▸ About). An open vault keeps its button, which shows that one is open */
-html.desktop :is(#new-part, #new-more, #vault-btn:not(.on), #settings-btn, #theme, #lang-btn, #help-btn, .topbar > .brand),
-html.desktop .drw-right [data-a="help"] { display: none; }
+html.desktop :is(#new-part, #new-more, #vault-btn:not(.on), #settings-btn, #theme, #lang-btn, #help-btn, .topbar > .brand) { display: none; }
 /* Desktop app: no header row; its last buttons sit in the command bar's tab row (main.ts). */
 #app.one-row > .topbar { display: none; }
 .cm-lead, .cm-tail { display: flex; align-items: center; gap: 4px; flex: none; align-self: stretch; }
@@ -1197,6 +1200,7 @@ html.desktop .drw-right [data-a="help"] { display: none; }
 .pm-group.folded > :not(legend) { display: none !important; }
 .pm-count { margin: 2px 0 4px; font-size: var(--fs-caption); font-weight: 600; }
 .pm-items { list-style: none; margin: 0 0 6px; padding: 2px; border: 1px solid var(--line); border-radius: var(--r-m); max-height: 120px; overflow: auto; font-size: var(--fs-caption); background: var(--panel-2); }
+.pm-items:empty { display: none; }
 .pm-items li { display: flex; align-items: center; gap: 6px; padding: 1px 4px; }
 .pm-items li span { flex: 1; }
 .pm-items .icon { width: 20px; height: 18px; font-size: var(--fs-small); }
@@ -1562,8 +1566,13 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .cm .mc-tools { flex-wrap: nowrap; background: none; border: 0; border-radius: 0; box-shadow: none; padding: 0; max-width: none; }
 .cm .mc-g { flex-wrap: nowrap; }
 #cm-eval { align-items: center; }
-#cm #tools { gap: 2px; }
-#cm #tools button { flex-direction: column; gap: 1px; height: auto; min-height: 38px; min-width: 46px; padding: 3px 4px; font-size: var(--fs-small); }
+#cm #tools, #g-cm .tb-group { gap: 2px; }
+#cm #tools button, #g-cm .tb-group button { flex-direction: column; gap: 1px; height: auto; min-height: 38px; min-width: 46px; padding: 3px 4px; font-size: var(--fs-small); }
+#g-cm .tb-group + .tb-group { margin-left: 4px; padding-left: 4px; border-left: 1px solid var(--line); }
+#g-cm .tb-group { flex-wrap: nowrap; flex: none; }
+#g-cm .fld { display: flex; align-items: center; gap: 4px; margin-right: 6px; font-size: var(--fs-caption); }
+#g-cm .cm-quick :is(select, .btn) { height: 24px; min-height: 24px; padding-block: 0; }
+#g-cm .cm-quick { gap: 4px; }
 .cm-foot { display: flex; align-items: flex-end; gap: 8px; padding: 0 8px; min-height: 26px; }
 .cm-tabs { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .cm-tabs button { border: 1px solid transparent; border-bottom: 0; border-radius: var(--r-m) var(--r-m) 0 0; background: none; color: var(--muted); padding: 3px 12px 4px; font: inherit; font-size: var(--fs-caption); cursor: pointer; white-space: nowrap; }
@@ -1605,6 +1614,12 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .doc-tabs .dt.under .dt-b svg { color: var(--accent-text); }
 .doc-tabs .dt-x { width: 24px; min-height: 24px; border: 0; background: none; color: var(--muted); font-size: var(--fs-subtitle); line-height: 1; cursor: pointer; border-radius: var(--r-s); }
 .doc-tabs .dt-x:hover { color: var(--text); background: var(--panel-2); }
+/* A drawing keeps the program's header: File, New, Vault, its name, settings and Help are where they always are. What only
+   speaks about the 3D view under it goes. */
+#app.drawing > .topbar :is(#display-mode, #projection, #views, #display-btn, #ai-btn, #back-pcb, #panel-toggle, .sep) { display: none; }
+#app.drawing:not(.one-row) .drw { top: 46px; }
+#app.drawing:not(.one-row) > .topbar { height: 46px; flex-wrap: nowrap; z-index: 1055; }
+#app.drawing:not(.one-row) .drw-top :is(.drw-name, .drw-vault) { display: none; }
 /* Over a drawing the tabs stay at the bottom of the window. */
 #app.drawing .doc-tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1060; }
 #app.drawing.has-doc-tabs .drw { bottom: 30px; }

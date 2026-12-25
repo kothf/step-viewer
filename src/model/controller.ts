@@ -4779,7 +4779,7 @@ export class ModelController {
     const p = f.profile ?? "";
     const opts = ([["", t("Circular")], ["conic", t("Conic")], ["curvature", t("Curvature continuous")]] as const)
       .map(([v, l]) => `<option value="${v}"${p === v ? " selected" : ""}>${esc(l)}</option>`).join("");
-    let html = `<label class="pm-field pm-col"><span>${esc(t("Cross section"))}</span><select data-k="fprofile">${opts}</select></label>`;
+    let html = `<label class="pm-field"><span>${esc(t("Cross section"))}</span><select data-k="fprofile">${opts}</select></label>`;
     if (p === "conic") html += `<label class="pm-field"><span>${esc(t("Rho"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-rho="1" value="${esc(trimNum(f.rho ?? 0.5, 4))}" aria-describedby="mc-rhobad mc-rhohelp" spellcheck="false" /></span></label>`
       + `<p class="pm-help pm-warn" role="alert" id="mc-rhobad" data-v="rhobad" hidden></p>`
       + `<p class="pm-help muted" id="mc-rhohelp">${esc(t("Rho from 0.05 to 0.95: smaller is flatter, larger runs closer to the corner; 0.41 is about a circle."))}</p>`;

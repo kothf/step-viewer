@@ -102,7 +102,7 @@ await step("VD-4", async () => {
 });
 
 await step("VD-6", async () => {
-  await pg.click("#drw .drw-file");
+  await pg.click("#file-btn");
   await pg.click('#file-menu [data-f="vault"]');
   await pg.waitForSelector('#vault-menu [data-v="ci"]');
   await pg.click('#vault-menu [data-v="ci"]'); await pg.waitForSelector("#vault-dlg[open]");
