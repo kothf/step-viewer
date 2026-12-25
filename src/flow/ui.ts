@@ -181,6 +181,11 @@ export class FlowUi {
   private armed(): boolean { return !!this.setup() && !this.tunnel() && cmTab() === "simulation" && this.host.idle() && !this.host.busy(); }
   get editing() { return !!this.edit || !!this.wedit || !!this.pedit || !!this.redit; }
   /** View clicks and keys come here: a panel is open, or the pointer is on a pipe end that would become an opening. */
+  /** The pick a flow command waits for, in words: the status bar shows it for as long as it waits. */
+  askHint() {
+    return this.airWant ? t("Click a wall of the enclosure: the air behind it is the fluid. Through a section, click an inside face.")
+      : this.want ? t("Click the opening on the model: the rim of a hole, or the inside of a bore near its end.") : "";
+  }
   get active() { return !!this.edit || ((!!this.pedit || !!this.redit) && this.armed()) || (!!this.wedit && this.armed()) || (!!this.hover && this.armed()) || ((!!this.want || this.airWant) && this.armed()); }
 
   state() {
@@ -593,7 +598,6 @@ export class FlowUi {
       this.want = null;
       this.airWant = !this.airWant;
       this.host.render();
-      if (this.airWant) toast(t("Click a wall of the enclosure: the air behind it is the fluid. Through a section, click an inside face."), "info");
       return true;
     }
     if (c === "wind") {
@@ -614,7 +618,6 @@ export class FlowUi {
       this.want = this.want === c ? null : c as OpeningKind;
       this.airWant = false;
       this.host.render();
-      if (this.want) toast(t("Click the opening on the model: the rim of a hole, or the inside of a bore near its end."), "info");
       return true;
     }
     return false;
@@ -1077,7 +1080,6 @@ export class FlowUi {
     this.wedit = { draft: { id, name: `${t("Wall heat")} ${n}`, faces: [], kind: "temp", value: WALL_HEAT_DEFAULT.temp }, isNew: true };
     this.host.showTab();
     this.host.render(); this.draw();
-    toast(t("Click the faces on the model that get this condition: the walls the fluid touches."), "info");
   }
 
   private openWallItem(w: FlowWallItem) {

@@ -282,7 +282,7 @@ const escHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").re
 /** The panel of a sheet metal feature. */
 export function smPanel(f: SheetFeature, k: PanelKit): { title: string; body: string } {
   const { esc, group, numField, chk } = k;
-  const help = (s: string) => `<p class="pm-help muted">${esc(s)}</p>`;
+  const help = (s: string) => `<p class="pm-help muted">${esc(s)}</p>`, ask = (s: string) => `<p class="pm-help muted pm-ask">${esc(s)}</p>`;
   const sel = (key: string, label: string, opts: [string, string][], cur: string | undefined) => `<label class="pm-field"><span>${esc(label)}</span><select data-sm="${key}">${opts.map(([v, l]) => opt(esc, v, cur, l)).join("")}</select></label>`;
   const autoRelief = (f: SmConvertFeature | SmInsertFeature) => group(t("Auto relief"), sel("arelief", t("Type"), [["none", t("None")], ["rect", t("Rectangular")], ["obround", t("Obround")], ["circle", t("Circular")], ["tear", t("Tear")]], f.relief ?? "none")
     + (f.relief ? `<label class="pm-field"><span>${esc(t("Relief ratio"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-sm="aratio" value="${esc(String(f.reliefRatio ?? 0.5))}" spellcheck="false" /></span></label>` : "")
@@ -522,7 +522,7 @@ export function smPanel(f: SheetFeature, k: PanelKit): { title: string; body: st
         + chk("flip", f.flip, t("Reverse direction")))
         + group(t("Position"), `<p class="pm-count" data-sm-faces>${esc(f.face.name ? t("{n} tool|{n} tools", { n: f.pts.length }) : t("click a flat face of the sheet (top or bottom)"))}</p>`
           + rows + (f.pts.length ? `<button class="btn small" data-sm="clear">${esc(t("Clear positions"))}</button>` : "")
-          + help(t("Click the face to add a tool there. X and Y are the face's flat pattern coordinates.")))
+          + ask(t("Click the face to add a tool there. X and Y are the face's flat pattern coordinates.")))
         + group(t("Size"), numField("size", tool === "dimple" ? t("Diameter") : tool === "xhole" ? t("Hole diameter") : t("Length"), f.size, "length")
           + (long ? numField("width", t("Width"), f.width, "length") : "")
           + numField("height", t("Height"), f.height, "length")

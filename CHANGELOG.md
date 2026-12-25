@@ -5,6 +5,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1047.0] - 2026-12-26
+
+### Changed
+
+- Every command panel asks for one thing at a time: the line under its title says what a click puts in the box that waits. The other boxes say it in their tooltip, or once they are clicked.
+- ✓ with something still missing says what, in red in the panel, once. It came as a message in the corner as well, beside a line that said the view shows the result. The same in assemblies and studies.
+- The status bar says what a click does in the open command. It went on describing Smart measure.
+- Front, Top and Right stand in the view only while a click on one means something to the command, and come up when an end condition or a pattern takes a plane.
+- The sketches of a sweep, loft, helix, rib, split line, wrap, projected curve, surface and sheet metal feature are listed under it, as those of an extrude are.
+- Mirror asks for its plane first.
+- Weldment commands are found by name with Ctrl+K and can have a keyboard shortcut.
+
+### Fixed
+
+- A revolve could not be made in new parts when its axis runs through the profile, such as a ball from a circle, or when it goes both ways from the sketch.
+- Extrude, Cut, Revolve and Sweep took a sketch of points when it was the last one, and opened with an error.
+- A selected sketch that a command cannot use was dropped without a word. The command says so now.
+- Sketch driven and curve driven patterns took the last sketch instead of the selected one.
+- Coordinate system started from an upright edge opened with an error.
+
 ## [1.1046.0] - 2026-12-25
 
 ### Added
@@ -7682,6 +7702,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1045.0...HEAD
+[1.1047.0]: https://github.com/kothf/step-viewer/compare/v1.1046.0...v1.1047.0
 [1.1046.0]: https://github.com/kothf/step-viewer/compare/v1.1045.0...v1.1046.0
 [1.1045.0]: https://github.com/kothf/step-viewer/compare/v1.1044.0...v1.1045.0
 [1.1044.0]: https://github.com/kothf/step-viewer/compare/v1.1043.0...v1.1044.0

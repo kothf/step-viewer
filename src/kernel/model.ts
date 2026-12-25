@@ -1047,7 +1047,7 @@ export class Modeller {
           face = mk.Shape();
           face0 = face;
           // Edge names follow the rotated copy.
-          for (const pair of edgeEnt) { const m = this.list(mk.Modified(pair[0])); if (m.length) pair[0] = m[0]; }
+          for (const pair of edgeEnt) { const m = this.list(mk.Modified(pair[0])); if (m.length) pair[0] = oc.TopoDS.Edge_1(m[0]); }
         }
         const mk = new oc.BRepPrimAPI_MakeRevol_1(face, new oc.gp_Ax1_2(this.P(A), this.D(mul(dirV, sgn))), angle, false);
         mk.Build(new oc.Message_ProgressRange_1());
@@ -3142,7 +3142,7 @@ export class Modeller {
       mk.Build(new oc.Message_ProgressRange_1());
       if (!mk.IsDone() || mk.HasErrors()) throw new FeatureError("E-FT-FAIL", "The revolve failed. Is the profile crossing the axis?");
       for (const g of this.sub(mk.Shape(), "FACE")) out.push(oc.TopoDS.Face_1(g));
-      for (const [e, ent] of [...edgeEnt]) for (const p of this.list(mk.Modified(e))) edgeEnt.push([p, ent]);
+      for (const [e, ent] of [...edgeEnt]) for (const p of this.list(mk.Modified(e))) edgeEnt.push([oc.TopoDS.Edge_1(p), ent]);
     };
     pieces(new oc.BRepAlgoAPI_Common_3(face, half, new oc.Message_ProgressRange_1()));
     pieces(new oc.BRepAlgoAPI_Cut_3(face, half, new oc.Message_ProgressRange_1()));

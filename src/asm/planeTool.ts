@@ -8,7 +8,7 @@ import { keepPlace } from "../keepFocus";
 import { autoStep } from "../sketch/grid";
 import { arrowArt, bindPlaneResize, cornerArt, disposeArt, planeArt, PLANE_COLORS, type SizedPlane } from "../viewer/planeArt";
 import type { Viewer } from "../viewer/Viewer";
-import { toast } from "../ui";
+import { panelLack, toast } from "../ui";
 import { viewItemShown } from "../viewItems";
 import { guessHows, HOW_ICON, HOW_LABEL, howsOf, type PlaneHow, type PlanePlace, type RefGeo } from "../refPlane";
 import type { V3 } from "../model/types";
@@ -337,8 +337,8 @@ export class PlaneTool {
   /** Makes or changes the plane; false when the references do not give one. */
   ok(): boolean {
     const d = this.draft!, got = this.place();
-    if (d.bad) { toast(d.bad.msg, true); return false; }
-    if (!got.world) { toast(t(got.error?.message ?? "Pick a plane, a face, an edge or a point."), true); return false; }
+    if (d.bad) { panelLack(document.querySelector<HTMLElement>("#asm-pm")!, d.bad.msg); return false; }
+    if (!got.world) { panelLack(document.querySelector<HTMLElement>("#asm-pm")!, t(got.error?.message ?? "Pick a plane, a face, an edge or a point.")); return false; }
     const refs = this.refs().map(r => this.clean(r));
     this.draft = null;
     // Nothing stays selected: a plane left selected would be the next command's first reference unasked.
