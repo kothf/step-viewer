@@ -3643,7 +3643,11 @@ function showVault(force = false) {
   const win = document.getElementById("vault-win") as HTMLDialogElement | null;
   if (win?.open) return;
   const side = $("#tree-panel");
-  if ($("#app").classList.contains("home")) panels.show("left");
+  if ($("#app").classList.contains("home")) {
+    panels.show("left");
+    // the panel slides open there, so its width says nothing yet
+    if (innerWidth > 900 && !drawing.open) { showLeftTab("vault"); return; }
+  }
   if (!drawing.open && side.offsetParent !== null && side.getBoundingClientRect().width > 150) { showLeftTab("vault"); return; }
   let d = win;
   if (!d) {
