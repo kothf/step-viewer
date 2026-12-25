@@ -2591,7 +2591,7 @@ function fitCm() {
   cm.classList.remove("cm-icons", "cm-tiny");
   for (const c of ["cm-icons", "cm-tiny"]) if (!cm.hidden && body.scrollWidth > body.clientWidth + 1) cm.classList.add(c);
   // The row under it: the tabs close up, then Undo, Save and the switches lose their names, before a tab is cut off.
-  const foot = $(".cm-foot"), tabs = $("#cm-tabs");
+  const foot = $("#cm .cm-foot"), tabs = $("#cm-tabs");
   if (isDesktop()) return; // it folds that row itself, with more in it
   foot.classList.remove("ft-tabs", "ft-icons");
   for (const c of ["ft-tabs", "ft-icons"]) if (!cm.hidden && tabs.scrollWidth > tabs.clientWidth + 1) foot.classList.add(c);
@@ -2601,7 +2601,7 @@ new MutationObserver(syncCmTabs).observe($("#empty"), { attributes: true, attrib
 {
   let queued = false;
   const seen = new MutationObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; fitCm(); }); });
-  for (const row of ["#cm-body", ".cm-foot"]) seen.observe($(row), { childList: true, subtree: true });
+  for (const row of ["#cm-body", "#cm .cm-foot"]) seen.observe($(row), { childList: true, subtree: true });
 }
 new ResizeObserver(() => fitCm()).observe($("#cm"));
 onCmTab(() => requestAnimationFrame(fitCm));
@@ -2610,7 +2610,7 @@ syncCmTabs();
 // The desktop app (docs in CLAUDE.md "Desktop row"): its native menus and window title already carry what the header
 // showed, so the header row goes and what is left of it sits in the command bar's tab row. The PCB view keeps the header.
 if (isDesktop()) {
-  const app = $("#app"), foot = $(".cm-foot");
+  const app = $("#app"), foot = $("#cm .cm-foot");
   const lead = document.createElement("div"), tail = document.createElement("div");
   lead.className = "cm-lead";
   tail.className = "cm-tail";

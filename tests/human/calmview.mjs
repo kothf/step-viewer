@@ -66,8 +66,8 @@ await pg.keyboard.press("Escape");
 if (await pg.evaluate(() => document.documentElement.dataset.theme !== "dark")) await pg.click("#theme");
 await pg.click("#mc-tree .ft-row:has-text('Sketch1')", { button: "right" });
 await pg.click("#mc-menu [role=menuitem]:has-text('Edit sketch')"); await pg.waitForTimeout(1200);
-const leg = await pg.evaluate(() => document.querySelector(".pm-legend").innerText);
-check("CV-8", /White: fully defined/.test(leg) && !/Black/.test(leg), "the sketch legend names the colour the dark theme draws", leg.split("\n")[1], await snap(pg, "dark-sketch"));
+const leg = await pg.evaluate(() => document.querySelector(".pm-legend").textContent);
+check("CV-8", /White: fully defined/.test(leg) && !/Black/.test(leg), "the sketch legend names the colour the dark theme draws", leg, await snap(pg, "dark-sketch"));
 await cmd(pg, "Exit sketch"); await idle(pg);
 
 const stat = () => pg.$eval("#st-stats", e => e.textContent);
