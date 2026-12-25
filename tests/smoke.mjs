@@ -148,6 +148,15 @@ if (!(shardN >= 1 && shardI >= 1 && shardI <= shardN)) throw new Error(`SMOKE_SH
 // end of a run, to keep the shards balanced.
 const blockTimes = [];
 let blockCount = 0;
+/** A tab of the left panel; the start page keeps that panel away until it is asked for (Ctrl+[). */
+async function leftTab(pg, id) { if (!(await pg.isVisible("#tree-panel"))) await pg.keyboard.press("Control+["); await pg.click(`#t-${id}`); }
+/** A sketch command of the bar's Mirror, Move and Insert menus. */
+async function skCmd(pg, id) {
+  if (await pg.isVisible(`#mc-tools [data-c="${id}"]`)) { await pg.click(`#mc-tools [data-c="${id}"]`); return; }
+  const [fly, k] = Object.entries({ skmirror: ["skmirror", "skdynmirror", "sklpat", "skcpat"], skmove: ["skmove", "skrot", "skscale", "skstretch"], skins: ["skdxf", "skpic", "skblock", "skinsblk"] }).map(([f, ids]) => [f, ids.indexOf(id)]).find(x => x[1] >= 0);
+  await pg.click(`#mc-tools [data-fly="${fly}"]`);
+  await pg.click(`#mc-menu [data-k="${k}"]`);
+}
 /** A pick in one of the view bar's menus (Views, Style, More), as a person does it. */
 async function hudPick(pg, menu, sel) { await pg.click(`#hud > [data-hud="${menu}"]`); await pg.click(`#hud-${menu} ${sel}`); }
 const inShard = k => {
@@ -238,6 +247,8 @@ async function runCmd(pg, label) {
 const started = Date.now();
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ["--no-sandbox", "--use-gl=swiftshader", "--enable-unsafe-swiftshader"] });
+// The study's rare sections (Accuracy, Fatigue, 3D printed) start folded; the checks below set them, so every page has all open.
+{ const make = browser.newContext.bind(browser); browser.newContext = async o => { const c = await make(o); await c.addInitScript(() => { try { if (localStorage.getItem("mc:simFold") === null) localStorage.setItem("mc:simFold", "[]"); } catch { /* no storage */ } }); return c; }; }
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 const errors = [];
 page.on("pageerror", e => errors.push(e.message));
@@ -2644,7 +2655,7 @@ try {
         sk.dims.push({ id: "std1", name: "STW", t: "hdistance", e: ["st1", "st2"], val: { v: 20 } }, { id: "std2", name: "STH", t: "vdistance", e: ["st2", "st3"], val: { v: 10 } });
         ed.selection = new Set(["st2", "st3", "stl1", "stl2", "stl3"]);
       });
-      await mp.click('#mc-tools [data-c="skstretch"]');
+      await skCmd(mp, "skstretch");
       const stTitle = await mp.evaluate(() => document.querySelector("#mc-pm h3")?.textContent);
       await mp.fill('#mc-pm input[data-p="dx"]', "5");
       await mp.press('#mc-pm input[data-p="dx"]', "Tab");
@@ -2756,7 +2767,7 @@ try {
     // aspect ratio locked, makes it see-through, and deletes it.
     {
       const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAGAAAAAwCAYAAADuFn/PAAAAW0lEQVR42u3RIQEAAAjAsPcvDRGQmIkX+Joa/ZUJAAAIAAABACAAAAQAgAAAEAAAAgBAAAAIAAABACAAAAQAgAAAEAAAAgBAAAAIAAABACAAAAQAgAAAEAAAulvDGN4OKAZ0ugAAAABJRU5ErkJggg==", "base64");
-      const [picChooser] = await Promise.all([mp.waitForEvent("filechooser"), mp.click('#mc-tools [data-c="skpic"]')]);
+      const [picChooser] = await Promise.all([mp.waitForEvent("filechooser"), skCmd(mp, "skpic")]);
       await picChooser.setFiles({ name: "logo.png", mimeType: "image/png", buffer: png });
       await mp.waitForFunction(() => window.__sv.model.editor().sk.pictures?.length === 1, null, { timeout: 10000 });
       await mp.waitForSelector("#mc-pm .pm-pics");
@@ -2786,12 +2797,12 @@ try {
         ed.select(["bkL1", "bkL2", "bkL3", "bkL4"]);
         return keep;
       });
-      await mp.click('#mc-tools [data-c="skblock"]');
+      await skCmd(mp, "skblock");
       await mp.waitForSelector("#mc-pm .pm-block");
       const b0 = await mp.evaluate(() => { const sk = window.__sv.model.editor().sk; return { ins: sk.inserts?.map(i => [i.x, i.y]), name: document.querySelector('#mc-pm [data-blk="name"]')?.value, n: sk.ents.filter(e => e.id.startsWith("bi1~")).length }; });
       await mp.fill('#mc-pm [data-blk="x"]', "300"); await mp.press('#mc-pm [data-blk="x"]', "Tab"); await mp.waitForTimeout(150);
       const b1 = await mp.evaluate(() => { const sk = window.__sv.model.editor().sk, a = sk.ents.find(e => e.id === "bi1~bkA"); return { a: a && [a.x, a.y], status: window.__sv.model.editor().info.status }; });
-      await mp.click('#mc-tools [data-c="skinsblk"]');
+      await skCmd(mp, "skinsblk");
       await mp.waitForSelector("#mc-menu:not([hidden]) button");
       const rows = await mp.evaluate(() => [...document.querySelectorAll("#mc-menu button")].map(b => b.textContent.trim()));
       await mp.click('#mc-menu button[data-k="0"]');
@@ -4317,7 +4328,7 @@ try {
     await mp.click('[data-c="sketch"]');
     await treeClick(mp, '#mc-tree .ft-row[data-id="std:XY"]');
     await idle();
-    const [dxfChooser] = await Promise.all([mp.waitForEvent("filechooser"), mp.click('#mc-tools [data-c="skdxf"]')]);
+    const [dxfChooser] = await Promise.all([mp.waitForEvent("filechooser"), skCmd(mp, "skdxf")]);
     await dxfChooser.setFiles(resolve("tests/fixtures/dxf/gasket.dxf"));
     await mp.waitForFunction(() => window.__sv.model.editor()?.sk.ents.filter(e => e.t === "circle").length === 2, null, { timeout: 10000 });
     const dxfEnts = await mp.evaluate(() => { const e = window.__sv.model.editor(); return ["line", "arc", "circle"].map(k => e.sk.ents.filter(x => x.t === k && !x.cons).length).join(","); });
@@ -4328,7 +4339,7 @@ try {
       const left = e.sk.ents.find(x => x.t === "circle" && e.sk.ents.find(p => p.id === x.c).x < 0);
       e.selection = new Set([left.id, "mln"]);
     });
-    await mp.click('#mc-tools [data-c="skmirror"]');
+    await skCmd(mp, "skmirror");
     const mir = await mp.evaluate(() => { const e = window.__sv.model.editor(); const c = e.sk.ents.filter(x => x.t === "circle").map(x => { const p = e.sk.ents.find(q => q.id === x.c); return [Math.round(p.x * 1000) / 1000, x.r]; }); return { c: JSON.stringify(c), sym: e.sk.rels.filter(r => r.t === "symmetric").length }; });
     await mp.click("#mc-ok");
     await idle();
@@ -4395,7 +4406,7 @@ try {
       e.sk.ents.push({ id: "pc1", t: "point", x: 0, y: 18 }, { id: "pcc", t: "circle", c: "pc1", r: 1.5 });
       e.selection = new Set(["pcc"]);
     });
-    await mp.click('#mc-tools [data-c="skcpat"]');
+    await skCmd(mp, "skcpat");
     const patTitle = await mp.evaluate(() => document.querySelector("#mc-pm h3")?.textContent);
     await mp.fill('#mc-pm input[data-p="n"]', "4");
     await mp.press('#mc-pm input[data-p="n"]', "Tab");
@@ -4405,7 +4416,7 @@ try {
       e.sk.ents.push({ id: "pl1", t: "point", x: -35, y: -20 }, { id: "plc", t: "circle", c: "pl1", r: 1.5 });
       e.selection = new Set(["plc"]);
     });
-    await mp.click('#mc-tools [data-c="sklpat"]');
+    await skCmd(mp, "sklpat");
     await mp.fill('#mc-pm input[data-p="d"]', "10");
     await mp.press('#mc-pm input[data-p="d"]', "Tab");
     await mp.click('#mc-pm [data-a="pok"]');
@@ -4415,19 +4426,19 @@ try {
       e.sk.ents.push({ id: "pm1", t: "point", x: 25, y: -15 }, { id: "pmc", t: "circle", c: "pm1", r: 1.5 });
       e.selection = new Set(["pmc"]);
     });
-    await mp.click('#mc-tools [data-c="skmove"]');
+    await skCmd(mp, "skmove");
     await mp.check('#mc-pm input[data-p="copy"]');
     await mp.fill('#mc-pm input[data-p="dx"]', "0");
     await mp.press('#mc-pm input[data-p="dx"]', "Tab");
     await mp.fill('#mc-pm input[data-p="dy"]', "30");
     await mp.press('#mc-pm input[data-p="dy"]', "Tab");
     await mp.click('#mc-pm [data-a="pok"]');
-    await mp.click('#mc-tools [data-c="skrot"]');
+    await skCmd(mp, "skrot");
     await mp.fill('#mc-pm input[data-p="angle"]', "180");
     await mp.press('#mc-pm input[data-p="angle"]', "Tab");
     await mp.click('#mc-pm [data-a="pok"]');
     await mp.evaluate(() => { window.__sv.model.editor().selection = new Set(["pmc"]); });
-    await mp.click('#mc-tools [data-c="skscale"]');
+    await skCmd(mp, "skscale");
     await mp.fill('#mc-pm input[data-p="cx"]', "25");
     await mp.press('#mc-pm input[data-p="cx"]', "Tab");
     await mp.fill('#mc-pm input[data-p="cy"]', "-15");
@@ -5610,7 +5621,7 @@ try {
     await mp.evaluate(() => { const P = (id, x, y) => ({ id, t: "point", x, y }); const L = (id, a, b) => ({ id, t: "line", a, b }); window.__sv.model.store.change("Block", d => { d.features.push({ id: "s", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P("a", -10, -10), P("b", 10, -10), P("c", 10, 10), P("d", -10, 10), L("l1", "a", "b"), L("l2", "b", "c"), L("l3", "c", "d"), L("l4", "d", "a")] }, { id: "x", type: "extrude", name: "Extrude1", sketch: "s", op: "boss", end: "blind", depth: { v: 10 } }); }); });
     await idle();
     // A new vault in the browser workspace, then Save to vault.
-    await mp.click("#t-vault");
+    await leftTab(mp, "vault");
     await newVault(mp, "Smoke vault", '#vault-panel [data-a="savepart"]:not([disabled])');
     await mp.click('#vault-panel [data-a="savepart"]');
     await mp.waitForSelector("#vault-panel .v-row");
@@ -5684,7 +5695,7 @@ try {
     await mp.waitForFunction(() => window.__sv.model?.store);
     await block();
     await idle();
-    await mp.click("#t-vault");
+    await leftTab(mp, "vault");
     await newVault(mp, "Chip vault", '#vault-panel [data-a="savepart"]:not([disabled])');
     await mp.click('#vault-panel [data-a="savepart"]');
     await mp.waitForSelector("#vault-panel .v-row");
@@ -5860,7 +5871,7 @@ try {
     const openMenu = await items();
     await mp.keyboard.press("Escape");
     // The selected file's commands stay at the foot of the panel.
-    await mp.click("#t-vault");
+    await leftTab(mp, "vault");
     await mp.click('#vault-panel .v-row[data-id]');
     const sticky = await mp.evaluate(() => getComputedStyle(document.querySelector("#vault-panel > .v-acts")).position + ":" + document.querySelector("#vault-panel .v-acts-h")?.textContent);
     // Data card of a file not checked out: Check out right there, and the card opens editable.
@@ -5922,7 +5933,7 @@ try {
       await p.createInBrowser("Multi");
       await p.addFiles(["a.txt", "b.txt", "c.txt", "d.txt"].map(n => new File([n], n)));
     });
-    await mp.click("#t-vault");
+    await leftTab(mp, "vault");
     await mp.waitForFunction(() => document.querySelectorAll("#vault-panel .v-row").length === 4);
     const rows = mp.locator("#vault-panel .v-row");
     const selNames = () => mp.evaluate(() => [...document.querySelectorAll("#vault-panel .v-row.sel .v-name")].map(x => x.textContent).join(","));
@@ -6203,7 +6214,7 @@ try {
     await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.setItem("mc:vaultUser", "Andrey"); });
     await mp.goto(`${origin}/index.html?debug`);
     await mp.waitForFunction(() => window.__sv);
-    await mp.click("#t-vault");
+    await leftTab(mp, "vault");
     // The tab may redraw once it has read the stored vaults: type the name into the settled field.
     await mp.waitForSelector("#v-name");
     await mp.waitForTimeout(300);
@@ -7769,7 +7780,7 @@ try {
     const dmf = { format: "mobiuscad", schema: 1, kind: "drawing", app: "smoke", modified: "2026-11-08T00:00:00Z", units: "mm" };
     const drw = d => [...zip(Object.entries({ "manifest.json": JSON.stringify(dmf), "drawing.json": JSON.stringify(d) }))];
     await vp.click('#drw [data-a="back"]');
-    await vp.click("#t-vault");
+    await leftTab(vp, "vault");
     await vp.waitForSelector("#v-name");
     await newVault(vp, "Compare test");
     // The assembly with its embedded part: the part goes in as a file first and the assembly references it.
@@ -7827,7 +7838,7 @@ try {
     await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.setItem("mc:vaultUser", "Andrey"); });
     await mp.goto(`${origin}/index.html?debug`);
     await mp.waitForFunction(() => window.__sv);
-    await mp.click("#t-vault");
+    await leftTab(mp, "vault");
     await mp.waitForSelector("#v-name");
     await mp.waitForTimeout(300);
     await newVault(mp, "Lifecycle test");
@@ -7904,7 +7915,7 @@ try {
     await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.setItem("mc:vaultUser", "Andrey"); });
     await mp.goto(`${origin}/index.html?debug`);
     await mp.waitForFunction(() => window.__sv);
-    await mp.click("#t-vault");
+    await leftTab(mp, "vault");
     await mp.waitForSelector("#v-name");
     await mp.waitForTimeout(300);
     await newVault(mp, "Team test");
@@ -13850,7 +13861,7 @@ try {
       components: [{ id: "c1", name: "Plate<1>", part: "plate", tf: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], fixed: true }] };
     const amf = { format: "mobiuscad", schema: 1, kind: "assembly", app: "smoke", modified: "2026-11-08T00:00:00Z", units: "mm" };
     const ab = [...zip(Object.entries({ "manifest.json": JSON.stringify(amf), "document.json": JSON.stringify(asmDoc) }))];
-    await vp.click("#t-vault");
+    await leftTab(vp, "vault");
     await vp.waitForSelector("#v-name");
     await newVault(vp, "Geometry test");
     // The plate 10 mm thick, then 15 mm: 80 × 50 × 5 mm more material.
@@ -24288,7 +24299,7 @@ return res.maxDisplacement;`);
     await vp.goto(`${origin}/index.html?debug&nokernel`);
     await vp.waitForFunction(() => window.__sv);
     await vp.evaluate(() => window.__sv.vaultFolders.useMemory());
-    await vp.click("#t-vault");
+    await leftTab(vp, "vault");
     await newVault(vp, "Words vault");
     await (await vp.$("#vault-panel input[type=file]")).setInputFiles([
       { name: "frame-notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") },

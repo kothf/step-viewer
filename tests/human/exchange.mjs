@@ -4,7 +4,7 @@
 // with a Ø 16 hole through it); ONLY = row keys.
 import { readdirSync, mkdirSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { open, snap, idle, check, finish, openFiles as openFiles0, cmd, OUT } from "./lib.mjs";
+import { open, snap, idle, check, finish, openFiles as openFiles0, cmd, OUT, skCmd } from "./lib.mjs";
 const OLD = process.env.OLD || "/mnt/project-files/test-round-dec/exchange/old";
 const ONLY = process.env.ONLY?.split(",");
 const want = k => !ONLY || ONLY.includes(k);
@@ -158,7 +158,7 @@ if (want("dxfin")) {
   await pg.waitForTimeout(300);
   await pg.getByRole("button", { name: "Top (XY)" }).last().click();
   await pg.waitForTimeout(1200);
-  const [fc] = await Promise.all([pg.waitForEvent("filechooser"), pg.click('#mc-tools [data-c="skdxf"]')]);
+  const [fc] = await Promise.all([pg.waitForEvent("filechooser"), skCmd(pg, "skdxf")]);
   await fc.setFiles("tests/fixtures/dxf/gasket.dxf");
   await pg.waitForTimeout(2000);
   const sk = await pg.evaluate(() => { const s = window.__sv.model?.editor?.()?.sk; return s ? { ents: s.ents?.length, kinds: [...new Set(s.ents?.map(e => e.t))] } : null; });

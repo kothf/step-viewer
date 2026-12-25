@@ -19,7 +19,7 @@ export async function open(name, query = "") {
   pg.on("pageerror", e => pg.errors.push(e.message));
   pg.on("console", m => { if (m.type() === "error") pg.errors.push(m.text()); });
   await pg.goto(`${BASE}/index.html?debug${query}`);
-  await pg.evaluate(() => localStorage.setItem("sv:tips", "off"));
+  await pg.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.setItem("mc:simFold", "[]"); });
   await pg.goto(`${BASE}/index.html?debug${query}`);
   await pg.waitForFunction(() => window.__sv);
   pg.name = name;
@@ -93,6 +93,12 @@ export async function cmd(pg, label) {
     if (!(await pg.evaluate(() => document.getElementById("app").classList.contains("sketching")))) return cmd(pg, label);
   }
   throw new Error(`No command labelled ${label}`);
+}
+/** A sketch command from the bar's Mirror, Move or Insert menu, by its id. */
+export async function skCmd(pg, id) {
+  if (await pg.isVisible(`#mc-tools [data-c="${id}"]`)) { await pg.click(`#mc-tools [data-c="${id}"]`); return; }
+  const [fly, k] = Object.entries({ skmirror: ["skmirror", "skdynmirror", "sklpat", "skcpat"], skmove: ["skmove", "skrot", "skscale", "skstretch"], skins: ["skdxf", "skpic", "skblock", "skinsblk"] }).map(([f, ids]) => [f, ids.indexOf(id)]).find(x => x[1] >= 0);
+  await pg.click(`#mc-tools [data-fly="${fly}"]`); await pg.click(`#mc-menu [data-k="${k}"]`);
 }
 export async function finish(browser, pg) {
   if (pg.errors.length) check(`${pg.name}-errors`, false, "no errors in the page", pg.errors.slice(0, 5));

@@ -8797,8 +8797,14 @@ export class ModelController {
         if (g.length === 1) return btn(`sk:${id}`, l, ti, tool === id);
         return `<span class="mc-fly">${btn(`sk:${id}`, l, ti, tool === id)}<button class="mc-caret" data-fly="${g[0]}" aria-haspopup="menu" title="${esc(t("More tools like this"))}" aria-label="${esc(t("More tools like this"))}: ${esc(l)}">▾</button></span>`;
       }).join("")}</div>`
-        + `<div class="mc-sep"></div><div class="mc-g">${btn("cons", t("Construction"), t("Construction geometry (Q): turns the selected curves into dashed construction lines or back; with nothing selected, the curves you draw next are construction lines"), m.editor.forCons)}${btn("skmirror", t("Mirror"), t("Mirror entities about a line; select them first or after"))}${btn("skdynmirror", t("Dynamic mirror"), t("Dynamic mirror: select a line, click, then draw; each new entity is mirrored about it"), !!m.editor.dynMirror)}${btn("skdxf", t("DXF"), t("Import a DXF drawing into the sketch"))}${btn("skpic", t("Sketch Picture"), t("Sketch picture: an image on the sketch plane to trace over"))}${btn("skblock", t("Make Block"), t("Make block: the selected entities become one block you can insert again, move, turn and scale"))}${btn("skinsblk", t("Insert Block"), t("Insert block: another copy of a block of this part, or one saved to a file"))}${btn("sksec", t("Section"), t("Section view at the sketch plane: hides the material in front of it"), this.skSection)}</div>`
-        + `<div class="mc-sep"></div><div class="mc-g">${btn("sklpat", t("Linear pattern"), t("Linear sketch pattern: select entities, then set count and spacing"))}${btn("skcpat", t("Circular pattern"), t("Circular sketch pattern: select entities (and a centre point), then set count and angle"))}${btn("skmove", t("Move"), t("Move or copy entities by a distance"))}${btn("skrot", t("Rotate"), t("Rotate entities about a point"))}${btn("skscale", t("Scale"), t("Scale entities about a point"))}${btn("skstretch", t("Stretch"), t("Stretch entities: select points or one end of a shape, then move them; lines ending there stretch"))}</div>`
+        + `<div class="mc-sep"></div><div class="mc-g">${btn("cons", t("Construction"), t("Construction geometry (Q): turns the selected curves into dashed construction lines or back; with nothing selected, the curves you draw next are construction lines"), m.editor.forCons)}`
+        // What changes or brings in curves: three named menus (the first two show the command used last).
+        + (["skmirror", "skmove"] as const).map(key => {
+          const on = key === "skmirror" && !!m.editor.dynMirror, cur = on ? "skdynmirror" : this.flyLast.get(key) ?? key, [l, ti] = this.skCmd(cur);
+          return `<span class="mc-fly">${btn(cur, l, ti, on)}<button class="mc-caret" data-fly="${key}" aria-haspopup="menu" title="${esc(t("More tools like this"))}" aria-label="${esc(t("More tools like this"))}: ${esc(l)}">▾</button></span>`;
+        }).join("")
+        + `<button class="mc-b" data-fly="skins" aria-haspopup="menu" title="${esc(t("Insert a drawing, a picture or a block into the sketch"))}"><span class="mc-i" aria-hidden="true">${ICON_SVG.skpic}</span><span class="mc-l">${esc(t("Insert"))} <span class="mc-v" aria-hidden="true">▾</span></span></button>`
+        + `${btn("sksec", ...this.skCmd("sksec"), this.skSection)}</div>`
         + `<div class="mc-sep"></div><div class="mc-g mc-keepg" role="group" aria-label="${esc(t("Features from this sketch"))}">${(["extrude", "cut", "revolve"] as const).map(id => { const [l, ti] = this.cmdInfo(id); return btn(id, l, ti); }).join("")}</div>`
         + `<div class="mc-sep"></div><div class="mc-g mc-keepg">${btn("exit", t("Exit sketch"), t("Exit sketch (Enter)"))}</div>`;
     } else {
@@ -8843,12 +8849,37 @@ export class ModelController {
         return;
       }
       if (mm.kind !== "sketch" || cmTab() !== "sketch") return;
+      if (SK_FLY[key]) {
+        const r = b.getBoundingClientRect();
+        this.showMenu(SK_FLY[key].map(id => [this.skCmd(id)[0], () => { if (key !== "skins") this.flyLast.set(key, id); this.command(id); this.renderBar(); }, ICON_SVG[id]] as [string, () => void, string]), r.left - 40, r.bottom + 4,
+          () => $("#mc-tools").querySelector<HTMLElement>(`[data-fly="${key}"]`)?.focus());
+        return;
+      }
       const g = ({ line: ["line", "cline", "mline", "spline", "sspline", "eqn"], rect: ["rect", "crect", "rect3", "crect3", "pgram", "polygon"], circle: ["circle", "circle3", "pcircle", "ellipse", "earc", "parabola", "conic"], arc: ["arc", "arc3", "tarc"], slot: ["slot", "cslot", "aslot", "aslot3"], trim: ["trim", "extend", "split", "jog", "segment"], fillet: ["fillet", "chamfer"], offset: ["offset", "convert", "intersect"], dim: ["dim", "hord", "vord"], point: ["point", "text"] } as Record<string, SkTool[]>)[key];
       const label: Record<string, string> = { point: t("Point"), text: t("Text"), line: t("Line"), cline: t("Centerline"), mline: t("Midpoint line"), spline: t("Spline"), sspline: t("Style spline"), rect: t("Corner rectangle"), crect: t("Centre rectangle"), rect3: t("3-point corner rectangle"), crect3: t("3-point centre rectangle"), pgram: t("Parallelogram"), polygon: t("Polygon"), circle: t("Circle"), circle3: t("3-point circle"), pcircle: t("Perimeter circle"), arc: t("Centre-point arc"), arc3: t("3-point arc"), tarc: t("Tangent arc"), slot: t("Straight slot"), cslot: t("Centerpoint straight slot"), aslot: t("Centerpoint arc slot"), aslot3: t("3-point arc slot"), ellipse: t("Ellipse"), earc: t("Partial ellipse"), parabola: t("Parabola"), conic: t("Conic"), eqn: t("Equation driven curve"), trim: t("Trim"), extend: t("Extend"), split: t("Split"), jog: t("Jog line"), segment: t("Segment"), fillet: t("Sketch fillet"), chamfer: t("Sketch chamfer"), offset: t("Offset entities"), convert: t("Convert entities"), intersect: t("Intersection curve"), dim: t("Smart dimension"), hord: t("Horizontal ordinate"), vord: t("Vertical ordinate") };
       const r = b.getBoundingClientRect();
       this.showMenu(g.map(id => [label[id], () => { this.flyLast.set(g[0], id); mm.editor.setTool(id); this.renderBar(); this.renderPanel(); }, ICON_SVG[`sk:${id}`]] as [string, () => void, string]), r.left - 40, r.bottom + 4,
         () => $("#mc-tools").querySelector<HTMLElement>(`[data-fly="${b.dataset.fly}"]`)?.focus());
     }));
+  }
+
+  /** A sketch command's name and tooltip. */
+  private skCmd(id: string): [string, string] {
+    switch (id) {
+      case "skmirror": return [t("Mirror"), t("Mirror entities about a line; select them first or after")];
+      case "skdynmirror": return [t("Dynamic mirror"), t("Dynamic mirror: select a line, click, then draw; each new entity is mirrored about it")];
+      case "sklpat": return [t("Linear pattern"), t("Linear sketch pattern: select entities, then set count and spacing")];
+      case "skcpat": return [t("Circular pattern"), t("Circular sketch pattern: select entities (and a centre point), then set count and angle")];
+      case "skmove": return [t("Move"), t("Move or copy entities by a distance")];
+      case "skrot": return [t("Rotate"), t("Rotate entities about a point")];
+      case "skscale": return [t("Scale"), t("Scale entities about a point")];
+      case "skstretch": return [t("Stretch"), t("Stretch entities: select points or one end of a shape, then move them; lines ending there stretch")];
+      case "skdxf": return [t("DXF"), t("Import a DXF drawing into the sketch")];
+      case "skpic": return [t("Sketch Picture"), t("Sketch picture: an image on the sketch plane to trace over")];
+      case "skblock": return [t("Make Block"), t("Make block: the selected entities become one block you can insert again, move, turn and scale")];
+      case "skinsblk": return [t("Insert Block"), t("Insert block: another copy of a block of this part, or one saved to a file")];
+      default: return [t("Section"), t("Section view at the sketch plane: hides the material in front of it")];
+    }
   }
 
   /** Last pointer position over the view (where the shortcut bar opens). */
@@ -13423,6 +13454,10 @@ function setAxisValue(f: { axis: string; axisRef?: LineRef }, v: string) {
 /** Commands Ctrl+K leaves out while a sketch is open (the rest exit the sketch and start on it). */
 const FROM_SKETCH_SKIP = new Set(["sketch", "import", "save", "step", "filter", "undo", "redo", "smflat", "smdxf", "smdwg", "smprops"]);
 
+/** The sketch bar's menus of commands (the drawing tools have their own groups). */
+const SK_FLY: Record<string, string[]> = {
+  skmirror: ["skmirror", "skdynmirror", "sklpat", "skcpat"], skmove: ["skmove", "skrot", "skscale", "skstretch"], skins: ["skdxf", "skpic", "skblock", "skinsblk"],
+};
 const CM_FLY: Record<string, string[]> = {
   sweep: ["sweep", "loft", "boundary"],
   sweepcut: ["sweepcut", "loftcut", "boundarycut"],
