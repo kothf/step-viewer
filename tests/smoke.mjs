@@ -21493,7 +21493,9 @@ try {
     await mp.waitForTimeout(300);
     const x3 = await sim();
     await mp.evaluate(() => { window.__sv.asm.isolate(null); window.__sv.asm.toggleExplode("x1"); });
-    await mp.waitForTimeout(900);
+    // the components run home over some frames, which a slow runner stretches past any fixed wait
+    await mp.waitForFunction(() => window.__sv.sim.state().pose.moved === 0, null, { timeout: 15000 }).catch(() => {});
+    await mp.waitForTimeout(300);
     const x4 = await sim();
     check(!x0.stale && x0.plotBox && x0.pose.moved === 0 && x1.pose.moved === 1 && x1.plotBox[5] - x0.plotBox[5] > 30 && x1.drawn === x0.drawn
       && x2.pose.off === 1 && x2.drawn > 0 && x2.drawn < x0.drawn && Math.abs(x2.plotBox[5] - x0.plotBox[5]) < 0.5 && x3.pose.off === 1 && x3.drawn === x2.drawn
