@@ -1948,11 +1948,15 @@ export class SimController {
     return this.host === host && !!id && host.doc()?.id === id && !host.building?.();
   }
 
+  /** Studies Solve was pressed for: only from then on is something missing shown as an error. */
+  private tried = new Set<string>();
+
   async solve() {
     if (!this.host.doc() || !this.study() || this.running || this.study()?.kind === "flow") return;
     if (!(await this.built())) return;
     const doc = this.host.doc(), st = this.study();
     if (!doc || !st || this.running) return;
+    if (!this.tried.has(st.id)) { this.tried.add(st.id); this.renderTree(); }
     // Solve with a panel open takes the panel as it stands (as ✓ would); a panel that is not ready says why and stays.
     if (this.edit) { this.ok(); if (this.edit) return; }
     if (st.kind === "flow") return;
@@ -5909,6 +5913,8 @@ export class SimController {
     const ownMats = [...new Set(this.bodyKeys(doc).map(k => this.bodyMatOf(doc, k)?.name).filter((n): n is string => !!n && n !== m?.name))];
     const studyMat = `<div class="sim-smat"><span>${esc(t("In this study"))}</span><button class="btn small${own ? " own" : ""}" data-a="smat" data-b="" title="${esc(t("Another material for this study only: the part keeps its own"))}">${own ? `<span translate="no">${esc(own.name)}</span>` : esc(t("As the part"))}</button></div>`
       + (solids.length > 1 ? `<ul class="sim-complist sim-smats">${solids.map(b => { const q = st.mats?.[b.key], cur = this.bodyMatOf(doc, b.key); return `<li data-body="${esc(b.key)}"><span class="sim-cname" translate="no">${esc(b.name)}</span><button class="btn small${q ? " own" : ""}" data-a="smat" data-b="${esc(b.key)}" title="${esc(q ? t("Material picked for this study") : t("The body's material in the part"))}">${cur ? `<span translate="no">${esc(cur.name)}</span>` : esc(t("As the part"))}</button></li>`; }).join("")}</ul>` : "");
+    // a study just made is not wrong yet: what it still needs is a plain line until Solve is tried
+    const missed = this.tried.has(st.id) || !!doc.material, need = (text: string) => `<p class="${missed ? "sim-prob" : "sim-note muted"}" data-v="matneed">${esc(t(text))}</p>`;
     const off = new Set(st.suppressed ?? []);
     const row = (it: StudySupport | StudyLoad | StudyRefine | StudyExtra, load: boolean) => {
       const bad = this.problems.get(it.id);
@@ -5931,9 +5937,9 @@ export class SimController {
     else if (this.host.asm()) html += this.compsHtml(st) + this.boltsHtml(st)
       + (st.welds?.length ? `<div class="sim-sec sim-welds"><h4>${esc(t("Welds"))}</h4><p class="sim-note muted">${esc(t(WELD_NOTE))}</p><ul class="sim-list">${st.welds.map(w => row(w, false)).join("")}</ul></div>` : "")
       + this.linksHtml(st);
-    else html += `<div class="sim-sec sim-mat"><h4>${esc(t("Material"))}</h4><button class="pm-box${matOk ? "" : " sim-warn"}" data-a="mat">${doc.material ? `<span translate="no">${esc(doc.material.name)}</span>` : esc(t("No material"))}</button>` + studyMat
-      + (thermal ? (m && matOk ? `<p class="sim-note muted" data-v="kcond">${esc(t("Thermal conductivity"))} ${st.k3?.[""] ? this.k3Text(st.k3[""]) : st.kt?.[""]?.length ? this.ktRange(st.kt[""]) : `${sig(m.k!)} W/(m·K)`}</p>${this.k3Html(st, "", m.k)}${this.ktHtml(st, "")}` : `<p class="sim-prob">${esc(t("The analysis needs a material with a thermal conductivity."))}</p>`)
-        : m && matOk ? `<p class="sim-note muted">E ${sig(m.E!)} GPa · ν ${sig(m.nu!)}${m.sy ? ` · ${esc(t("yield"))} ${sig(m.sy)} MPa` : ""}</p>` : `<p class="sim-prob">${esc(t("The analysis needs a material with an elastic modulus and Poisson's ratio."))}</p>`)
+    else html += `<div class="sim-sec sim-mat"><h4>${esc(t("Material"))}</h4><button class="pm-box${matOk || !missed ? "" : " sim-warn"}" data-a="mat">${doc.material ? `<span translate="no">${esc(doc.material.name)}</span>` : esc(t("No material"))}</button>` + studyMat
+      + (thermal ? (m && matOk ? `<p class="sim-note muted" data-v="kcond">${esc(t("Thermal conductivity"))} ${st.k3?.[""] ? this.k3Text(st.k3[""]) : st.kt?.[""]?.length ? this.ktRange(st.kt[""]) : `${sig(m.k!)} W/(m·K)`}</p>${this.k3Html(st, "", m.k)}${this.ktHtml(st, "")}` : need("The analysis needs a material with a thermal conductivity."))
+        : m && matOk ? `<p class="sim-note muted">E ${sig(m.E!)} GPa · ν ${sig(m.nu!)}${m.sy ? ` · ${esc(t("yield"))} ${sig(m.sy)} MPa` : ""}</p>` : need("The analysis needs a material with an elastic modulus and Poisson's ratio."))
       + (ownMats.length ? `<p class="sim-note muted sim-bodymats">${esc(t("Bodies with their own material:"))} <span translate="no">${esc(ownMats.join(", "))}</span></p>` : "") + `</div>`
       + (thermal || st.kind === "buckling" || st.kind === "topology" ? "" : this.printHtml(st, m));
     if (st.kind === "topology") {

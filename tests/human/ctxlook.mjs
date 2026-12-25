@@ -30,7 +30,7 @@ check("CL-1", labels.join() === "See-through,Solid,Off" && s1.look === "see" && 
 // CL-2
 const modes = {};
 for (const m of ["hlr", "wireframe", "xray", "shadedEdges"]) {
-  await pg.click(`#display-mode button[data-mode="${m}"]`);
+  await pg.click('#hud [data-hud="style"]'); await pg.click(`#hud-style [data-mode="${m}"]`);
   await pg.waitForTimeout(150);
   modes[m] = { ...(await st()), img: await snap(pg, m) };
 }

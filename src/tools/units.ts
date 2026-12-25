@@ -17,17 +17,25 @@ export const units = { current: "mm" as Unit, decimals: null as number | null };
 export const unitMm = () => 1 / UNITS[units.current].f;
 const places = () => units.decimals ?? UNITS[units.current].d;
 
-/** All internal values are millimetres; these format for display only. */
-export const fmtLen = (mm: number, withUnit = true) =>
-  (mm * UNITS[units.current].f).toFixed(places()) + (withUnit ? ` ${units.current}` : "");
+/** Automatic decimals leave out the zeros that say nothing (40.000 → 40); a chosen number of decimals is kept as it is. */
+const trim = (s: string) => {
+  if (units.decimals !== null || !s.includes(".")) return s;
+  const r = s.replace(/\.?0+$/, "");
+  return r === "-0" ? "0" : r;
+};
+/** All internal values are millimetres; these format for display only. `even` keeps every decimal (a running readout). */
+export const fmtLen = (mm: number, withUnit = true, even = false) => {
+  const s = (mm * UNITS[units.current].f).toFixed(places());
+  return (even ? s : trim(s)) + (withUnit ? ` ${units.current}` : "");
+};
 export const fmtArea = (mm2: number) => fmtNum(mm2 * UNITS[units.current].f ** 2) + ` ${units.current}²`;
 export const fmtVol = (mm3: number) => fmtNum(mm3 * UNITS[units.current].f ** 3) + ` ${units.current}³`;
-export const fmtAngle = (rad: number) => `${((rad * 180) / Math.PI).toFixed(units.decimals ?? 3)}°`;
+export const fmtAngle = (rad: number) => `${trim(((rad * 180) / Math.PI).toFixed(units.decimals ?? 3))}°`;
 export const fmtMass = (g: number) => (g >= 1000 ? `${(g / 1000).toFixed(4)} kg` : `${g.toFixed(3)} g`);
 /** A position (len) or a direction, in the active coordinate system. */
-export const fmtVec = (w: { x: number; y: number; z: number }, len = true) => {
+export const fmtVec = (w: { x: number; y: number; z: number }, len = true, even = false) => {
   const v = len ? toLocal(w) : dirToLocal(w);
-  return len ? `X ${fmtLen(v.x, false)}  Y ${fmtLen(v.y, false)}  Z ${fmtLen(v.z, false)}` : `(${v.x.toFixed(4)}, ${v.y.toFixed(4)}, ${v.z.toFixed(4)})`;
+  return len ? `X ${fmtLen(v.x, false, even)}  Y ${fmtLen(v.y, false, even)}  Z ${fmtLen(v.z, false, even)}` : `(${v.x.toFixed(4)}, ${v.y.toFixed(4)}, ${v.z.toFixed(4)})`;
 };
 
 export function fmtNum(x: number) {

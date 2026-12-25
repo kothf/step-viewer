@@ -62,6 +62,8 @@ export interface EdgeInfo {
 export interface PartData {
   name: string;
   color: V3;
+  /** The colour drawn for a part nobody gave one (viewer/autoColor.ts); never saved or exported. */
+  auto?: V3;
   positions: Float32Array;
   normals: Float32Array;
   colors: Float32Array | null;

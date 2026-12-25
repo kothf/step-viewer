@@ -244,7 +244,7 @@ if (!process.env.NOSOLVE) {
   await pg.waitForFunction(() => { const p = window.__sv.sim.state().flow.plot; return p?.surf?.n > 0 && p?.lines > 0; }, null, { timeout: 300000 }).catch(() => {});
   await pg.waitForTimeout(1500);
   // A clear view: planes hidden (heads-up bar ▸ Hide/Show items), no cut plane, the model fitted, from the isometric corner.
-  await pg.click('#hud [data-hud="items"]').catch(() => {});
+  await pg.click('#hud [data-hud="more"]').catch(() => {});
   const pl = await pg.$('.hud-items input[data-vi="planes"]');
   if (pl && (await pl.isChecked())) await pl.click();
   await pg.keyboard.press("Escape");

@@ -24,6 +24,10 @@ export default defineConfig({
   // credits.json + THIRD-PARTY-LICENSES.txt for the About page; occt-import-js is loaded from occt/ at runtime
   plugins: [icons, sw({ version }), credits({
     extra: [
+      { dir: "node_modules/@fontsource-variable/inter", entry: { name: "Inter", author: "The Inter Project Authors", url: "https://rsms.me/inter/" },
+        files: ["node_modules/@fontsource-variable/inter/LICENSE"], note: "The interface font (Latin, Cyrillic and Greek letters), unmodified." },
+      { dir: "node_modules/@fontsource-variable/jetbrains-mono", entry: { name: "JetBrains Mono", author: "The JetBrains Mono Project Authors", url: "https://www.jetbrains.com/lp/mono/" },
+        files: ["node_modules/@fontsource-variable/jetbrains-mono/LICENSE"], note: "The font of numbers and code (Latin, Cyrillic and Greek letters), unmodified." },
       { dir: "node_modules/occt-import-js", entry: { author: "Viktor Kovács" },
         files: ["node_modules/occt-import-js/dist/license.occt-import-js.txt"], note: "Loaded at runtime from the occt/ folder, unmodified." },
       { entry: { name: "Open CASCADE Technology", version: "(in occt-import-js and opencascade.js)", license: "LGPL-2.1 with the OCCT exception", author: "Open Cascade SAS", url: "https://dev.opencascade.org" },

@@ -26,24 +26,27 @@
     <div class="doc" id="doc" title="No file open"><span class="doc-dot" id="doc-status" data-state="idle" role="img" aria-label="Status: no file open"></span><span class="doc-name" id="doc-name" translate="no">No file open</span><span class="doc-vault" id="doc-vault" hidden></span></div>
     <button class="btn small step-only" id="back-pcb" hidden title="Back to the PCB layers and the 3D board">◂ Back to PCB</button>
     <div class="sep step-only"></div>
-    <div class="seg step-only" id="display-mode" role="radiogroup" aria-label="Display mode">
-      <button data-mode="shadedEdges" class="on" title="Shaded with edges (1)"><i3 n="body" s="18"></i3><span class="tb-sr">Shaded+Edges</span></button>
-      <button data-mode="shaded" title="Shaded (2)"><i3 n="shaded" s="18"></i3><span class="tb-sr">Shaded</span></button>
-      <button data-mode="wireframe" title="Wireframe (3)"><i3 n="wire" s="18"></i3><span class="tb-sr">Wire</span></button>
-      <button data-mode="hlr" title="Hidden line removal (4)"><i3 n="hlr" s="18"></i3><span class="tb-sr">HLR</span></button>
-      <button data-mode="xray" title="X-ray (5)"><i3 n="xray" s="18"></i3><span class="tb-sr">X-ray</span></button>
+    <div class="seg step-only" id="display-mode" role="group" aria-label="Display mode">
+      <button data-mode="shadedEdges" data-key="1" class="on" title="Shaded with edges (1)"><i3 n="body" s="18"></i3><span class="tb-sr">Shaded with edges</span></button>
+      <button data-mode="shaded" data-key="2" title="Shaded (2)"><i3 n="shaded" s="18"></i3><span class="tb-sr">Shaded</span></button>
+      <button data-mode="wireframe" data-key="3" title="Wireframe (3)"><i3 n="wire" s="18"></i3><span class="tb-sr">Wireframe</span></button>
+      <button data-mode="hlr" data-key="4" title="Hidden line removal (4)"><i3 n="hlr" s="18"></i3><span class="tb-sr">Hidden line removal</span></button>
+      <button data-mode="xray" data-key="5" title="X-ray (5)"><i3 n="xray" s="18"></i3><span class="tb-sr">X-ray</span></button>
     </div>
     <div class="seg step-only" id="projection" role="group" aria-label="Projection">
-      <button data-proj="perspective" title="Perspective (P)"><i3 n="perspective" s="18"></i3><span class="tb-sr">Persp</span></button>
-      <button data-proj="orthographic" class="on" title="Orthographic (O)"><i3 n="ortho" s="18"></i3><span class="tb-sr">Ortho</span></button>
+      <button data-proj="perspective" data-key="P" title="Perspective (P)"><i3 n="perspective" s="18"></i3><span class="tb-sr">Perspective</span></button>
+      <button data-proj="orthographic" data-key="O" class="on" title="Orthographic (O)"><i3 n="ortho" s="18"></i3><span class="tb-sr">Orthographic</span></button>
     </div>
     <div class="seg step-only" id="views" role="group" aria-label="Standard views">
       <button data-view="fit" title="Fit all (F)"><i3 n="fit" s="18"></i3><span class="tb-sr">Fit</span></button>
-      <button data-view="iso" title="Isometric (0)">Iso</button>
-      <button data-view="front" title="Front">Front</button>
-      <button data-view="top" title="Top">Top</button>
-      <button data-view="right" title="Right">Right</button>
-      <button data-view="normal" title="Normal to the selected flat face or the sketch (N); again for the other side">Normal to</button>
+      <button data-view="iso" title="Isometric (0)" data-key="0"><i3 n="view" s="18"></i3>Isometric</button>
+      <button data-view="front" title="Front"><i3 n="viewFront" s="18"></i3>Front</button>
+      <button data-view="back" title="Back"><i3 n="viewBack" s="18"></i3>Back</button>
+      <button data-view="left" title="Left"><i3 n="viewLeft" s="18"></i3>Left</button>
+      <button data-view="right" title="Right"><i3 n="viewRight" s="18"></i3>Right</button>
+      <button data-view="top" title="Top"><i3 n="viewTop" s="18"></i3>Top</button>
+      <button data-view="bottom" title="Bottom"><i3 n="viewBottom" s="18"></i3>Bottom</button>
+      <button data-view="normal" title="Normal to the selected flat face or the sketch (N); again for the other side" data-key="N"><i3 n="normal" s="18"></i3>Normal to</button>
       <button data-view="more" id="views-more" title="More views" aria-label="More views" aria-haspopup="menu" aria-expanded="false">▾</button>
     </div>
     <div class="sep gerber-only"></div>
@@ -377,6 +380,8 @@
 <div id="display-menu" class="menu" role="group" aria-label="Display options" hidden>
   <label class="chk" title="X, Y, Z axes from the model origin (0, 0, 0)"><input type="checkbox" id="origin-axes" checked /> Origin axes</label>
   <label class="chk" title="Edges where faces meet smoothly (fillets, seams); off draws only the sharp ones"><input type="checkbox" id="tangent-edges" checked /> Tangent edges</label>
+  <label class="chk" title="Parts without a colour take their material's, or a soft tone of their own; files are not changed"><input type="checkbox" id="auto-colors" checked /> Colour parts by material</label>
+  <label class="chk" title="A light shadow under the model in the shaded styles"><input type="checkbox" id="ground-shadow" checked /> Ground shadow</label>
   <label class="chk" title="Ambient occlusion (off while sectioning)"><input type="checkbox" id="ao" /> Ambient occlusion</label>
   <p class="menu-note">Soft contact shadows in corners and gaps. Looks nicer, costs some speed on large models; off while sectioning.</p>
   <label class="menu-row" title="Colour the model by draft, curvature, wall thickness or undercut, or show zebra stripes">Analysis <select id="analysis"><option value="">None</option><option value="draft">Draft</option><option value="zebra">Zebra stripes</option><option value="curvature">Curvature</option><option value="thickness">Thickness</option><option value="undercut">Undercut</option></select></label>
