@@ -15,6 +15,7 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import { holeBlock, holeBlockVolume, ballRod, ballRodVolume } from "./fixtures/mesh/holeBlock.mjs";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 import { extname, join, resolve, sep } from "node:path";
+import { readdirSync } from "node:fs";
 import { chromium } from "playwright";
 import { createRequire } from "node:module";
 // A Simulation bar command, through its group's ▾ menu when it sits there.
