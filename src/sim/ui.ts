@@ -30,7 +30,7 @@ import { deltaRange } from "../thermal/compare";
 import { paletteColor, paletteCss } from "../thermal/match";
 import { toRef } from "../tools/materials";
 import { UNITS, units } from "../tools/units";
-import { chooseModal, focusPanel, toast, untoast } from "../ui";
+import { panelLack, chooseModal, focusPanel, toast, untoast } from "../ui";
 import { focusedBox, refocusBox, wireClearBox } from "../boxClearUi";
 import { hint } from "../hints";
 import type { Viewer } from "../viewer/Viewer";
@@ -983,6 +983,11 @@ export class SimController {
   /** Probing or drawing a path on the plot: the view's own hover marks keep out of the way. */
   probingNow() { return (this.probing || this.pathing) && !!this.saved && !this.edit; }
   /** The status bar's prompt while probing ("" when not). */
+  /** What a click in the view does while a study item is open or an opening is asked for, "" else (the status bar). */
+  askHint() {
+    if (this.flow.askHint()) return this.flow.askHint();
+    return this.edit || this.flow.editing ? t("click in the view as the panel says; Enter accepts, Esc cancels") : "";
+  }
   probeHint() { return this.probing && this.saved && !this.edit ? t(this.res?.passes.at(-1)?.thermal ? "click the model to pin the temperature at a point" : "click the model to pin the plotted value at a point") : ""; }
     get active() { return this.flow.active || !!this.edit || this.pickingBed || ((this.probing || this.pathing) && !!this.saved); }
 
@@ -1681,11 +1686,11 @@ export class SimController {
     const d = e.draft;
     if (d.type !== "gravity" && d.type !== "centrifugal" && !this.unpicked(d) && !pickCount(d)) {
       const on = (d as StudyLoad).on;
-      toast(on === "edges" ? t("Click the edges on the model first.") : on === "points" ? t("Click the corner points on the model first.") : t("Click the faces on the model first."), "warn");
+      panelLack($("#sim-pm"), on === "edges" ? t("Click the edges on the model first.") : on === "points" ? t("Click the corner points on the model first.") : t("Click the faces on the model first."));
       return;
     }
-    if (this.twoSided(e) && !this.twoSided(e)!.faces2.length) { this.connSide = 2; this.renderPanel(); toast(t("Click the faces of the second side on the model."), "warn"); return; }
-    if (e.kind === "mass" && !(e.draft.mass > 0)) { toast(t("Type a mass above 0."), "warn"); return; }
+    if (this.twoSided(e) && !this.twoSided(e)!.faces2.length) { this.connSide = 2; this.renderPanel(); panelLack($("#sim-pm"), t("Click the faces of the second side on the model.")); return; }
+    if (e.kind === "mass" && !(e.draft.mass > 0)) { panelLack($("#sim-pm"), t("Type a mass above 0.")); return; }
     const sid = st.id;
     const label = e.isNew ? t(e.kind === "refine" ? (d.type === "keep" ? KEEP_SOLID : REFINE_LABEL) : e.kind === "connector" ? CONNECTOR_LABEL : e.kind === "mass" ? MASS_LABEL : e.kind === "weld" ? (e.draft.on === "points" ? SPOT_LABEL : WELD_LABEL) : (SUPPORT_LABEL as Record<string, string>)[d.type] ?? (LOAD_LABEL as Record<string, string>)[d.type]) : t("Edit {name}", { name: d.name ?? "" });
     this.edit = null;
@@ -5814,6 +5819,8 @@ export class SimController {
   }
 
   private renderBar() {
+    // the first draw comes while the page is still being set up
+    queueMicrotask(() => window.dispatchEvent(new Event("sim-probing")));
     const el = $("#sim-tools");
     if (cmTab() !== "simulation") return;
     const st = this.study(), busy = this.running;

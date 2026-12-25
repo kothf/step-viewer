@@ -23,7 +23,7 @@ import { journalDrop } from "../model/journal";
 import { overwriteAsk, saveFailText, writeHandle } from "../saveFile";
 import { t, onLangChange } from "../i18n";
 import { featureLabel } from "../model/controller";
-import { askFileName, confirmModal, focusPanel, toast, untoast } from "../ui";
+import { panelLack, askFileName, confirmModal, focusPanel, toast, untoast } from "../ui";
 import { pickColour } from "../colorPick";
 import { askAsmProps } from "./propsDlg";
 import { ModifyBox } from "../modifyBox";
@@ -2122,7 +2122,7 @@ export class AsmController {
     if (!f || !hit) return;
     const id = this.shownIds[hit.idx], face = this.faceNames[hit.idx]?.[hit.face], c = this.comp(id);
     const g = c && face ? this.geo.get(c.part)?.get(face) : null;
-    if (!c || !face || g?.k !== "plane") { toast(t("Click a flat face where the feature starts."), true); return; }
+    if (!c || !face || g?.k !== "plane") { panelLack($("#asm-pm"), t("Click a flat face where the feature starts.")); return; }
     const inv = invert(c.tf);
     f.ref = { comp: id, face };
     f.at = applyPoint(inv, hit.point);
@@ -2151,7 +2151,7 @@ export class AsmController {
 
   okFeature() {
     const feat = this.draftFeature();
-    if (!feat) { toast(t("Click a flat face where the feature starts."), true); return; }
+    if (!feat) { panelLack($("#asm-pm"), t("Click a flat face where the feature starts.")); return; }
     this.featuring = null;
     this.clearOverlay();
     this.change(d => {
@@ -2337,7 +2337,7 @@ export class AsmController {
     const d = this.routing;
     if (!d || !this.doc) return;
     const [a, b] = d.ends;
-    if (!a || !b) { toast(t("Pick both connection points first."), true); return; }
+    if (!a || !b) { panelLack($("#asm-pm"), t("Pick both connection points first.")); return; }
     const p = draftPath(d), pr = draftProblem(d, p);
     if (pr || !p) { this.renderPanel(); this.host.selectLeftTab("asm"); $("#asm-pm [data-v=rerr]")?.scrollIntoView({ block: "nearest" }); return; }
     const f = { ...draftFeature(d), ends: [a, b] as [RouteEnd, RouteEnd] };
@@ -2552,7 +2552,7 @@ export class AsmController {
     const d = this.cabling;
     if (!d || !this.doc) return;
     const [a, b] = d.ends;
-    if (!a || !b) { toast(t("Pick both connection points first."), true); return; }
+    if (!a || !b) { panelLack($("#asm-pm"), t("Pick both connection points first.")); return; }
     seatClips(d);
     const p = cablePath(d), pr = cableDraftProblem(d, p);
     if (pr || !p) { this.renderPanel(); this.host.selectLeftTab("asm"); $("#asm-pm [data-v=rerr]")?.scrollIntoView({ block: "nearest" }); return; }
@@ -2768,7 +2768,7 @@ export class AsmController {
   okPattern() {
     const p = this.patterning;
     if (!p || !this.doc) return;
-    if (!p.seeds.length || !p.dir) { toast(p.kind === "mirror" ? t("Pick the components to mirror and a mirror plane.") : t("Pick the components to pattern and a direction."), true); return; }
+    if (!p.seeds.length || !p.dir) { panelLack($("#asm-pm"), !p.dir ? t(p.kind === "mirror" ? "Click the mirror plane: a flat face, or a plane in the view or the tree." : "Click a flat or cylindrical face for the direction.") : t(p.kind === "mirror" ? "Click the components to mirror." : "Click the components to pattern.")); return; }
     const kind = p.kind, n = (this.doc.patterns ?? []).filter(x => x.kind === kind).length + 1;
     const old = p.edit ? this.doc.patterns?.find(x => x.id === p.edit) : undefined;
     const pat: CompPattern = { id: p.edit ?? uid("cp_"), name: old && old.kind === kind ? old.name : kind === "circular" ? `CircPattern${n}` : kind === "mirror" ? `MirrorComponents${n}` : `LinearPattern${n}`, kind, seeds: p.seeds, dir: p.dir, count: kind === "mirror" ? 2 : Math.max(2, Math.round(p.count)), spacing: kind === "mirror" ? 0 : p.spacing };
@@ -3493,16 +3493,16 @@ export class AsmController {
     if (!m || !this.doc) return;
     if (!m.a && !m.b) { this.cancelMate(); return; }
     const mate = this.draftMate();
-    if (!mate) { toast(t("Pick two faces on different components, and a mate type that fits them."), true); return; }
+    if (!mate) { panelLack($("#asm-pm"), t("Pick two faces on different components, and a mate type that fits them.")); return; }
     const r = this.solveMate(this.withoutEdited(), mate);
-    if (!r.ok) { m.problem = t(this.camOffNow(mate) ? CAM_OFF : MATE_FAILS); this.renderPanel(); toast(m.problem, true); return; }
+    if (!r.ok) { m.problem = t(this.camOffNow(mate) ? CAM_OFF : MATE_FAILS); this.renderPanel(); return; }
     // A new mate that takes away no freedom repeats what the others already hold (a second coincident of the
     // same faces): other CAD apps mark the assembly over defined, so it is refused here with the reason.
     if (!m.edit && !LIMIT_TYPES.has(mate.type) && !mate.suppressed) {
       const before = this.solveDoc(this.withoutEdited());
       if (before.ok && r.free === before.free) {
         m.problem = t("This mate adds nothing: the other mates already hold {name} that way. Edit or delete one of them instead.", { name: this.comp(this.refHome(mate.b))?.name ?? this.comp(this.refHome(mate.a))?.name ?? "" });
-        this.renderPanel(); toast(m.problem, true); return;
+        this.renderPanel(); return;
       }
     }
     untoast([t(MATE_FAILS), t(CAM_OFF), t("This mate cannot be solved with the others: the assembly would be over-defined.")]);

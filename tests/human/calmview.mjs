@@ -11,8 +11,6 @@ const strip = () => pg.evaluate(() => {
 });
 // Standard planes drawn in the view, by what a click would find.
 const planes = () => pg.evaluate(() => window.__sv.modeller.planeMeshes.map(m => m.userData.ref.std).filter(Boolean).sort().join());
-const s0 = await strip();
-check("CV-1", s0.w === 40 && s0.tabs >= 5 && s0.named && !s0.page, "the right panel starts as a strip of page buttons", s0, await snap(pg, "start"));
 
 await pg.click("#file-btn"); await pg.click('#file-menu [data-f="new-part"]'); await idle(pg);
 const empty = await planes();
@@ -20,6 +18,8 @@ await pg.keyboard.press("Escape");
 await makeBlock(pg);
 const body = await planes(), dim = await pg.$$eval("#mc-tree .ft-row[data-id^='std:'].hid", r => r.length);
 check("CV-2", empty === "XY,XZ,YZ" && body === "" && dim === 3, "an empty part shows its planes; with a body they leave the view and their tree rows are dimmed", { empty, body, dim }, await snap(pg, "body"));
+const s0 = await strip();
+check("CV-1", s0.w === 40 && s0.tabs >= 5 && s0.named && !s0.page, "the right panel starts as a strip of page buttons", s0, await snap(pg, "start"));
 await pg.hover('#mc-tree .ft-row[data-id="std:XZ"]'); await pg.waitForTimeout(300);
 const hov = await pg.evaluate(() => window.__sv.modeller.hoverGroup.children.filter(c => c.userData.planeArt).length);
 await pg.click('#mc-tree .ft-row[data-id="std:XZ"] [data-a=eye]'); await idle(pg);
@@ -66,7 +66,7 @@ await pg.keyboard.press("Escape");
 if (await pg.evaluate(() => document.documentElement.dataset.theme !== "dark")) await pg.click("#theme");
 await pg.click("#mc-tree .ft-row:has-text('Sketch1')", { button: "right" });
 await pg.click("#mc-menu [role=menuitem]:has-text('Edit sketch')"); await pg.waitForTimeout(1200);
-const leg = await pg.evaluate(() => document.querySelector(".pm-legend").textContent);
+const leg = await pg.evaluate(() => [...document.querySelectorAll(".pm-legend li *, .pm-legend li")].filter(e => getComputedStyle(e).display !== "none" && !e.children.length).map(e => e.textContent).join(" "));
 check("CV-8", /White: fully defined/.test(leg) && !/Black/.test(leg), "the sketch legend names the colour the dark theme draws", leg, await snap(pg, "dark-sketch"));
 await cmd(pg, "Exit sketch"); await idle(pg);
 
@@ -84,5 +84,5 @@ for (const w of [1024, 768, 390, 1440]) {
   await pg.setViewportSize({ width: w, height: 900 }); await pg.waitForTimeout(500);
   cols.push(await pg.evaluate(() => { const v = document.querySelector("#viewport").getBoundingClientRect(), r = document.querySelector("#right").getBoundingClientRect(); return { w: innerWidth, view: Math.round(v.width), right: Math.round(r.width) }; }));
 }
-check("CV-10", cols[0].right === 40 && cols[1].view === 768 && cols[1].right === 768 && cols[2].view === 390 && cols[3].right === 40, "a narrow window keeps the view and the panel at full width; wide ones have the strip", cols);
+check("CV-10", cols[0].right === 40 && cols[1].view === 768 && cols[1].right === 0 && cols[2].view === 390 && cols[3].right === 40, "a narrow window gives the view its full width, panels wait as sheets; wide ones have the strip", cols);
 await finish(browser, pg);

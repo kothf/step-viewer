@@ -229,7 +229,7 @@ type Mode =
   /** Picking a sketch plane: for a new sketch, or for an existing one (`edit`: Edit sketch plane, FR-SK-007). */
   | { kind: "plane"; edit?: { id: string; plane: PlaneRef; xAxis?: SketchFeature["xAxis"]; pickX?: boolean } }
   | { kind: "sketch"; id: string; editor: SketchEditor; entry: string; isNew: boolean }
-  | { kind: "feature"; draft: Feature; index: number; isNew: boolean; focus?: Focus; instant?: boolean; tried?: boolean }
+  | { kind: "feature"; draft: Feature; index: number; isNew: boolean; focus?: Focus; instant?: boolean; tried?: boolean; /** What ✓ found missing, for the draft it was pressed on. */ lack?: { draft: string; text: string } }
   | { kind: "props"; draft: PartDoc }
   | { kind: "eq"; draft: GlobalVar[] }
   | { kind: "cfg" };
@@ -276,7 +276,11 @@ const DEFAULT_COLOR: V3 = NO_COLOR;
 const STD_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
 /** Tree icons by feature type. */
 /** Feature commands that never take a plane: the standard planes stay out of the view while they are open. */
-const NO_PLANES = new Set<string>(["extrude", "revolve", "fillet", "chamfer", "shell", "thread", "sweep", "loft", "rib", "delface", "moveface", "dome", "wrap", "deform", "combine", "indent", "delbody", "movebody", "scale", "heal", "import", "sketch3d", "custom"]);
+const NO_PLANES = new Set<string>(["smbase", "smflange", "smhem", "smflat", "smtab", "smbend", "smjog", "smcorner", "smclosed", "smmiter", "smswept", "smloft", "smcross", "smvent", "smform", "smunfold", "smfold", "smrelief", "smgusset", "smcut", "smconvert", "sminsert", "smtabslot", "smrip", "member", "endcap", "gusset", "weldbead", "trimext", "extrude", "revolve", "fillet", "chamfer", "shell", "thread", "sweep", "loft", "rib", "delface", "moveface", "dome", "wrap", "deform", "combine", "indent", "delbody", "movebody", "scale", "heal", "import", "sketch3d", "custom", "helix", "curve", "point", "csys", "lpattern", "cpattern", "spattern", "flex", "intersect", "split", "knit", "thicken", "offsurf", "extendsurf", "untrimsurf", "fillsurf", "loftsurf", "sweepsurf", "planesurf", "extsurf", "revsurf", "replaceface"]);
+/** Commands built on a sketch: one selected before the command that they cannot use is said, not dropped in silence. */
+const SKETCH_TAKERS = new Set<string>(["extrude", "revolve", "helix", "sweep", "loft", "rib", "split", "wrap", "planesurf", "extsurf", "revsurf", "loftsurf", "sweepsurf", "curve", "spattern", "member", "smbase", "smtab", "smbend", "smjog", "smmiter", "smswept", "smloft", "smvent", "smcut"]);
+/** A sketch with something to extrude, revolve or follow: not only points or construction lines. */
+const hasCurves = (s: SketchFeature) => s.ents.some(e => e.t !== "point" && !e.cons && !("ref" in e && e.ref));
 
 const ICONS: Record<string, string> = {
   ...iconSet(same(
@@ -2350,7 +2354,10 @@ export class ModelController {
     const sketches = d.features.slice(0, end).filter((f): f is SketchFeature => f.type === "sketch");
     const used = new Set(d.features.flatMap(f => (f.type === "extrude" || f.type === "revolve" ? [f.sketch] : [])));
     // A sketch holding only one line is an axis drawn on its own: never the profile picked for you (Andrey 2026-12-03).
-    const chosen = (this.selected && sketches.find(s => s.id === this.selected)) || [...sketches].reverse().find(s => !used.has(s.id) && !loneLine(s)) || [...sketches].reverse().find(s => !used.has(s.id));
+    // Nor is one with only points: it places holes and patterns.
+    const drawn = sketches.filter(hasCurves);
+    const selSketch = this.selected ? sketches.find(s => s.id === this.selected) : undefined;
+    const chosen = (this.selected && drawn.find(s => s.id === this.selected)) || [...drawn].reverse().find(s => !used.has(s.id) && !loneLine(s)) || [...drawn].reverse().find(s => !used.has(s.id));
     // Nothing to use (no sketch picked, every one already used): sketch the profile first on the picked face or a
     // plane the user picks, and the command carries on when the sketch is closed (it used to re-use the last
     // sketch, so Cut cut its own Extrude's profile through the whole part).
@@ -2406,7 +2413,12 @@ export class ModelController {
       const cs: CsysFeature = { id, type: "csys", name: nextName(d, "csys") };
       // A picked straight edge: the origin at its start, X along it.
       const er = csysEdge?.type === "line" ? this.refOfEdge(csysEdge) : null;
-      if (er && csysEdge) { cs.origin = { edge: er, at: csysEdge.start }; cs.x = { edge: er }; }
+      if (er && csysEdge) { 
+        cs.origin = { edge: er, at: csysEdge.start };
+        // an edge along Z gives the Z axis: as X it would lie along the Z the panel starts with
+        const d3 = csysEdge.start.map((q, i) => csysEdge.end[i] - q), len = Math.hypot(...d3);
+        if (Math.abs(d3[2]) > 0.999 * len) cs.z = { edge: er }; else cs.x = { edge: er };
+      }
       draft = cs;
     } else if (type === "hole") {
       if (!this.last?.data) { toast(t("There is no body yet."), true); return; }
@@ -2531,7 +2543,7 @@ export class ModelController {
       else if (type === "lpattern") draft = { id, type: "lpattern", name: nextName(d, "lpattern"), features: seeds, spacing: { v: 10 }, count: 3 } satisfies LinearPatternFeature;
       else if (type === "cvpattern") {
         // Curve driven: the last sketch, helix or curve feature that makes one chain is offered as the curve.
-        const path = [...d.features.slice(0, end)].reverse().find(x => (x.type === "sketch" && !freePoints(x).length && x.ents.some(e => e.t !== "point" && !("ref" in e && e.ref))) || x.type === "helix" || x.type === "curve" || x.type === "sketch3d");
+        const path = [...d.features.slice(0, end).filter(x => x !== selSketch), ...(selSketch ? [selSketch] : [])].reverse().find(x => (x.type === "sketch" && !freePoints(x).length && x.ents.some(e => e.t !== "point" && !("ref" in e && e.ref))) || x.type === "helix" || x.type === "curve" || x.type === "sketch3d");
         const pth: SweepPath | undefined = !path ? undefined : path.type === "sketch" ? { sketch: path.id } : path.type === "helix" ? { helix: path.id } : { curve: path.id };
         draft = { id, type: "spattern", name: nextName(d, "spattern").replace("SketchPattern", "CurvePattern"), features: seeds, src: "curve", count: 4, spacing: { v: 10 }, align: true, ...(pth ? { path: pth } : {}) } satisfies SketchPatternFeature;
       }
@@ -2542,7 +2554,7 @@ export class ModelController {
       }
       else if (type === "spattern" || type === "tpattern") {
         // Sketch-driven: the last sketch with free points; table-driven: two rows to start from.
-        const sk = type === "spattern" ? [...d.features.slice(0, end)].reverse().find(x => x.type === "sketch" && freePoints(x).length) : undefined;
+        const sk = type === "spattern" ? [...d.features.slice(0, end).filter(x => x !== selSketch), ...(selSketch ? [selSketch] : [])].reverse().find(x => x.type === "sketch" && freePoints(x).length) : undefined;
         draft = type === "spattern" ? { id, type: "spattern", name: nextName(d, "spattern"), features: seeds, src: "sketch", ...(sk ? { sketch: sk.id } : {}) } satisfies SketchPatternFeature
           : { id, type: "spattern", name: nextName(d, "spattern").replace("SketchPattern", "TablePattern"), features: seeds, src: "table", table: [{ x: { v: 20 }, y: { v: 0 } }, { x: { v: 40 }, y: { v: 0 } }] } satisfies SketchPatternFeature;
       }
@@ -2556,13 +2568,14 @@ export class ModelController {
       else if (pre) (draft as FilletFeature).edges = [pre];
     }
     this.preselect(draft, preSel);
+    if (selSketch && !fromSketch) this.leftOut(selSketch, draft);
     this.recallOptions(type, draft);
     // An open chain can only make a wall (a CAD app turns Thin on by itself).
     if ((draft.type === "extrude" || draft.type === "revolve") && pick?.type === "sketch" && !draft.thin && openProfile(pick, draft.type === "revolve" ? draft.axis || undefined : undefined)) draft.thin = { t: { v: 2 }, mode: "inside" };
     // The flat pattern stays last (a CAD app): new features go in before it.
     const index = d.features[end - 1]?.type === "smflat" ? end - 1 : end;
     const focus: Focus | undefined = type === "plane" ? (this.planeFresh ? "base" : "pr1") : type === "shell" || type === "delface" || type === "moveface" || type === "dome" || type === "offsurf" || (type === "wrap" && !(draft as WrapFeature).face) || (type === "deform" && !(draft as DeformFeature).face) ? "faces" : type === "trimsurf" ? ((draft as TrimSurfFeature).surface ? "ttool" : "tsurf") : type === "draft" ? ((draft as DraftFeature).plane ? "faces" : "nplane") : type === "hole" ? ((draft as HoleFeature).plane ? "pts" : "hplane")
-      : type === "mirror" ? ((draft as MirrorFeature).features.length ? "mplane" : "seeds")
+      : type === "mirror" ? "mplane"
       : type === "lpattern" || type === "cpattern" ? ((draft as CopyFeature).features.length ? "dir" : "seeds")
       : type === "spattern" ? ((draft as SketchPatternFeature).sketch || (draft as CopyFeature).features.length ? "seeds" : "psketch")
       : type === "tpattern" ? "seeds"
@@ -2598,6 +2611,13 @@ export class ModelController {
     void this.rebuild();
   }
 
+  /** A sketch picked for a command that has no use for it: said, with the panel's step telling what it needs instead. */
+  private leftOut(sk: SketchFeature, draft: Feature) {
+    if (!SKETCH_TAKERS.has(draft.type) || (draft.type === "spattern" && draft.src !== "sketch" && draft.src !== "curve") || (draft.type === "curve" && draft.kind !== "projected")) return;
+    if (JSON.stringify(draft).includes(`"${sk.id}"`)) return;
+    toast(t("{name} does not fit this command, so it was left out.", { name: featureLabel(sk.name) }), "warn");
+  }
+
   /**
    * New helix, sweep or loft (FRS 9.9) with sensible picks: a helix on the selected (or last) sketch with a
    * circle; a sweep along the last helix or a path sketch, with the last unused closed sketch as its
@@ -2625,14 +2645,14 @@ export class ModelController {
       // Boundary Boss/Cut (FRS 2.3): the last two closed sketches across, the curves made since them along.
       const profs = free.filter(closed).slice(-2);
       const at = profs.length ? Math.max(...profs.map(s => d.features.indexOf(s))) : -1;
-      const along = d.features.slice(0, end).filter((g, i) => (g.type === "curve" || g.type === "sketch3d" || (g.type === "sketch" && !closed(g) && !used.has(g.id))) && !g.suppressed && (i > at || profs.length < 2));
+      const along = d.features.slice(0, end).filter((g, i) => (g.type === "curve" || g.type === "sketch3d" || (g.type === "sketch" && !closed(g) && hasCurves(g) && !used.has(g.id))) && !g.suppressed && (i > at || profs.length < 2));
       const guides = along.map(g => g.type === "sketch" ? { sketch: g.id } : { curve: g.id });
       return { id, type: "loft", name: nextName(d, "loft", cut, cut ? "Cut-Boundary" : "Boundary-Boss"), op: cut ? "cut" : "boss", boundary: true, profiles: profs.map(s => s.id), ...(guides.length ? { guides } : {}) } satisfies LoftFeature;
     }
     // The last helix or 3D curve is the likely path (FR-FT-083/085).
     const helix = d.features.slice(0, end).filter(f => (f.type === "helix" || f.type === "curve" || f.type === "sketch3d") && !f.suppressed).at(-1);
     const profile = (sel && closed(sel) ? sel : null) ?? free.filter(closed).at(-1);
-    const pathSk = free.filter(s => s !== profile && !closed(s)).at(-1);
+    const pathSk = free.filter(s => s !== profile && !closed(s) && hasCurves(s)).at(-1);
     const sw: SweepFeature = { id, type: "sweep", name: nextName(d, "sweep", cut), op: cut ? "cut" : "boss" };
     if (helix) sw.path = helix.type === "helix" ? { helix: helix.id } : { curve: helix.id }; else if (pathSk) sw.path = { sketch: pathSk.id };
     if (profile && !(helix?.type === "helix" && profile.id === helix.sketch)) sw.profile = profile.id; else sw.circular = { v: 2 };
@@ -2752,77 +2772,77 @@ export class ModelController {
     }
     if (m.kind !== "feature") return;
     const f = m.draft;
-    if ((f.type === "fillet" || f.type === "chamfer") && !roundReady(f)) { toast(t(f.type === "fillet" && f.kind === "full" ? "Pick side face set 1, the centre face set and side face set 2." : f.type === "fillet" && f.kind === "face" ? "Pick the faces of face set 1 and face set 2." : f.type === "chamfer" && f.mode === "vertex" ? "Pick at least one vertex." : "Pick at least one edge."), true); return; }
-    if (f.type === "revolve" && !f.axis && !f.axisRef) { toast(t("Pick the axis: a line of a sketch, a straight edge or an axis."), true); return; }
-    if (f.type === "revolve" && f.end === "upto" && !f.upTo) { toast(t("Pick the face or plane the revolve goes up to."), true); return; }
-    if (f.type === "extrude" && (f.end === "upto" || f.end === "offset") && !f.upTo) { toast(t("Pick the face or plane the extrusion goes up to."), true); return; }
-    if (f.type === "extrude" && f.end === "vertex" && !f.upToVertex) { toast(t("Pick the vertex the extrusion goes up to."), true); return; }
-    if (f.type === "extrude" && ((f.start === "surface" && !f.startRef) || (f.start === "vertex" && !f.startVertex))) { toast(t("Pick where the extrusion starts."), true); return; }
-    if (f.type === "axis" && !(f.mode === "edge" ? f.edge : f.mode === "cylinder" ? f.face : (f.planes?.length ?? 0) >= 2)) { toast(t(f.mode === "planes" ? "Pick two planes or flat faces." : f.mode === "edge" ? "Pick a straight edge." : "Pick a cylindrical or conical face."), true); return; }
-    if (f.type === "thread" && !f.edge) { toast(t("Pick a round edge of a cylinder."), true); return; }
-    if (f.type === "hole" && f.end === "upto" && !f.upTo) { toast(t("Pick the face or plane the hole goes up to."), true); return; }
-    if (f.type === "extrude" && f.end === "body" && !f.upToBody) { toast(t("Pick the body the extrusion goes up to."), true); return; }
+    if ((f.type === "fillet" || f.type === "chamfer") && !roundReady(f)) { this.missing(m, t(f.type === "fillet" && f.kind === "full" ? "Pick side face set 1, the centre face set and side face set 2." : f.type === "fillet" && f.kind === "face" ? "Pick the faces of face set 1 and face set 2." : f.type === "chamfer" && f.mode === "vertex" ? "Pick at least one vertex." : "Pick at least one edge.")); return; }
+    if (f.type === "revolve" && !f.axis && !f.axisRef) { this.missing(m, t("Pick the axis: a line of a sketch, a straight edge or an axis.")); return; }
+    if (f.type === "revolve" && f.end === "upto" && !f.upTo) { this.missing(m, t("Pick the face or plane the revolve goes up to.")); return; }
+    if (f.type === "extrude" && (f.end === "upto" || f.end === "offset") && !f.upTo) { this.missing(m, t("Pick the face or plane the extrusion goes up to.")); return; }
+    if (f.type === "extrude" && f.end === "vertex" && !f.upToVertex) { this.missing(m, t("Pick the vertex the extrusion goes up to.")); return; }
+    if (f.type === "extrude" && ((f.start === "surface" && !f.startRef) || (f.start === "vertex" && !f.startVertex))) { this.missing(m, t("Pick where the extrusion starts.")); return; }
+    if (f.type === "axis" && !(f.mode === "edge" ? f.edge : f.mode === "cylinder" ? f.face : (f.planes?.length ?? 0) >= 2)) { this.missing(m, t(f.mode === "planes" ? "Pick two planes or flat faces." : f.mode === "edge" ? "Pick a straight edge." : "Pick a cylindrical or conical face.")); return; }
+    if (f.type === "thread" && !f.edge) { this.missing(m, t("Pick a round edge of a cylinder.")); return; }
+    if (f.type === "hole" && f.end === "upto" && !f.upTo) { this.missing(m, t("Pick the face or plane the hole goes up to.")); return; }
+    if (f.type === "extrude" && f.end === "body" && !f.upToBody) { this.missing(m, t("Pick the body the extrusion goes up to.")); return; }
     if (f.type === "extrude" && dir2Apart(f)) {
       const e2 = f.end2;
-      if ((e2 === "upto" || e2 === "offset") && !f.upTo2) { toast(t("Pick the face or plane direction 2 goes up to."), true); return; }
-      if (e2 === "vertex" && !f.upToVertex2) { toast(t("Pick the vertex direction 2 goes up to."), true); return; }
-      if (e2 === "body" && !f.upToBody2) { toast(t("Pick the body direction 2 goes up to."), true); return; }
+      if ((e2 === "upto" || e2 === "offset") && !f.upTo2) { this.missing(m, t("Pick the face or plane direction 2 goes up to.")); return; }
+      if (e2 === "vertex" && !f.upToVertex2) { this.missing(m, t("Pick the vertex direction 2 goes up to.")); return; }
+      if (e2 === "body" && !f.upToBody2) { this.missing(m, t("Pick the body direction 2 goes up to.")); return; }
     }
-    if (f.type === "hole" && (!f.plane || !holeCount(f))) { toast(t(f.plane ? "Click on the face to place the holes." : "Pick a flat face or a plane for the holes."), true); return; }
-    if (f.type === "mirror" && !f.plane) { toast(t("Pick a plane or a flat face to mirror about."), true); return; }
-    if ((f.type === "lpattern" || f.type === "cpattern" || f.type === "spattern") && (f.copy ?? "features") === "features" && !f.features.length) { toast(t("Pick the features to copy."), true); return; }
-    if (isCopy(f) && f.copy === "faces" && !f.faces?.length) { toast(t("Pick the faces to copy."), true); return; }
-    if (isCopy(f) && f.copy === "bodies" && !f.bodies?.length) { toast(t("Pick the bodies to copy."), true); return; }
-    if (f.type === "spattern" && f.src === "sketch" && !f.sketch) { toast(t("Pick a sketch with points."), true); return; }
-    if (f.type === "spattern" && f.src === "fill" && !f.region) { toast(t("Pick the flat face to fill."), true); return; }
-    if (f.type === "spattern" && f.src === "curve" && !f.path) { toast(t("Pick the curve to follow: a sketch, a helix or a curve."), true); return; }
-    if (f.type === "spattern" && f.src === "table" && !f.table?.length) { toast(t("Add table rows with offsets other than 0, 0."), true); return; }
-    if (f.type === "lpattern" && !f.dir) { toast(t("Pick a direction: an edge, a face or an axis."), true); return; }
-    if (f.type === "cpattern" && !f.axis) { toast(t("Pick an axis: a round edge or face, a straight edge or a reference axis."), true); return; }
-    if ((f.type === "sweep" || f.type === "sweepsurf") && !f.path) { toast(t("Pick a path: a sketch, a helix or a curve."), true); return; }
-    if (f.type === "sweepsurf" && !f.profile) { toast(t("Pick a profile sketch."), true); return; }
-    if (f.type === "sketch3d" && !f.segs.length) { toast(t("Draw at least one line or spline."), true); return; }
-    if (f.type === "curve" && f.kind === "xyz" && (f.pts?.length ?? 0) < 2) { toast(t("A curve needs at least two different points."), true); return; }
-    if (f.type === "curve" && f.kind === "composite" && !f.edges?.length) { toast(t("Pick the edges to join."), true); return; }
-    if (f.type === "curve" && f.kind === "projected" && !f.sketch) { toast(t("Pick a sketch to project."), true); return; }
-    if (f.type === "sweep" && !f.profile && !f.circular) { toast(t("Pick a profile sketch, or use a circular profile."), true); return; }
-    if (f.type === "combine" && (!f.main || !f.tools.length)) { toast(t("Pick the main body and at least one other body."), true); return; }
-    if (f.type === "indent" && (!f.main || !f.tools.length)) { toast(t("Pick the target body and at least one tool body."), true); return; }
-    if (f.type === "bsplit" && !f.plane) { toast(t("Pick a plane or a flat face to split with."), true); return; }
-    if ((f.type === "delbody" || f.type === "movebody") && !f.bodies.length) { toast(t("Pick the bodies."), true); return; }
-    if ((f.type === "delface" || f.type === "moveface" || f.type === "dome") && !f.faces.length) { toast(t("Pick the faces."), true); return; }
-    if (f.type === "split" && !f.sketch) { toast(t("Pick the sketch to project."), true); return; }
-    if (f.type === "wrap" && !f.sketch) { toast(t("Pick a sketch."), true); return; }
-    if (f.type === "wrap" && !f.face) { toast(t("Pick the round face to wrap onto."), true); return; }
+    if (f.type === "hole" && (!f.plane || !holeCount(f))) { this.missing(m, t(f.plane ? "Click on the face to place the holes." : "Pick a flat face or a plane for the holes.")); return; }
+    if (f.type === "mirror" && !f.plane) { this.missing(m, t("Pick a plane or a flat face to mirror about.")); return; }
+    if ((f.type === "lpattern" || f.type === "cpattern" || f.type === "spattern") && (f.copy ?? "features") === "features" && !f.features.length) { this.missing(m, t("Pick the features to copy.")); return; }
+    if (isCopy(f) && f.copy === "faces" && !f.faces?.length) { this.missing(m, t("Pick the faces to copy.")); return; }
+    if (isCopy(f) && f.copy === "bodies" && !f.bodies?.length) { this.missing(m, t("Pick the bodies to copy.")); return; }
+    if (f.type === "spattern" && f.src === "sketch" && !f.sketch) { this.missing(m, t("Pick a sketch with points.")); return; }
+    if (f.type === "spattern" && f.src === "fill" && !f.region) { this.missing(m, t("Pick the flat face to fill.")); return; }
+    if (f.type === "spattern" && f.src === "curve" && !f.path) { this.missing(m, t("Pick the curve to follow: a sketch, a helix or a curve.")); return; }
+    if (f.type === "spattern" && f.src === "table" && !f.table?.length) { this.missing(m, t("Add table rows with offsets other than 0, 0.")); return; }
+    if (f.type === "lpattern" && !f.dir) { this.missing(m, t("Pick a direction: an edge, a face or an axis.")); return; }
+    if (f.type === "cpattern" && !f.axis) { this.missing(m, t("Pick an axis: a round edge or face, a straight edge or a reference axis.")); return; }
+    if ((f.type === "sweep" || f.type === "sweepsurf") && !f.path) { this.missing(m, t("Pick a path: a sketch, a helix or a curve.")); return; }
+    if (f.type === "sweepsurf" && !f.profile) { this.missing(m, t("Pick a profile sketch.")); return; }
+    if (f.type === "sketch3d" && !f.segs.length) { this.missing(m, t("Draw at least one line or spline.")); return; }
+    if (f.type === "curve" && f.kind === "xyz" && (f.pts?.length ?? 0) < 2) { this.missing(m, t("A curve needs at least two different points.")); return; }
+    if (f.type === "curve" && f.kind === "composite" && !f.edges?.length) { this.missing(m, t("Pick the edges to join.")); return; }
+    if (f.type === "curve" && f.kind === "projected" && !f.sketch) { this.missing(m, t("Pick a sketch to project.")); return; }
+    if (f.type === "sweep" && !f.profile && !f.circular) { this.missing(m, t("Pick a profile sketch, or use a circular profile.")); return; }
+    if (f.type === "combine" && (!f.main || !f.tools.length)) { this.missing(m, t("Pick the main body and at least one other body.")); return; }
+    if (f.type === "indent" && (!f.main || !f.tools.length)) { this.missing(m, t("Pick the target body and at least one tool body.")); return; }
+    if (f.type === "bsplit" && !f.plane) { this.missing(m, t("Pick a plane or a flat face to split with.")); return; }
+    if ((f.type === "delbody" || f.type === "movebody") && !f.bodies.length) { this.missing(m, t("Pick the bodies.")); return; }
+    if ((f.type === "delface" || f.type === "moveface" || f.type === "dome") && !f.faces.length) { this.missing(m, t("Pick the faces.")); return; }
+    if (f.type === "split" && !f.sketch) { this.missing(m, t("Pick the sketch to project.")); return; }
+    if (f.type === "wrap" && !f.sketch) { this.missing(m, t("Pick a sketch.")); return; }
+    if (f.type === "wrap" && !f.face) { this.missing(m, t("Pick the round face to wrap onto.")); return; }
     if (f.type === "deform") {
       const k = f.kind ?? "point";
-      if (k === "point" && (!f.face || !f.at)) { toast(t("Click the point on a face to push."), true); return; }
-      if (k === "curve" && !f.from?.length) { toast(t("Pick the edges to move."), true); return; }
-      if (k === "curve" && !f.to) { toast(t("Pick the curve the edges go onto."), true); return; }
-      if (k === "push" && !f.face) { toast(t("Pick a face of the body to push into."), true); return; }
-      if (k === "push" && !f.tool) { toast(t("Pick the tool body that pushes."), true); return; }
-      if (k === "freeform" && !f.face) { toast(t("Pick the face to shape."), true); return; }
+      if (k === "point" && (!f.face || !f.at)) { this.missing(m, t("Click the point on a face to push.")); return; }
+      if (k === "curve" && !f.from?.length) { this.missing(m, t("Pick the edges to move.")); return; }
+      if (k === "curve" && !f.to) { this.missing(m, t("Pick the curve the edges go onto.")); return; }
+      if (k === "push" && !f.face) { this.missing(m, t("Pick a face of the body to push into.")); return; }
+      if (k === "push" && !f.tool) { this.missing(m, t("Pick the tool body that pushes.")); return; }
+      if (k === "freeform" && !f.face) { this.missing(m, t("Pick the face to shape.")); return; }
     }
-    if ((f.type === "planesurf" || f.type === "extsurf") && !f.sketch) { toast(t("Pick a sketch."), true); return; }
-    if (f.type === "offsurf" && !f.faces.length) { toast(t("Pick the faces."), true); return; }
-    if (f.type === "knit" && f.surfaces.length < (f.solid ? 1 : 2)) { toast(t("Pick two or more surface bodies."), true); return; }
-    if (f.type === "thicken" && !f.surface) { toast(t("Pick the surface to thicken."), true); return; }
-    if ((f.type === "revsurf" || f.type === "loftsurf") && (f.type === "revsurf" ? !f.sketch : f.profiles.length < 2)) { toast(t(f.type === "revsurf" ? "Pick a sketch." : "Pick two or more profile sketches."), true); return; }
-    if (f.type === "untrimsurf" && !f.surface) { toast(t("Pick the surface to untrim."), true); return; }
-    if ((f.type === "fillsurf" || f.type === "extendsurf") && !f.surface) { toast(t(f.type === "fillsurf" ? "Pick the surface whose opening to fill." : "Pick the surface to extend."), true); return; }
-    if (f.type === "trimsurf" && (!f.surface || !f.tool)) { toast(t(f.surface ? "Pick a plane or a surface to trim with." : "Pick the surface to trim."), true); return; }
-    if (f.type === "replaceface" && (!f.faces.length || !f.surface)) { toast(t(f.faces.length ? "Pick the replacement surface." : "Click the faces to replace."), true); return; }
+    if ((f.type === "planesurf" || f.type === "extsurf") && !f.sketch) { this.missing(m, t("Pick a sketch.")); return; }
+    if (f.type === "offsurf" && !f.faces.length) { this.missing(m, t("Pick the faces.")); return; }
+    if (f.type === "knit" && f.surfaces.length < (f.solid ? 1 : 2)) { this.missing(m, t("Pick two or more surface bodies.")); return; }
+    if (f.type === "thicken" && !f.surface) { this.missing(m, t("Pick the surface to thicken.")); return; }
+    if ((f.type === "revsurf" || f.type === "loftsurf") && (f.type === "revsurf" ? !f.sketch : f.profiles.length < 2)) { this.missing(m, t(f.type === "revsurf" ? "Pick a sketch." : "Pick two or more profile sketches.")); return; }
+    if (f.type === "untrimsurf" && !f.surface) { this.missing(m, t("Pick the surface to untrim.")); return; }
+    if ((f.type === "fillsurf" || f.type === "extendsurf") && !f.surface) { this.missing(m, t(f.type === "fillsurf" ? "Pick the surface whose opening to fill." : "Pick the surface to extend.")); return; }
+    if (f.type === "trimsurf" && (!f.surface || !f.tool)) { this.missing(m, t(f.surface ? "Pick a plane or a surface to trim with." : "Pick the surface to trim.")); return; }
+    if (f.type === "replaceface" && (!f.faces.length || !f.surface)) { this.missing(m, t(f.faces.length ? "Pick the replacement surface." : "Click the faces to replace.")); return; }
     const wm = weldMissing(f);
-    if (wm) { toast(t(wm), true); return; }
-    if (f.type === "rib" && !f.sketch) { toast(t("Pick an open sketch: the line the rib is built on."), true); return; }
-    if (f.type === "loft" && f.profiles.length < 2) { toast(t("Pick two or more profile sketches."), true); return; }
+    if (wm) { this.missing(m, t(wm)); return; }
+    if (f.type === "rib" && !f.sketch) { this.missing(m, t("Pick an open sketch: the line the rib is built on.")); return; }
+    if (f.type === "loft" && f.profiles.length < 2) { this.missing(m, t("Pick two or more profile sketches.")); return; }
     const smWhy = smCheck(f);
-    if (smWhy) { toast(smWhy, true); return; }
-    if (f.type === "point" && !(f.mode === "face" ? f.face : f.edge)) { toast(t(f.mode === "face" ? "Pick a face." : "Pick an edge."), true); return; }
+    if (smWhy) { this.missing(m, smWhy); return; }
+    if (f.type === "point" && !(f.mode === "face" ? f.face : f.edge)) { this.missing(m, t(f.mode === "face" ? "Pick a face." : "Pick an edge.")); return; }
     // A new or changed feature that the view shows failing is not made: the panel stays open with the
     // reason, as in other CAD apps (an unchanged feature that fails because of an edit above can still be OK'd).
     const failing = this.draftFailure(f, m.isNew ? null : this.store!.feature(f.id) ?? null);
-    if (failing) { toast(failing, true); return; }
+    if (failing) { this.missing(m, failing); return; }
     this.mode = { kind: "none" };
     this.store!.change(m.isNew ? `Add ${f.name}` : `Edit ${f.name}`, d => {
       if (m.isNew) d.features.splice(m.index, 0, f); else d.features[m.index] = f;
@@ -3261,6 +3281,17 @@ export class ModelController {
   /** Whether a sketch shows in the view: by its own choice, else until a feature uses it (a CAD app absorbs it). */
   private sketchShown(f: SketchFeature) {
     return !(f.hidden ?? this.doc.features.some(g => absorbs(g, f.id)));
+  }
+
+  /** Whether a click on a plane means something to the open command now; the planes then stand in the view. */
+  private takesPlane(f: Feature, focus?: Focus): boolean {
+    if (focus === "upto" || focus === "upto2" || focus === "start" || focus === "hupto" || focus === "pref" || focus === "pref2") return true;
+    switch (f.type) {
+      case "mirror": case "bsplit": return focus === "mplane" || !f.plane;
+      case "draft": return focus === "nplane" || !f.plane;
+      case "axis": return f.mode === "planes";
+      default: return !NO_PLANES.has(f.type);
+    }
   }
 
   /** Whether the view shows a body or a surface now. */
@@ -4627,7 +4658,7 @@ export class ModelController {
     return `<fieldset class="pm-group"><legend>${esc(t("Feature scope"))}</legend>`
       + `<label class="chk pm-chk"><input type="checkbox" data-k="scopeAll"${all ? " checked" : ""} />${esc(t("All bodies"))}</label>`
       + (all ? "" : `<div class="pm-field"><span>${esc(t("Bodies"))}</span><button class="pm-box${on ? " focus" : ""}" data-focus="scope" aria-label="${esc(t("Feature scope"))}: ${esc(label)}" translate="no">${esc(label)}</button></div>`
-        + `<p class="pm-help muted">${esc(op === "cut" ? t("Click a face of each body to cut; the other bodies are left as they are.") : t("Click a face of each body to merge with; the other bodies are left as they are."))}</p>`)
+        + `<p class="pm-help muted pm-ask">${esc(op === "cut" ? t("Click a face of each body to cut; the other bodies are left as they are.") : t("Click a face of each body to merge with; the other bodies are left as they are."))}</p>`)
       + `</fieldset>`;
   }
 
@@ -5110,9 +5141,9 @@ export class ModelController {
     let fixed: [string, string][] = [["sketch", "Sketch"], ["extrude", "Extrude"], ["cut", "Cut"], ["revolve", "Revolve"], ["fillet", "Fillet"], ["chamfer", "Chamfer"], ["hole", "Hole"], ["thread", "Thread"], ["shell", "Shell"], ["draft", "Draft"], ["mirror", "Mirror"], ["lpattern", "Linear pattern"], ["cpattern", "Circular pattern"], ["plane", "Plane"], ["axis", "Axis"], ["point", "Point"], ["csys", "Coordinate system"], ["import", "Insert body"], ["save", "Save"], ["step", "Export STEP"], ["filter", "Selection filter"], ["undo", "Undo"], ["redo", "Redo"]];
     // In a sketch: Exit sketch, then the features, which exit the sketch and use it (FR-SK-004).
     if (m.kind === "sketch") fixed = [["exit", "Exit sketch"], ...fixed.filter(([id]) => !FROM_SKETCH_SKIP.has(id))];
-    let en = withLang("en", () => [...P3_TOOLS(), ...SURF_TOOLS(), ...SM_TOOLS()].map(x => [x[0], x[1]] as [string, string]));
+    let en = withLang("en", () => [...P3_TOOLS(), ...SURF_TOOLS(), ...SM_TOOLS(), ...WELD_TOOLS()].map(x => [x[0], x[1]] as [string, string]));
     if (m.kind === "sketch") en = en.filter(([id]) => !FROM_SKETCH_SKIP.has(id));
-    const loc = new Map([...P3_TOOLS(), ...SURF_TOOLS(), ...SM_TOOLS()].map(x => [x[0] as string, x[1]]));
+    const loc = new Map([...P3_TOOLS(), ...SURF_TOOLS(), ...SM_TOOLS(), ...WELD_TOOLS()].map(x => [x[0] as string, x[1]]));
     return [...fixed.map(([id, l]) => [id, t(l), l] as [string, string, string]), ...en.map(([id, l]) => [id, loc.get(id) ?? l, l] as [string, string, string])];
   }
 
@@ -6074,7 +6105,7 @@ export class ModelController {
     const opt = (v: string, l: string, cur: string) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`;
     const sel = (k: string, label: string, inner: string) => `<label class="pm-field"><span>${esc(label)}</span><select data-k="${k}">${inner}</select></label>`;
     const skOpts = (list: SketchFeature[], cur: string) => list.map(s => `<option value="${esc(s.id)}"${s.id === cur ? " selected" : ""} translate="no">${esc(featureLabel(s.name))}</option>`).join("");
-    const help = (s: string) => `<p class="pm-help muted">${esc(s)}</p>`;
+    const help = (s: string) => `<p class="pm-help muted">${esc(s)}</p>`, ask = (s: string) => `<p class="pm-help muted pm-ask">${esc(s)}</p>`;
     if (f.type === "planesurf") {
       const list = sketches.filter(s => sketchRegionsOk(s) || s.id === f.sketch);
       const ct = this.contoursGroup(f, this.mode.kind === "feature" ? this.mode.focus : undefined);
@@ -6090,14 +6121,14 @@ export class ModelController {
       return { title: t("Offset Surface"), body: group(t("Offset parameters"), numField("distance", t("Distance"), f.distance, "length") + chk("flip", f.flip, t("Reverse direction")))
         + group(t("Faces to offset"), `<p class="pm-count">${esc(t("{n} face|{n} faces", { n: f.faces.length }))}</p>`
           + (f.faces.length ? `<button class="btn small" data-k="clearFaces">${esc(t("Clear faces"))}</button>` : "")
-          + help(t("Click faces of solids or surfaces; a distance of 0 copies them."))) };
+          + ask(t("Click faces of solids or surfaces; a distance of 0 copies them."))) };
     }
     if (f.type === "knit") {
       return { title: t("Knit Surface"), body: group(t("Selections"), `<p class="pm-count">${esc(t("{n} surface|{n} surfaces", { n: f.surfaces.length }))}</p>`
           + (f.surfaces.length ? `<button class="btn small" data-k="clearSurfaces">${esc(t("Clear selections"))}</button>` : "")
           + chk("solid", f.solid, t("Create solid")))
         + group(t("Gap control"), numField("tol", t("Knit tolerance"), f.tol, "length"))
-        + help(t("Click the surface bodies to sew together along their shared edges. With Create solid, surfaces that close a volume become a solid body.")) };
+        + ask(t("Click the surface bodies to sew together along their shared edges. With Create solid, surfaces that close a volume become a solid body.")) };
     }
     if (f.type === "revsurf") {
       const list = sketches.filter(s => s.ents.some(e => e.t === "line") || s.id === f.sketch);
@@ -6129,30 +6160,30 @@ export class ModelController {
     if (f.type === "fillsurf") {
       return { title: t("Filled Surface"), body: group(t("Patch boundary"), `<div class="pm-field"><span>${esc(t("Surface"))}</span><button class="pm-box focus" data-clear="surf" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
           + chk("merge", f.merge !== false, t("Merge result")))
-        + help(t("Click a surface body next to the opening to fill: the patch runs through its edges. With Merge result the patch is sewn to the surface.")) };
+        + ask(t("Click a surface body next to the opening to fill: the patch runs through its edges. With Merge result the patch is sewn to the surface.")) };
     }
     if (f.type === "untrimsurf") {
       const o = (v: string, l: string) => `<option value="${v}"${(f.mode ?? "all") === v ? " selected" : ""}>${esc(l)}</option>`;
       return { title: t("Untrim Surface"), body: group(t("Selections"), `<div class="pm-field"><span>${esc(t("Surface"))}</span><button class="pm-box focus" data-clear="surf" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
           + `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="untrimMode">${o("all", t("All edges (natural bounds)"))}${o("holes", t("Internal edges (fill holes)"))}</select></label>`)
-        + help(t("Click a surface body of one face: it goes back to the bounds of its underlying surface, or only its holes are filled.")) };
+        + ask(t("Click a surface body of one face: it goes back to the bounds of its underlying surface, or only its holes are filled.")) };
     }
     if (f.type === "extendsurf") {
       return { title: t("Extend Surface"), body: group(t("End condition"), `<div class="pm-field"><span>${esc(t("Surface"))}</span><button class="pm-box focus" data-clear="surf" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
           + numField("distance", t("Distance"), f.distance, "length"))
-        + help(t("Click a surface body of one face: it grows past all its edges by this distance, following its own shape.")) };
+        + ask(t("Click a surface body of one face: it grows past all its edges by this distance, following its own shape.")) };
     }
     if (f.type === "replaceface") {
       return { title: t("Replace Face"), body: group(t("Replace face parameters"), `<div class="pm-field"><span>${esc(t("Target faces"))}</span><button class="pm-box" data-clear="rfaces" translate="no">${esc(t("{n} face|{n} faces", { n: f.faces.length }))}</button></div>`
           + `<div class="pm-field"><span>${esc(t("Replacement surface"))}</span><button class="pm-box" data-clear="surf" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
           + (f.faces.length ? `<button class="btn small" data-k="clearFaces">${esc(t("Clear faces"))}</button>` : ""))
-        + help(t("Click the surface body, then the flat faces of the solid to replace; a click on the picked surface takes the face behind it. The faces around them grow or shrink to meet the surface, which must cover their whole outline.")) };
+        + ask(t("Click the surface body, then the flat faces of the solid to replace; a click on the picked surface takes the face behind it. The faces around them grow or shrink to meet the surface, which must cover their whole outline.")) };
     }
     return { title: t("Thicken"), body: group(t("Thicken parameters"), `<div class="pm-field"><span>${esc(t("Surface"))}</span><button class="pm-box focus" data-clear="surf" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
         + sel("side", t("Direction"), opt("one", t("Side 1"), f.side) + opt("other", t("Side 2"), f.side) + opt("both", t("Both sides"), f.side))
         + numField("thickness", t("Thickness"), f.thickness, "length")
         + (this.last?.props ? chk("merge", f.merge !== false, t("Merge result")) : ""))
-      + help(t("Click a surface body: it grows into a solid of this thickness.")) };
+      + ask(t("Click a surface body: it grows into a solid of this thickness.")) };
   }
 
   /** Multibody features (FRS 9.10): a body is picked by clicking any face of it. */
@@ -7437,7 +7468,7 @@ export class ModelController {
     const colors = { XY: 0x2f6fed, XZ: 0x2f9e44, YZ: 0xe8590c };
     // A command that can take a plane keeps them in reach.
     const placed = m.kind === "feature" && m.draft.type === "hole" && !!(m.draft.plane || m.draft.sketch) && m.focus !== "hplane" && m.focus !== "hupto";
-    const wanted = m.kind === "sketch" ? false : m.kind === "feature" && !NO_PLANES.has(m.draft.type) && !placed;
+    const wanted = m.kind === "feature" && !placed && this.takesPlane(m.draft, m.focus);
     // a result plot is read by its colours: planes stay off it unless they are being picked or are selected
     const plot = !std && !!this.simHook?.plotting();
     for (const k of ["XY", "XZ", "YZ"] as const) {
@@ -8515,6 +8546,38 @@ export class ModelController {
 
   /** What a command just opened still needs picked (the panel's step line), "" once it has it. */
   private asking = "";
+  /** What the focused selection box takes, moved from its group to the step line so it is said once (`oneStep`). */
+  private boxAsk = "";
+  /** The panel shows an error: the step line does not also say that the view shows the result. */
+  private stepOff = false;
+
+  /**
+   * One instruction at a time: a `.pm-ask` line says what a click puts in the box of its group. The focused box's line
+   * becomes the panel's step; the others wait as their box's tooltip until that box is clicked.
+   */
+  private oneStep() {
+    const pm = $("#mc-pm");
+    let ask = "";
+    const lines = [...pm.querySelectorAll<HTMLElement>(".pm-ask")].map(p => ({ p, text: p.textContent!.trim(), boxes: [...(p.closest("fieldset")?.querySelectorAll<HTMLElement>(".pm-box") ?? [])] }));
+    for (const { text, boxes } of lines) {
+      if (!ask && boxes.some(b => b.classList.contains("focus"))) ask = text;
+      for (const b of boxes) if (!b.title) b.title = text;
+    }
+    // a list without a box of its own (faces to move, edges to join) takes every click: its line is the step
+    ask ||= lines.find(l => !l.boxes.length && l.text)?.text ?? "";
+    for (const { p } of lines) p.remove();
+    this.boxAsk = ask;
+  }
+
+  /** ✓ on a command that lacks something: the panel says what, in red, and stays open. */
+  private missing(m: Extract<Mode, { kind: "feature" }>, text: string) {
+    // the words the panel used for it before ✓, so one thing is not asked for in two ways
+    const st = this.shownDraft === JSON.stringify(m.draft) ? this.last?.statuses.find(x => x.id === m.draft.id) : undefined;
+    if (st && !st.ok && /^(Pick|Click|Select) /.test(st.message ?? "")) text = statusText(st);
+    m.lack = { draft: JSON.stringify(m.draft), text };
+    this.renderPanel();
+    document.querySelector("#mc-pm .pm-err")?.scrollIntoView({ block: "nearest" });
+  }
 
   /** The status bar line of the open command: what a click in the view does now (it follows the focused box). */
   private syncModeStatus() {
@@ -8525,16 +8588,17 @@ export class ModelController {
         : m.kind === "feature" && m.draft.type === "fillet" && m.focus === "sbv" ? t("Click near a corner where three or more filleted edges meet.")
         : m.kind === "feature" && m.draft.type === "chamfer" && m.draft.mode === "vertex" ? t("Click an edge near the corner to cut off; click again to remove.")
         : m.kind === "feature" && (m.draft.type === "fillet" || m.draft.type === "chamfer") ? t("Click edges, or a face for all its edges; click again to remove.")
-        : m.kind === "feature" && m.draft.type === "shell" ? t(m.focus === "mthick" ? "Click walls that need their own thickness; click again to remove." : "Click the faces to leave open; click again to remove.")
+        : m.kind === "feature" && m.draft.type === "shell" ? this.boxAsk || t("Click the faces to leave open; none makes a closed hollow body.")
         : m.kind === "feature" && m.draft.type === "sketch3d" ? $("#mc-status").textContent
         : m.kind === "feature" && m.draft.type === "delbody" ? t("Red bodies are deleted. Click a face to pick or drop one.")
         : m.kind === "feature" && m.draft.type === "hole" && m.focus !== "hupto" ? this.holeStep(m.draft)
-        : m.kind === "feature" ? m.isNew && !m.tried && this.asking || t("Set the values; the view shows the result.") : "";
+        : m.kind === "feature" && (m.draft.type === "combine" || m.draft.type === "indent") && m.draft.main && !m.draft.tools.length ? t(m.draft.type === "indent" ? "Click a face of each tool body." : "Click a face of each body to combine with the main body.")
+        : m.kind === "feature" ? this.boxAsk || m.isNew && !m.tried && this.asking || (this.stepOff ? "" : t("Set the values; the view shows the result.")) : "";
       // The open panel says it under its title, so the view stays free; screen readers still hear it from here.
       const quiet = (m.kind === "plane" && !m.edit?.pickX) || (m.kind === "feature" && m.draft.type !== "sketch3d");
       $("#mc-status").classList.toggle("sr-only", quiet);
       const step = document.querySelector("#mc-pm .pm-step");
-      if (step && quiet) step.textContent = $("#mc-status").textContent;
+      if (step && quiet) { step.textContent = $("#mc-status").textContent; (step as HTMLElement).hidden = !step.textContent || !!document.querySelector("#mc-pm [data-lack]"); }
     } else $("#mc-status").classList.remove("sr-only");
   }
 
@@ -9464,7 +9528,8 @@ export class ModelController {
     const end = d.rollback ?? d.features.length;
     // A sketch used by exactly one later feature is shown under it (absorbed, FR-HIS-008).
     const users = new Map<string, number[]>();
-    d.features.forEach((f, i) => { if (f.type === "extrude" || f.type === "revolve" || f.type === "hole") { if (f.sketch) users.set(f.sketch, [...(users.get(f.sketch) ?? []), i]); } });
+    const sks = d.features.filter(f => f.type === "sketch");
+    d.features.forEach((f, i) => { for (const k of sks) if (k !== f && absorbs(f, k.id)) users.set(k.id, [...(users.get(k.id) ?? []), i]); });
     const absorbed = new Map<number, number>();
     d.features.forEach((f, i) => {
       const u = users.get(f.id);
@@ -10094,6 +10159,7 @@ export class ModelController {
     const act = document.activeElement as HTMLElement | null;
     const keep = act?.closest("#mc-pm") ? act.dataset.clearable ?? act.dataset.boxx : undefined;
     this.renderPanel0();
+    this.oneStep();
     this.boxClears();
     if (keep) this.refocusBox(keep);
     this.measureButton();
@@ -10308,7 +10374,10 @@ export class ModelController {
     const status = (f.type === "fillet" || f.type === "chamfer") ? this.last?.preview?.status as FeatureStatus | undefined : this.last?.statuses.find(s => s.id === f.id);
     // A command just opened is only waiting for its first pick: that is the panel's step, not an error, until ✓ is tried.
     const asks = m.isNew && !m.tried && !!status && !status.ok && /^(Pick|Click|Select) /.test(status.message ?? "");
-    const err = status && !status.ok && !asks ? `<p class="pm-err" role="alert">⚠ ${esc(statusText(status))}</p>` : "";
+    // What ✓ found missing is said once, in the panel; it goes with the next change of the draft.
+    const lack = m.lack && m.lack.draft === JSON.stringify(f) ? m.lack.text : "";
+    const err = lack ? `<p class="pm-err" role="alert" data-lack>⚠ ${esc(lack)}</p>` : status && !status.ok && !asks ? `<p class="pm-err" role="alert">⚠ ${esc(statusText(status))}</p>` : "";
+    this.stepOff = !!err;
     if (asks !== !!this.asking || asks) { this.asking = asks ? statusText(status!) : ""; this.syncModeStatus(); }
     let body = "";
     let title = "";
@@ -10346,10 +10415,10 @@ export class ModelController {
       const needCt = this.needsContours(f);
       body = (needCt ? this.contoursGroup(f, m.focus) : "") + group(t("From"), sketchSel(f.sketch) + opSel(f.op) + (f.op === "boss" && this.last?.data ? chk("merge", f.merge !== false, t("Merge result")) : "") + startSel)
         + group(t("Direction 1"), endSel
-          + (upto ? `<div class="pm-field"><span>${esc(t("Up to"))}</span><button class="pm-box${tg === "upto" ? " focus" : ""}" data-k="focus-upto" data-focus="upto" aria-label="${esc(t("Up to"))}: ${esc(this.refLabel(f.upTo))}" translate="no">${esc(this.refLabel(f.upTo))}</button></div><p class="pm-help muted">${esc(t("Click a flat face or a plane in the view or the tree."))}</p>` : "")
-          + (f.end === "vertex" ? `<div class="pm-field"><span>${esc(t("Up to"))}</span><button class="pm-box${tg === "vertex" ? " focus" : ""}" data-focus="upto" translate="no">${esc(this.vertexLabel(f.upToVertex))}</button></div><p class="pm-help muted">${esc(t("Click near the end of an edge, or a reference point in the tree."))}</p>` : "")
+          + (upto ? `<div class="pm-field"><span>${esc(t("Up to"))}</span><button class="pm-box${tg === "upto" ? " focus" : ""}" data-k="focus-upto" data-focus="upto" aria-label="${esc(t("Up to"))}: ${esc(this.refLabel(f.upTo))}" translate="no">${esc(this.refLabel(f.upTo))}</button></div><p class="pm-help muted pm-ask">${esc(t("Click a flat face or a plane in the view or the tree."))}</p>` : "")
+          + (f.end === "vertex" ? `<div class="pm-field"><span>${esc(t("Up to"))}</span><button class="pm-box${tg === "vertex" ? " focus" : ""}" data-focus="upto" translate="no">${esc(this.vertexLabel(f.upToVertex))}</button></div><p class="pm-help muted pm-ask">${esc(t("Click near the end of an edge, or a reference point in the tree."))}</p>` : "")
           + (f.end === "next" ? `<p class="pm-help muted">${esc(t("Stops at the next face the profile meets."))}</p>` : "")
-          + (f.end === "body" ? `<div class="pm-field"><span>${esc(t("Body"))}</span><button class="pm-box${tg === "body" ? " focus" : ""}" data-focus="upbody" translate="no">${esc(f.upToBody ? t("Body of {name}", { name: featureLabel(this.store?.feature(f.upToBody.name.split(":")[0])?.name ?? "?") }) : t("None"))}</button></div><p class="pm-help muted">${esc(t("Click any face of the body the extrusion stops at."))}</p>` : "")
+          + (f.end === "body" ? `<div class="pm-field"><span>${esc(t("Body"))}</span><button class="pm-box${tg === "body" ? " focus" : ""}" data-focus="upbody" translate="no">${esc(f.upToBody ? t("Body of {name}", { name: featureLabel(this.store?.feature(f.upToBody.name.split(":")[0])?.name ?? "?") }) : t("None"))}</button></div><p class="pm-help muted pm-ask">${esc(t("Click any face of the body the extrusion stops at."))}</p>` : "")
           + (f.end === "offset" ? numField("upToOffset", t("Offset distance"), f.upToOffset ?? { v: 5 }, "length") + chk("reverseOffset", f.reverseOffset, t("Reverse offset")) : "")
           + (f.end === "through" || f.end === "through2" || f.end === "next" || f.end === "vertex" || f.end === "body" || upto ? "" : numField("depth", t("Depth"), f.depth, "length"))
           + (upto || f.end === "vertex" ? "" : chk("flip", f.flip, t("Reverse direction")))
@@ -10366,7 +10435,7 @@ export class ModelController {
       body = group(t("Axis of revolution"), `<label class="pm-field"><span>${esc(t("Axis"))}</span><select data-k="axis">${this.axisOptions(f, sk, m.index)}</select></label>`
           + `<p class="pm-help muted">${esc(t("Or click a sketch line, a straight edge or an axis in the view."))}</p>`)
         + group(t("Direction 1"), `<label class="pm-field"><span>${esc(t("Revolve type"))}</span><select data-k="rvEnd">${([["blind", t("Blind")], ["mid", t("Mid plane")], ["upto", t("Up to face or plane")]] as const).map(([v, l]) => `<option value="${v}"${rvEnd === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
-          + (rvEnd === "upto" ? `<div class="pm-field"><span>${esc(t("Up to"))}</span><button class="pm-box focus" data-k="focus-upto" aria-label="${esc(t("Up to"))}: ${esc(this.refLabel(f.upTo))}" translate="no">${esc(this.refLabel(f.upTo))}</button></div><p class="pm-help muted">${esc(t("Click a flat face or a plane through the axis, in the view or the tree."))}</p>`
+          + (rvEnd === "upto" ? `<div class="pm-field"><span>${esc(t("Up to"))}</span><button class="pm-box focus" data-k="focus-upto" aria-label="${esc(t("Up to"))}: ${esc(this.refLabel(f.upTo))}" translate="no">${esc(this.refLabel(f.upTo))}</button></div><p class="pm-help muted pm-ask">${esc(t("Click a flat face or a plane through the axis, in the view or the tree."))}</p>`
             : numField("angle", t("Angle"), f.angle, "angle"))
           + chk("flip", f.flip, t("Reverse direction")) + (rvEnd === "upto" ? "" : `<p class="pm-help muted">${esc(t("Or drag the orange handle in the view."))}</p>`))
         + (rvEnd === "blind" ? group(t("Direction 2"), chk("dir2", !!(f.angle2 && f.angle2.v > 0), t("Direction 2")) + (f.angle2 && f.angle2.v > 0 ? numField("angle2", t("Angle 2"), f.angle2, "angle") : "")) : "")
@@ -10398,20 +10467,20 @@ export class ModelController {
             + fbox("fs2", full ? t("Side face set 2") : t("Face set 2"), f.faces2?.length ?? 0)
             + (full ? "" : `<div class="pm-field"><span>${esc(t("Hold line"))}</span><button class="pm-box${m.focus === "hold" ? " focus" : ""}" data-focus="hold" translate="no">${esc(f.hold?.length ? t("{n} edge|{n} edges", { n: f.hold.length }) : t("None"))}</button></div>`)
             + `<button class="btn small" data-k="clearSets">${esc(t("Clear selections"))}</button>`
-            + `<p class="pm-help muted">${esc(full ? t("Pick the faces on one side, the centre faces between them, then the faces on the other side. The centre becomes a half round touching both sides.") : t("Pick the faces of set 1, then set 2: the edges where they meet are rounded."))}</p>`
+            + `<p class="pm-help muted pm-ask">${esc(full ? t("Pick the faces on one side, the centre faces between them, then the faces on the other side. The centre becomes a half round touching both sides.") : t("Pick the faces of set 1, then set 2: the edges where they meet are rounded."))}</p>`
             + (full ? "" : `<p class="pm-help muted">${esc(t("A hold line (optional) is an edge on one of the faces where the fillet must end: the radius then changes along the edges to reach it."))}</p>`))
           + (full ? "" : group(t("Fillet parameters"), f.hold?.length ? `<p class="pm-help muted">${esc(t("The hold line sets the radius."))}</p>` : numField("radius", t("Radius"), f.radius, "length")));
       } else if (f.type === "chamfer" && cm === "vertex") {
         const vs = f.vertices ?? [];
         body = group(t("Items to chamfer"), `<p class="pm-count">${esc(t("{n} vertex|{n} vertices", { n: vs.length }))}</p><ul class="pm-items" aria-label="${esc(t("Vertices"))}">${vs.map((v, i) => `<li><span translate="no">${esc(this.vertexLabel(v))}</span><button class="icon" data-rmv="${i}" title="${esc(t("Remove"))}" aria-label="${esc(t("Remove"))} ${esc(this.vertexLabel(v))}">✕</button></li>`).join("")}</ul>`
-            + `<p class="pm-help muted">${esc(t("Click near a corner on one of its edges: the corner of three straight edges is cut off."))}</p>`)
+            + `<p class="pm-help muted pm-ask">${esc(t("Click near a corner on one of its edges: the corner of three straight edges is cut off."))}</p>`)
           + group(t("Chamfer parameters"), sizes);
       } else
       body = kindSel + group(f.type === "fillet" ? t("Items to fillet") : t("Items to chamfer"), `<p class="pm-count">${esc(t("{n} edge|{n} edges", { n: f.edges.length }))}</p>` + items)
         + group(f.type === "fillet" ? t("Fillet parameters") : t("Chamfer parameters"), sizes)
         + (f.type === "fillet" ? group(t("Setback parameters"), `<div class="pm-field"><span>${esc(t("Setback vertices"))}</span><button class="pm-box${m.focus === "sbv" ? " focus" : ""}" data-k="sbfocus" aria-pressed="${m.focus === "sbv"}" translate="no">${esc(f.setbacks?.length ? t("{n} vertex|{n} vertices", { n: f.setbacks.length }) : t("None"))}</button></div>`
           + (f.setbacks?.length ? `<ul class="pm-items" aria-label="${esc(t("Setback vertices"))}">${f.setbacks.map((s, i) => `<li><span translate="no">${esc(this.vertexLabel(s.v))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-sb="${i}" value="${esc(trimNum(s.d * fu, 6))}" aria-label="${esc(t("Setback distance"))} ${i + 1}" spellcheck="false" /><span class="muted">${unit}</span></span><button class="icon" data-rmsb="${i}" title="${esc(t("Remove"))}" aria-label="${esc(t("Remove"))} ${esc(this.vertexLabel(s.v))}">✕</button></li>`).join("")}</ul>` : "")
-          + `<p class="pm-help muted">${esc(t("Click the box, then near a corner where three or more filleted edges meet: the fillets stop the setback distance from the corner and one smooth patch blends it. Click the box again to go back to picking edges."))}</p>`) : "")
+          + `<p class="pm-help muted pm-ask">${esc(t("Click near a corner where three or more filleted edges meet: the fillets stop the setback distance from the corner and one smooth patch blends it."))}</p>`) : "")
         + group(f.type === "fillet" ? t("Fillet options") : t("Chamfer options"), `<label class="chk pm-chk"><input type="checkbox" data-ui="tangent"${this.tangentProp ? " checked" : ""} />${esc(t("Tangent propagation"))}</label>` + (f.type === "fillet" ? chk("keepFit", f.keepFit, t("Keep features that fit (skip edges that fail)")) : ""));
     }
     if (f.type === "axis" || f.type === "point") {
@@ -10436,14 +10505,14 @@ export class ModelController {
       body = group(t("Selections"), box("origin", t("Origin"), f.origin ? this.vertexLabel(f.origin) : t("Part origin"))
           + box("cx", t("X axis"), f.x ? this.lineLabel(f.x) : t("Global X")) + chk("flipX", f.flipX, t("Reverse X direction"))
           + box("cz", t("Z axis"), f.z ? this.lineLabel(f.z) : t("Global Z")) + chk("flipZ", f.flipZ, t("Reverse Z direction")))
-        + `<p class="pm-help muted">${esc(fc === "origin" ? t("Click near the end of an edge, or a reference point in the tree.") : t("Click a straight or round edge, a flat or round face, or an axis in the tree."))}</p>`
+        + `<p class="pm-help muted pm-ask">${esc(fc === "origin" ? t("Click near the end of an edge, or a reference point in the tree.") : t("Click a straight or round edge, a flat or round face, or an axis in the tree."))}</p>`
         + `<p class="pm-help muted">${esc(t("Right-click it in the tree to use it for measurements, mass properties and mesh export."))}</p>`;
     }
     if (f.type === "thread") {
       title = f.modelled ? t("Thread") : t("Cosmetic thread");
       const sizes: [string, string][] = [["", t("Custom")], ...ISO_METRIC.map(h => [h.size, h.size] as [string, string])];
       body = group(t("Thread settings"), `<div class="pm-field"><span>${esc(t("Edge"))}</span><button class="pm-box focus" data-clear="tedge" translate="no">${esc(f.edge ? t("Edge picked") : t("None"))}</button></div>`
-          + `<p class="pm-help muted">${esc(f.edge ? (f.internal ? t("Internal thread (in a hole)") : t("External thread (on a shaft)")) : t("Click a round edge of a cylinder."))}</p>`
+          + `<p class="pm-help muted${f.edge ? "" : " pm-ask"}">${esc(f.edge ? (f.internal ? t("Internal thread (in a hole)") : t("External thread (on a shaft)")) : t("Click a round edge of a cylinder."))}</p>`
           + `<label class="pm-field"><span>${esc(t("Size"))}</span><select data-k="size">${sizes.map(([v, l]) => `<option value="${v}"${(f.size ?? "") === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
           + numField("diameter", f.internal ? t("Major diameter") : t("Minor diameter"), f.diameter, "length")
           + chk("upToEnd", f.upToEnd, t("Up to the end of the cylinder"))
@@ -10485,9 +10554,9 @@ export class ModelController {
           + (f.kind === "slot" ? sel("slotHead", t("Slot type"), [["", t("Straight slot")], ["cbore", t("Counterbored slot")], ["csink", t("Countersunk slot")]], f.slotHead ?? "") : "")
           + (f.kind === "slot" ? numField("slotLen", t("Slot length"), f.slotLen ?? { v: f.diameter.v * 2 }, "length") + numField("slotAngle", t("Slot angle"), f.slotAngle ?? { v: 0 }, "angle") : "")))
         + group(t("End condition"), sel("end", t("End condition"), [["blind", t("Blind")], ["through", t("Through all")], ["next", t("Up to next")], ["vertex", t("Up to vertex")], ["upto", t("Up to face or plane")], ["offset", t("Offset from surface")]], f.end)
-          + (f.end === "upto" || f.end === "offset" ? hbox("hupto", t("Up to"), this.refLabel(f.upTo)) + `<p class="pm-help muted">${esc(t("Click a flat face or a plane in the view or the tree."))}</p>` : "")
+          + (f.end === "upto" || f.end === "offset" ? hbox("hupto", t("Up to"), this.refLabel(f.upTo)) + `<p class="pm-help muted pm-ask">${esc(t("Click a flat face or a plane in the view or the tree."))}</p>` : "")
           + (f.end === "offset" ? numField("upToOffset", t("Offset distance"), f.upToOffset ?? { v: 5 }, "length") + chk("reverseOffset", f.reverseOffset, t("Reverse offset")) : "")
-          + (f.end === "vertex" ? hbox("hupto", t("Up to"), this.vertexLabel(f.upToVertex)) + `<p class="pm-help muted">${esc(t("Click near the end of an edge, or a reference point in the tree."))}</p>` : "")
+          + (f.end === "vertex" ? hbox("hupto", t("Up to"), this.vertexLabel(f.upToVertex)) + `<p class="pm-help muted pm-ask">${esc(t("Click near the end of an edge, or a reference point in the tree."))}</p>` : "")
           + (f.end === "next" ? `<p class="pm-help muted">${esc(t("Each hole stops where it leaves the material."))}</p>` : "")
           + (f.end === "blind" ? numField("depth", t("Depth"), f.depth, "length") + chk("flat", f.flat, t("Flat bottom (no drill point)")) + (f.flat ? "" : numField("drillAngle", t("Drill angle"), f.drillAngle ?? { v: (118 * Math.PI) / 180 }, "angle")) : "")
           // The thread's own end condition sits under the hole's, as in a CAD app's End Condition box.
@@ -10515,7 +10584,7 @@ export class ModelController {
           + (f.plane && !psk && f.pts.length ? `<button class="btn small" data-k="addPt">${esc(t("Add hole"))}</button> ` : "")
           + (f.spots?.length ? `<ul class="pm-items pm-hpts" aria-label="${esc(t("Holes on other faces"))}">${f.spots.map((sp, i) => `<li><span>${f.pts.length + i + 1}</span><span class="muted" translate="no">${esc(this.refLabel({ face: sp.face }))}</span><button class="icon" data-rms="${i}" title="${esc(t("Remove"))}" aria-label="${esc(t("Remove"))} ${esc(t("Hole {n}", { n: f.pts.length + i + 1 }))}">✕</button></li>`).join("")}</ul>` : "")
           + ((psk ? f.spots?.length : holeCount(f)) ? `<button class="btn small" data-k="clearPts">${esc(psk ? t("Clear holes on other faces") : t("Clear holes"))}</button>` : "")
-          + (f.plane && "face" in f.plane ? `<p class="pm-help muted">${esc(t("Click another face, flat or curved, for a hole square to it there."))}</p>` : ""));
+          + (f.plane && "face" in f.plane ? `<p class="pm-help muted pm-ask">${esc(t("Click another face, flat or curved, for a hole square to it there."))}</p>` : ""));
       const tabBtn = (k: "type" | "pos", label: string) => `<button type="button" role="tab" data-tab="${k}" data-htab="${k}" class="${tab === k ? "on" : ""}" aria-selected="${tab === k}" tabindex="${tab === k ? 0 : -1}">${esc(label)}</button>`;
       body = `<div class="tabs pm-htabs" role="tablist" aria-label="${esc(t("Hole"))}">${tabBtn("type", t("Type"))}${tabBtn("pos", holeCount(f) ? `${t("Positions")} (${holeCount(f)})` : t("Positions"))}</div>`
         + `<div class="pm-htab" data-hpane="type"${tab === "type" ? "" : " hidden"}>${typeTab}</div><div class="pm-htab" data-hpane="pos"${tab === "pos" ? "" : " hidden"}>${posTab}</div>`;
@@ -10529,14 +10598,14 @@ export class ModelController {
         + group(t("Direction of pull"), dbox("nplane", t("Plane"), this.refLabel(f.plane)) + chk("flip", f.flip, t("Reverse direction")))
         + group(t("Parting line"), dbox("faces", t("Edges"), t("{n} edge|{n} edges", { n: f.parting?.length ?? 0 }))
           + (f.parting?.length ? `<button class="btn small" data-k="clearParting">${esc(t("Clear edges"))}</button>` : "") + chk("other", f.other, t("Other face"))
-          + `<p class="pm-help muted">${esc(m.focus === "nplane" || !f.plane ? t("Click a plane or a flat face in the view or the tree.") : t("Click the edges of the parting line: the face on one side of each tapers from it. Other face drafts the face on the far side."))}</p>`);
+          + `<p class="pm-help muted pm-ask">${esc(m.focus === "nplane" || !f.plane ? t("Click a plane or a flat face in the view or the tree.") : t("Click the edges of the parting line: the face on one side of each tapers from it. Other face drafts the face on the far side."))}</p>`);
       else
       body = group(t("Type of draft"), kindSel) + group(t("Draft angle"), numField("angle", t("Angle"), f.angle, "angle"))
         + group(t("Neutral plane"), dbox("nplane", t("Plane"), this.refLabel(f.plane)) + chk("flip", f.flip, t("Reverse direction"))
           + `<p class="pm-help muted">${esc(t("The faces keep their size where they cross this plane and taper away from it."))}</p>`)
         + group(t("Faces to draft"), dbox("faces", t("Faces"), t("{n} face|{n} faces", { n: f.faces.length }))
           + (f.faces.length ? `<button class="btn small" data-k="clearFaces">${esc(t("Clear faces"))}</button>` : "")
-          + `<p class="pm-help muted">${esc(m.focus === "nplane" || !f.plane ? t("Click a plane or a flat face in the view or the tree.") : t("Click the faces to draft; click a face again to remove it."))}</p>`);
+          + `<p class="pm-help muted pm-ask">${esc(m.focus === "nplane" || !f.plane ? t("Click a plane or a flat face in the view or the tree.") : t("Click the faces to draft; click a face again to remove it."))}</p>`);
     }
     if (f.type === "dome") {
       title = t("Dome");
@@ -10544,7 +10613,7 @@ export class ModelController {
           + chk("elliptical", f.elliptical, t("Elliptical dome")))
         + group(t("Faces to dome"), `<p class="pm-count">${esc(t("{n} face|{n} faces", { n: f.faces.length }))}</p>`
           + (f.faces.length ? `<button class="btn small" data-k="clearFaces">${esc(t("Clear faces"))}</button>` : "")
-          + `<p class="pm-help muted">${esc(t("Click flat faces to dome; click a face again to remove it. A round face gets a spherical cap, or an elliptical one."))}</p>`);
+          + `<p class="pm-help muted pm-ask">${esc(t("Click flat faces to dome; click a face again to remove it. A round face gets a spherical cap, or an elliptical one."))}</p>`);
     }
     if (f.type === "wrap") {
       title = t("Wrap");
@@ -10572,7 +10641,7 @@ export class ModelController {
         const toSel = `<label class="pm-field"><span>${esc(t("Target curve"))}</span><select data-k="dto">${o("", t("None"))}${curves.map(h => o(`${h.type === "helix" ? "h" : "c"}:${h.id}`, featureLabel(h.name))).join("")}${sketches.map(s => o(`s:${s.id}`, featureLabel(s.name))).join("")}</select></label>`;
         body = group(t("Deform type"), kindSel)
           + group(t("Curves"), fbox("dfrom", t("Edges to move"), t("{n} edge|{n} edges", { n: f.from?.length ?? 0 })) + toSel + chk("flip", f.flip, t("Reverse curve direction"))
-            + `<p class="pm-help muted">${esc(t("Click the body's edges to move, then pick the curve they should lie on: a sketch, a 3D curve or a helix."))}</p>`)
+            + `<p class="pm-help muted pm-ask">${esc(t("Click the body's edges to move, then pick the curve they should lie on: a sketch, a 3D curve or a helix."))}</p>`)
           + group(t("Parameters"), numField("radius", t("Radius"), f.radius, "length"))
           + holdGroup
           + `<p class="pm-help muted">${esc(t("The edges move onto the curve; the body around them follows smoothly and stops moving at the radius."))}</p>`;
@@ -10596,7 +10665,7 @@ export class ModelController {
         } else pointGroup = group(t("Point"), `<p class="pm-help muted" data-v="ffnone">${esc(f.face ? t("Click a point on the face to move it.") : t("Pick the face first."))}</p>`);
         body = group(t("Deform type"), kindSel)
           + group(t("Face to shape"), fbox("faces", t("Face"), f.face ? this.refLabel({ face: f.face }) : t("None"))
-            + `<p class="pm-help muted">${esc(t("Click the face to shape; its control points appear on it."))}</p>`)
+            + `<p class="pm-help muted pm-ask">${esc(t("Click the face to shape; its control points appear on it."))}</p>`)
           + group(t("Control points"), nsel("ffnu", t("Points across"), nu) + nsel("ffnv", t("Points along"), nv) + edgeSel
             + `<p class="pm-count" data-v="ffmoved">${esc(t("{n} point moved|{n} points moved", { n: moved }))}</p>`
             + `<button class="btn small" data-ffa="reset"${moved ? "" : " disabled"}>${esc(t("Reset all points"))}</button>`)
@@ -10605,13 +10674,13 @@ export class ModelController {
       } else if (kind === "push") {
         body = group(t("Deform type"), kindSel)
           + group(t("Bodies"), fbox("faces", t("Face pushed into"), f.face ? this.refLabel({ face: f.face }) : t("None")) + fbox("dtool", t("Tool body"), f.tool ? this.refLabel({ face: f.tool }) : t("None"))
-            + `<p class="pm-help muted">${esc(t("Click a face of the body to change, then a face of the body that pushes into it."))}</p>`)
+            + `<p class="pm-help muted pm-ask">${esc(t("Click a face of the body to change, then a face of the body that pushes into it."))}</p>`)
           + group(t("Parameters"), numField("clearance", t("Clearance"), f.clearance ?? { v: 0 }, "length") + numField("radius", t("Radius"), f.radius, "length") + dirSel + chk("flip", f.flip, t("Reverse direction")) + chk("keep", f.keep, t("Keep the tool body")))
           + `<p class="pm-help muted">${esc(t("The target body is pushed aside so the tool fits with the clearance; the body around it follows smoothly up to the radius."))}</p>`;
       } else {
         body = group(t("Deform type"), kindSel)
           + group(t("Point to push"), fbox("faces", t("Face"), f.face ? this.refLabel({ face: f.face }) : t("None"))
-            + `<p class="pm-help muted">${esc(m.focus === "faces" || !f.face ? t("Click the point on the model to push.") : t("Click the Face box, then another point, to move the push."))}</p>`)
+            + `<p class="pm-help muted pm-ask">${esc(m.focus === "faces" || !f.face ? t("Click the point on the model to push.") : t("Click the Face box, then another point, to move the push."))}</p>`)
           + group(t("Parameters"), numField("distance", t("Distance"), f.distance, "length") + numField("radius", t("Radius"), f.radius, "length") + dirSel + chk("flip", f.flip, t("Reverse direction")))
           + holdGroup
           + `<p class="pm-help muted">${esc(t("The point moves by the distance; the body around it follows smoothly and stops moving at the radius. Drag the arrow to change the distance."))}</p>`;
@@ -10629,7 +10698,7 @@ export class ModelController {
       body = dfSel + (f.type === "moveface" ? group(t("Parameters"), mvSel + mvParams) : "")
         + group(f.type === "delface" ? t("Faces to delete") : t("Faces to move"), `<p class="pm-count">${esc(t("{n} face|{n} faces", { n: f.faces.length }))}</p>`
           + (f.faces.length ? `<button class="btn small" data-k="clearFaces">${esc(t("Clear faces"))}</button>` : "")
-          + `<p class="pm-help muted">${esc(f.type === "delface" ? (f.mode === "delete" ? t("Click the faces to remove; the rest of the solid becomes an open surface body.") : t("Click the faces to remove; the faces around them grow to close the gap."))
+          + `<p class="pm-help muted pm-ask">${esc(f.type === "delface" ? (f.mode === "delete" ? t("Click the faces to remove; the rest of the solid becomes an open surface body.") : t("Click the faces to remove; the faces around them grow to close the gap."))
             : mvMode === "rotate" ? (m.focus === "axis" ? t("Click the edge to turn about: an edge of the face, or a reference axis in the tree.") : t("Click flat faces to turn them about the axis; the faces around them follow."))
             : mvMode === "translate" ? t("Click flat faces to move them; only the part of the move along each face's normal changes it.")
             : t("Click flat faces to move them along their normals; out adds material, reversed removes it."))}</p>`);
@@ -10642,30 +10711,30 @@ export class ModelController {
       const whatSel = isCopy(f) ? `<label class="pm-field"><span>${esc(t("Copy"))}</span><select data-k="copyKind">${([["features", t("Features")], ["faces", t("Faces")], ["bodies", t("Bodies")]] as const).map(([v, l]) => `<option value="${v}"${what === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` : "";
       const picked = isCopy(f) ? (what === "faces" ? f.faces ?? [] : f.bodies ?? []) : [];
       const seedGroup = !isCopy(f) ? "" : what === "features" ? group(f.type === "mirror" ? t("Features to mirror") : t("Features to pattern"), whatSel + box("seeds", t("Features"), seeds)
-        + `<p class="pm-help muted">${esc(f.type === "mirror" ? t("Click faces of the features (or rows in the tree); none mirrors the whole body.") : t("Click faces of the features, or rows in the tree."))}</p>`
+        + `<p class="pm-help muted pm-ask">${esc(f.type === "mirror" ? t("Click faces of the features (or rows in the tree); none mirrors the whole body.") : t("Click faces of the features, or rows in the tree."))}</p>`
         + chk("geometry", !f.vary, t("Geometry pattern"))
         + `<p class="pm-help muted">${esc(t("Off: each instance is built again where it lands, so end conditions such as up to face hold there."))}</p>`)
         : group(what === "faces" ? t("Faces to copy") : t("Bodies to copy"), whatSel + `<p class="pm-count">${esc(what === "faces" ? t("{n} face|{n} faces", { n: picked.length }) : t("{n} body|{n} bodies", { n: picked.length }))}</p>`
           + (picked.length ? `<button class="btn small" data-k="clearCopy">${esc(what === "faces" ? t("Clear faces") : t("Clear bodies"))}</button>` : "")
           + (f.type === "mirror" && what === "bodies" ? chk("merge", f.merge, t("Merge solids")) : "")
-          + `<p class="pm-help muted">${esc(what === "faces" ? t("Click all the faces of a boss or a cut: the copies add or remove the same shape.") : t("Click a face of each body to copy; the copies become new bodies."))}</p>`);
+          + `<p class="pm-help muted pm-ask">${esc(what === "faces" ? t("Click all the faces of a boss or a cut: the copies add or remove the same shape.") : t("Click a face of each body to copy; the copies become new bodies."))}</p>`);
       const skipping = f.type === "lpattern" || f.type === "cpattern" || (f.type === "spattern" && (f.src === "curve" || f.src === "fill"));
       const skipN = skipping ? (f.skip ?? []).length : 0;
       const skip = skipping ? group(t("Instances to skip"), box("skip", t("Instances"), skipN ? t("{n} skipped", { n: skipN }) : t("None"))
-        + `<p class="pm-help muted">${esc(t("Click this box, then the dots in the view: a filled dot is an instance, a hollow one is skipped."))}</p>`
+        + `<p class="pm-help muted pm-ask">${esc(t("Click the dots in the view: a filled dot is an instance, a hollow one is skipped."))}</p>`
         + `<label class="pm-field"><span>${esc(t("Skip"))}</span><input type="text" data-k="skip" value="${esc((f.skip ?? []).join("; "))}" spellcheck="false" placeholder="${(f.type === "lpattern" && f.dir2) || (f.type === "spattern" && f.src === "fill") ? "1,1; -2,0" : "2; 3"}" /></label><p class="pm-help muted">${esc(f.type === "spattern" && f.src === "fill" ? t("Instance places as column,row around the seed (the seed is 0,0; left and down are negative), separated by semicolons.") : f.type === "lpattern" && f.dir2 ? t("Instance numbers as column,row from 0 (the seed is 0,0), separated by semicolons.") : f.type === "cpattern" && f.dir2 ? t("Instance numbers from 0 (the seed is 0), direction 2 as -1, -2…, separated by semicolons.") : t("Instance numbers from 0 (the seed is 0), separated by semicolons."))}</p>`) : "";
       if (f.type === "shell") {
         title = t("Shell");
         body = group(t("Parameters"), numField("thickness", t("Thickness"), f.thickness, "length") + chk("outward", f.outward, t("Shell outward")))
           + group(t("Faces to remove"), `<div class="pm-field"><span>${esc(t("Faces"))}</span><button class="pm-box${m.focus !== "mthick" ? " focus" : ""}" data-focus="faces" translate="no">${esc(f.faces.length ? t("{n} face|{n} faces", { n: f.faces.length }) : t("None"))}</button></div>`
             + (f.faces.length ? `<button class="btn small" data-k="clearFaces">${esc(t("Clear faces"))}</button>` : "")
-            + `<p class="pm-help muted">${esc(t("Click the faces to leave open; none makes a closed hollow body."))}</p>`)
+            + `<p class="pm-help muted pm-ask">${esc(t("Click the faces to leave open; none makes a closed hollow body."))}</p>`)
           + group(t("Multi-thickness settings"), `<div class="pm-field"><span>${esc(t("Faces"))}</span><button class="pm-box${m.focus === "mthick" ? " focus" : ""}" data-focus="mthick" translate="no">${esc(f.multi?.length ? t("{n} face|{n} faces", { n: f.multi.length }) : t("None"))}</button></div>`
             + `<ul class="pm-items" aria-label="${esc(t("Multi-thickness faces"))}">${(f.multi ?? []).map((x, i) => `<li><span>${esc(t("Face {n}", { n: i + 1 }))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-mt="${i}" value="${esc(trimNum(x.t * UNITS[unit].f, 6))}" aria-label="${esc(t("Thickness"))} ${esc(t("Face {n}", { n: i + 1 }))}" spellcheck="false" /><span class="muted">${unit}</span></span><button class="icon" data-rmt="${i}" title="${esc(t("Remove"))}" aria-label="${esc(t("Remove"))} ${esc(t("Face {n}", { n: i + 1 }))}">✕</button></li>`).join("")}</ul>`
-            + `<p class="pm-help muted">${esc(t("Click this box, then flat faces whose walls need their own thickness; type each one in the list."))}</p>`);
+            + `<p class="pm-help muted pm-ask">${esc(t("Click flat faces whose walls need their own thickness; type each one in the list."))}</p>`);
       } else if (f.type === "mirror") {
         title = t("Mirror");
-        body = group(t("Mirror face/plane"), box("mplane", t("Plane"), this.refLabel(f.plane)) + `<p class="pm-help muted">${esc(t("Click a plane or a flat face in the view or the tree."))}</p>`) + seedGroup;
+        body = group(t("Mirror face/plane"), box("mplane", t("Plane"), this.refLabel(f.plane)) + `<p class="pm-help muted pm-ask">${esc(t("Click a plane or a flat face in the view or the tree."))}</p>`) + seedGroup;
       } else if (f.type === "lpattern") {
         title = t("Linear pattern");
         // Spacing and instances, or Up to distance (the distance from the seed to the last instance), per direction.
@@ -10674,7 +10743,7 @@ export class ModelController {
         const refPart = (two: boolean) => {
           const ref = two ? f.upTo2 : f.upTo, off = (two ? f.upToOffset2 : f.upToOffset) ?? { v: 0 };
           return box(two ? "pref2" : "pref", t("Reference"), this.refLabel(ref)) + numField(two ? "upToOffset2" : "upToOffset", t("Offset distance"), off, "length")
-            + `<p class="pm-help muted">${esc(t("Click a plane or flat face across the direction: the last instance stops the offset short of it, measured from the seed's centre."))}</p>`;
+            + `<p class="pm-help muted pm-ask">${esc(t("Click a plane or flat face across the direction: the last instance stops the offset short of it, measured from the seed's centre."))}</p>`;
         };
         const mode1 = f.upTo || m.focus === "pref" ? "ref" : f.total ? "1" : "", mode2 = f.upTo2 || m.focus === "pref2" ? "ref" : f.total2 ? "1" : "";
         body = group(t("Direction 1"), box("dir", t("Direction"), this.lineLabel(f.dir)) + how("total", mode1) + (mode1 === "ref" ? refPart(false) : numField("spacing", f.total ? t("Distance") : t("Spacing"), f.spacing, "length")) + intField("count", t("Instances"), f.count) + chk("flip", f.flip, t("Reverse direction")))
@@ -10682,7 +10751,7 @@ export class ModelController {
             + (f.dir2 || m.focus === "dir2" ? box("dir2", t("Direction"), this.lineLabel(f.dir2)) + how("total2", mode2) + (mode2 === "ref" ? refPart(true) : numField("spacing2", f.total2 ? t("Distance") : t("Spacing"), f.spacing2 ?? { v: f.spacing.v }, "length")) + intField("count2", t("Instances"), f.count2 ?? 2) + chk("flip2", f.flip2, t("Reverse direction"))
               + chk("seedOnly", f.seedOnly, t("Pattern seed only")) : ""))
           + seedGroup + skip
-          + `<p class="pm-help muted">${esc(t("For a direction, click a straight edge, a flat face (its normal) or a reference axis in the tree."))}</p>`;
+          + `<p class="pm-help muted pm-ask">${esc(t("For a direction, click a straight edge, a flat face (its normal) or a reference axis in the tree."))}</p>`;
       } else if (f.type === "spattern") {
         title = f.src === "table" ? t("Table driven pattern") : f.src === "curve" ? t("Curve driven pattern") : f.src === "fill" ? t("Fill pattern") : t("Sketch driven pattern");
         if (f.src === "fill") {
@@ -10690,7 +10759,7 @@ export class ModelController {
           const stag = f.layout === "stagger";
           body = group(t("Fill boundary"), box("fregion", t("Face"), rf)
             + numField("margin", t("Margin"), f.margin ?? { v: 0 }, "length")
-            + `<p class="pm-help muted">${esc(t("Click the flat face to fill. Copies keep the margin clear of its edges and of holes already in it."))}</p>`)
+            + `<p class="pm-help muted pm-ask">${esc(t("Click the flat face to fill. Copies keep the margin clear of its edges and of holes already in it."))}</p>`)
             + group(t("Layout"), `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="layout">${([["square", t("Square")], ["stagger", t("Staggered")]] as const).map(([v, l]) => `<option value="${v}"${(f.layout ?? "square") === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
               + numField("spacing", t("Spacing"), f.spacing ?? { v: 10 }, "length")
               + (stag ? numField("stagger", t("Stagger angle"), f.stagger ?? { v: Math.PI / 3 }, "angle") : numField("spacing2", t("Row spacing"), f.spacing2 ?? f.spacing ?? { v: 10 }, "length"))
@@ -10705,7 +10774,7 @@ export class ModelController {
             + (f.equal ? "" : numField("spacing", t("Spacing"), f.spacing ?? { v: 10 }, "length"))
             + chk("flip", f.flip, t("Reverse direction"))
             + chk("align", f.align, t("Align to curve"))
-            + `<p class="pm-help muted">${esc(t("Pick a sketch, a helix or a 3D curve in the Features tree. Copies go along it from the point nearest the seed; Equal spacing spreads them over the whole curve, Align to curve turns each one with the curve."))}</p>`)
+            + `<p class="pm-help muted pm-ask">${esc(t("Pick a sketch, a helix or a 3D curve in the Features tree. Copies go along it from the point nearest the seed; Equal spacing spreads them over the whole curve, Align to curve turns each one with the curve."))}</p>`)
             + seedGroup + skip;
         } else if (f.src === "sketch") {
           const sk = sketches.find(x => x.id === f.sketch);
@@ -10714,7 +10783,7 @@ export class ModelController {
           body = group(t("Selections"), box("psketch", t("Reference sketch"), sk ? featureLabel(sk.name) : t("None"))
             + `<label class="pm-field"><span>${esc(t("Reference point"))}</span><select data-k="refPt"><option value="">${esc(t("Centroid"))}</option>${pts.map(q => `<option value="${q.id}"${f.refPt === q.id ? " selected" : ""}>${esc(`(${trimNum(q.x / u.mm, 3)}, ${trimNum(q.y / u.mm, 3)})`)}</option>`).join("")}</select></label>`
             + `<p class="pm-count">${esc(t("{n} point|{n} points", { n: pts.length }))}</p>`
-            + `<p class="pm-help muted">${esc(t("Pick a sketch in the Features tree: a copy goes to each of its points (not the ends of lines and arcs), moved from the seed's reference point."))}</p>`)
+            + `<p class="pm-help muted pm-ask">${esc(t("Pick a sketch in the Features tree: a copy goes to each of its points (not the ends of lines and arcs), moved from the seed's reference point."))}</p>`)
             + seedGroup;
         } else {
           const u = { mm: 1 / UNITS[this.doc.units.length].f, label: this.doc.units.length };
@@ -10734,7 +10803,7 @@ export class ModelController {
               + (f.sym ? "" : numField("angle2", t("Angle"), f.angle2 ?? f.angle, "angle") + intField("count2", t("Instances"), f.count2 ?? f.count) + chk("equal2", f.equal2 ?? f.equal, t("Equal spacing")))
               + `<p class="pm-help muted">${esc(t("Copies turned the other way about the same axis."))}</p>` : ""))
           + seedGroup + skip
-          + `<p class="pm-help muted">${esc(t("For the axis, click a round edge or face, a straight edge, or a reference axis in the tree."))}</p>`;
+          + `<p class="pm-help muted pm-ask">${esc(t("For the axis, click a round edge or face, a straight edge, or a reference axis in the tree."))}</p>`;
       }
     }
     if (f.type === "sketch3d") ({ title, body } = this.sk3Panel(f, group));
@@ -12207,7 +12276,7 @@ export class ModelController {
       : n.endOn ? t("{n} curves to copy, {m} seen end-on left out", { n: n.curves, m: n.endOn })
       : t("{n} curves to copy", { n: n.curves });
     pm.innerHTML = okHead(t("Convert entities"), { okKey: "pok", cancelKey: "pcancel" })
-      + `<p class="pm-help muted">${esc(t("Click faces, edges or curves of other sketches. A face gives all its edges. Click a pick again to drop it. The curves are copied onto the sketch plane: a face off it lights up where it is, with dashes where its curves land."))}</p>`
+      + `<p class="pm-help muted pm-ask">${esc(t("Click faces, edges or curves of other sketches. A face gives all its edges. Click a pick again to drop it. The curves are copied onto the sketch plane: a face off it lights up where it is, with dashes where its curves land."))}</p>`
       + `<fieldset class="pm-group"><legend>${esc(t("Entities to convert"))}</legend>`
       + (rows ? `<ul class="pm-convlist" translate="no">${rows}</ul>` : "")
       + `<p class="muted" data-v="convcount" role="status">${esc(count)}</p></fieldset>`
@@ -12976,7 +13045,7 @@ export class ModelController {
     const tb = (id: string, label: string, on: boolean) => `<button class="btn small${on ? " primary" : ""}" data-s3t="${id}" aria-pressed="${on}">${esc(label)}</button>`;
     const tools = `<div class="pm-rels">${tb("select", t("Select"), !s3.tool)}${tb("line", t("Line"), s3.tool === "line")}${tb("arc", t("Arc"), s3.tool === "arc")}${tb("spline", t("Spline"), s3.tool === "spline")}${tb("convert", t("Convert edges"), s3.tool === "convert")}${s3.anchor ? `<button class="btn small" data-s3a="end">${esc(t("End chain"))}</button>` : ""}</div>`
       + `<label class="pm-field"><span>${esc(t("Sketch plane"))}</span><select data-s3p translate="no">${(["XY", "YZ", "ZX"] as const).map(p => `<option value="${p}"${p === s3.plane ? " selected" : ""}>${p}</option>`).join("")}</select></label>`
-      + `<p class="pm-help muted">${esc(t("Click to place points; each click draws to the last one. Points land on model vertices, edges and faces and stay on them, else on the sketch plane through the last point. A line close to an axis snaps onto it (Ctrl draws it as it is). Tab turns the plane, Esc ends the chain. With Select, drag a point to move it. Convert edges turns clicked model edges into sketch lines, arcs and splines."))}</p>`;
+      + `<p class="pm-help muted pm-ask">${esc(t("Click to place points; each click draws to the last one. Points land on model vertices, edges and faces and stay on them, else on the sketch plane through the last point. A line close to an axis snaps onto it (Ctrl draws it as it is). Tab turns the plane, Esc ends the chain. With Select, drag a point to move it. Convert edges turns clicked model edges into sketch lines, arcs and splines."))}</p>`;
     const rows = f.pts.map((p, i) => `<tr${sel.has(p.id) ? ' class="on"' : ""}><th scope="row"><button class="link" data-s3sel="${p.id}" translate="no">P${i + 1}</button></th>${p.p.map((v, j) => `<td><input type="text" inputmode="decimal" class="pm-n" data-s3x="${i}:${j}" value="${trimNum(v * u, 4)}" aria-label="${"XYZ"[j]}${i + 1}" /></td>`).join("")}<td><input type="checkbox" data-s3f="${i}"${p.fixed ? " checked" : ""} title="${esc(t("Fixed"))}" aria-label="${esc(t("Fixed"))} P${i + 1}" /></td></tr>`).join("");
     const pts = f.pts.length ? `<table class="pm-pts"><thead><tr><th>#</th><th>X</th><th>Y</th><th>Z</th><th>${esc(t("Fixed"))}</th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="pm-help muted">${esc(t("None yet."))}</p>`;
     const L = (sg: Sketch3dFeature["segs"][number]) => { const a = f.pts.find(p => p.id === sg.pts[0])?.p, b = f.pts.find(p => p.id === sg.pts[sg.pts.length - 1])?.p; return a && b ? Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) : 0; };
@@ -13014,7 +13083,7 @@ export class ModelController {
     return { title: t("3D Sketch"), body: group(t("Tools"), tools)
       + group(t("Points"), pts)
       + group(t("Lines, arcs and splines"), segs || `<p class="pm-help muted">${esc(t("None yet."))}</p>`)
-      + group(t("Relations"), (s3.sel.length ? `<p class="pm-help" data-s3picked>${esc(t("Selected"))}: <span translate="no">${esc(s3.sel.map(entName).join(", "))}</span></p>` : "") + (add ? `<div class="pm-rels">${add}</div>` : `<p class="pm-help muted">${esc(t("Select a line, two lines, two points, a point and a line, or a spline and the segment it joins (in the view or above; Ctrl+click adds) to add relations and dimensions. Select one point to put it on a standard plane or give its distance from one; select a corner point to round it with a fillet."))}</p>`) + (rels ? `<ul class="pm-dims">${rels}</ul>` : ""))
+      + group(t("Relations"), (s3.sel.length ? `<p class="pm-help" data-s3picked>${esc(t("Selected"))}: <span translate="no">${esc(s3.sel.map(entName).join(", "))}</span></p>` : "") + (add ? `<div class="pm-rels">${add}</div>` : `<p class="pm-help muted pm-ask">${esc(t("Select a line, two lines, two points, a point and a line, or a spline and the segment it joins (in the view or above; Ctrl+click adds) to add relations and dimensions. Select one point to put it on a standard plane or give its distance from one; select a corner point to round it with a fillet."))}</p>`) + (rels ? `<ul class="pm-dims">${rels}</ul>` : ""))
       + group(t("Dimensions"), dims ? `<ul class="pm-dims">${dims}</ul>` : `<p class="pm-help muted">${esc(t("None yet."))}</p>`)
       + `<p class="pm-help" role="status" data-s3status>${esc(status)}</p>` };
   }
@@ -13122,7 +13191,7 @@ export class ModelController {
     if (f.kind === "composite") {
       const n = f.edges?.length ?? 0;
       return { title: t("Composite Curve"), body: group(t("Edges to join"), `<p class="pm-count">${esc(n ? t("{n} edge|{n} edges", { n }) : t("None"))}</p>` + (n ? `<button class="btn small" data-crv="clear">${esc(t("Clear edges"))}</button>` : ""))
-        + `<p class="pm-help muted">${esc(t("Click edges of the model, in any order: they must join end to end into one chain. Use the curve as a sweep path."))}</p>` };
+        + `<p class="pm-help muted pm-ask">${esc(t("Click edges of the model, in any order: they must join end to end into one chain. Use the curve as a sweep path."))}</p>` };
     }
     const chains = sketches.filter(s => !sketchPath(s).error || s.id === f.sketch);
     const nf = f.faces?.length ?? 0;
@@ -13172,7 +13241,7 @@ export class ModelController {
     const clear = list.length ? `<button class="btn small" data-k="clearFaces">${esc(t("Clear bodies"))}</button>` : "";
     const count = this.last?.props?.bodies;
     const status = count ? `<p class="pm-help muted">${esc(t("The part has {n} body|The part has {n} bodies", { n: count }))}</p>` : "";
-    const help = `<p class="pm-help muted">${esc(t("Click any face of a body to pick it; click it again to drop it."))}</p>`;
+    const help = `<p class="pm-help muted pm-ask">${esc(t("Click any face of a body to pick it; click it again to drop it."))}</p>`;
     if (f.type === "combine") {
       const o = (v: string, l: string) => `<option value="${v}"${f.op === v ? " selected" : ""}>${esc(l)}</option>`;
       return { title: t("Combine"), body: group(t("Operation type"), `<label class="pm-field"><span>${esc(t("Operation"))}</span><select data-k="op">${o("add", t("Add"))}${o("subtract", t("Subtract"))}${o("common", t("Common"))}</select></label>`)
@@ -13195,14 +13264,14 @@ export class ModelController {
         + `<p class="pm-help muted">${esc(t("Solids and surfaces cut each other into closed regions. Untick the regions to leave out; the rest replace the picked solids."))}</p>` + status };
     }
     if (f.type === "bsplit") {
-      return { title: t("Split"), body: group(t("Trim tool"), box("mplane", t("Plane"), this.refLabel(f.plane)) + `<p class="pm-help muted">${esc(t("Click a plane or a flat face in the view or the tree."))}</p>`)
+      return { title: t("Split"), body: group(t("Trim tool"), box("mplane", t("Plane"), this.refLabel(f.plane)) + `<p class="pm-help muted pm-ask">${esc(t("Click a plane or a flat face in the view or the tree."))}</p>`)
         + group(t("Target bodies"), box("bodies", t("Bodies"), f.bodies.length ? n(f.bodies.length) : t("All bodies it cuts")) + clear) + status };
     }
     if (f.type === "delbody") {
       return { title: t("Body-Delete/Keep"), body: group(t("Type"), chk("keep", f.keep, t("Keep these bodies (delete the rest)")))
         + group(t("Bodies"), box("bodies", t("Picked"), t("{n} picked", { n: f.bodies.length }))
           + (f.bodies.length ? `<button class="btn small" data-k="clearFaces">${esc(t("Clear"))}</button>` : ""))
-        + `<p class="pm-help muted">${esc(t("Click a face to pick its solid; click again to drop it."))}</p>` + status };
+        + `<p class="pm-help muted pm-ask">${esc(t("Click a face to pick its solid; click again to drop it."))}</p>` + status };
     }
     if (f.type === "scale") {
       const o = (v: string, l: string) => `<option value="${v}"${f.about === v ? " selected" : ""}>${esc(l)}</option>`;

@@ -2491,6 +2491,9 @@ function updateHint() {
     h.hidden = true;
     if (asm.active && asm.picking) { st.textContent = asm.pickHint(); return; }
     if (asm.active && asm.regioning) { st.textContent = asm.regionHint(); return; }
+    // An open command says what a click does; Smart measure's prompt would tell the wrong thing.
+    const ask = modeller.active && !$("#mc-pm").hidden && !$("#app").classList.contains("sketching") ? $("#mc-status").textContent ?? "" : sim.askHint();
+    if (ask || (modeller.active && !$("#mc-pm").hidden)) { st.textContent = ask; return; }
     // Drawing marks for the Assistant: the pen's own prompt, not Smart measure's.
     const pen = aiPanel?.drawing ? aiPanel.penHint() : "";
     if (pen) { st.innerHTML = `<b>${t("Draw on the model")}</b>: ${esc(pen)} · ${t("Esc to end")}`; return; }
@@ -3497,6 +3500,11 @@ const simAsmModel = () => {
   return asmSimModel.model;
 };
 window.addEventListener("sim-probing", () => updateHint());
+{
+  const seen = new MutationObserver(() => updateHint());
+  seen.observe($("#mc-pm"), { attributes: true, attributeFilter: ["hidden"] });
+  seen.observe($("#mc-status"), { childList: true, characterData: true, subtree: true });
+}
 window.addEventListener("ai-drawing", () => updateHint());
 const sim = new SimController({
   viewer,

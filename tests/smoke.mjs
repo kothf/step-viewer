@@ -21493,7 +21493,9 @@ try {
     await mp.waitForTimeout(300);
     const x3 = await sim();
     await mp.evaluate(() => { window.__sv.asm.isolate(null); window.__sv.asm.toggleExplode("x1"); });
-    await mp.waitForTimeout(900);
+    // the components run home over some frames, which a slow runner stretches past any fixed wait
+    await mp.waitForFunction(() => window.__sv.sim.state().pose.moved === 0, null, { timeout: 15000 }).catch(() => {});
+    await mp.waitForTimeout(300);
     const x4 = await sim();
     check(!x0.stale && x0.plotBox && x0.pose.moved === 0 && x1.pose.moved === 1 && x1.plotBox[5] - x0.plotBox[5] > 30 && x1.drawn === x0.drawn
       && x2.pose.off === 1 && x2.drawn > 0 && x2.drawn < x0.drawn && Math.abs(x2.plotBox[5] - x0.plotBox[5]) < 0.5 && x3.pose.off === 1 && x3.drawn === x2.drawn
@@ -24883,6 +24885,34 @@ return res.maxDisplacement;`);
     const bar = await fp.evaluate(() => { const g = window.__sv.gerber, b = [...document.querySelectorAll("#g-cm .cm-pane button")].filter(x => x.offsetWidth); return { n: b.length, pics: b.every(x => x.querySelector("svg.i3") && x.textContent.trim()), fits: g.toScreen(0, 0)[0] > 0 && g.toScreen(30, 0)[0] < document.querySelector("#g-canvas").clientWidth }; });
     check(/\.mcaddrw/.test(head.name) && head.file && head.top === 46 && side === 0 && /Frame|\.mcadprt/.test(back) && !/mcaddrw/.test(back) && bar.n === 12 && bar.pics && bar.fits && !errs.length,
       `one frame 1.1046: the header names the drawing and folds its panel, Model brings the part's name back, a board has its command bar and fits (${JSON.stringify({ head, side, back, bar, errs })})`);
+    await ctx.close();
+  }
+
+  // ---------- bugs list 1.1047: one instruction, one reason after ✓, the right sketch, sketches under their feature ----------
+  if (inShard(1)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const bp = await ctx.newPage();
+    const errs = [];
+    bp.on("pageerror", e => errs.push(e.message));
+    await bp.goto(`${origin}/index.html?debug`);
+    await bp.waitForFunction(() => window.__sv);
+    await bp.evaluate(() => void window.__sv.modeller.newPart("Rules"));
+    await bp.waitForFunction(() => window.__sv.modeller.store, null, { timeout: 60000 });
+    await bp.evaluate(() => window.__sv.modeller.store.change("Block", d => d.features.push(
+      { id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, ents: [{ id: "a", t: "point", x: 0, y: 0 }, { id: "b", t: "point", x: 40, y: 0 }, { id: "c", t: "point", x: 40, y: 30 }, { id: "d", t: "point", x: 0, y: 30 }, { id: "l1", t: "line", a: "a", b: "b" }, { id: "l2", t: "line", a: "b", b: "c" }, { id: "l3", t: "line", a: "c", b: "d" }, { id: "l4", t: "line", a: "d", b: "a" }], rels: [], dims: [] },
+      { id: "e1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", depth: { v: 10 }, end: "blind" },
+      { id: "sc", type: "sketch", name: "Circle1", plane: { std: "XY" }, ents: [{ id: "c", t: "point", x: 10, y: 15 }, { id: "k", t: "circle", c: "c", r: 4 }], rels: [], dims: [] },
+      { id: "sp", type: "sketch", name: "Points1", plane: { std: "XY" }, ents: [{ id: "p1", t: "point", x: 25, y: 15 }], rels: [], dims: [] })));
+    await bp.waitForFunction(() => window.__sv.modeller.last?.faceNames.length === 6, null, { timeout: 60000 });
+    const look = () => bp.evaluate(() => { const vis = e => e.getClientRects().length > 0; return { step: [...document.querySelectorAll("#mc-pm .pm-step")].filter(vis).map(e => e.textContent).join("|"), err: [...document.querySelectorAll("#mc-pm .pm-err")].map(e => e.textContent).join("|"), toasts: document.querySelectorAll("#toasts .toast").length, sketch: window.__sv.modeller.mode.draft?.sketch, planes: window.__sv.modeller.planeMeshes.length, hint: document.querySelector("#st-hint").textContent }; });
+    const start = async (sel, id) => { await bp.evaluate(() => document.querySelectorAll("#toasts .toast").forEach(t => t.remove())); if (sel) await bp.click(`#mc-tree .ft-row[data-id="${sel}"]`); await bp.evaluate(id => window.__sv.modeller.command(id), id); await bp.waitForTimeout(700); };
+    await start("", "mirror"); const mi = await look(); await bp.click("#mc-pm .pm-ok"); await bp.waitForTimeout(400); const mi2 = await look(); await bp.click("#mc-pm .pm-cancel");
+    await start("", "extrude"); const ex = await look(); await bp.click("#mc-pm .pm-cancel");
+    await start("sp", "rib"); const rb = await look(); await bp.click("#mc-pm .pm-cancel");
+    await start("sc", "helix"); await bp.click("#mc-pm .pm-ok"); await bp.waitForTimeout(700);
+    const nest = await bp.evaluate(() => document.querySelector('#mc-tree .ft-row[data-id="sc"]').classList.contains("child"));
+    check(/plane/.test(mi.step) && mi.planes === 3 && mi.hint === mi.step && !mi.err && /plane/.test(mi2.err) && mi2.toasts === 0 && !/shows the result/.test(mi2.step) && ex.sketch === "sc" && !ex.err && rb.toasts === 1 && nest && !errs.length,
+      `bugs list 1.1047: Mirror asks for its plane once and says once what ✓ misses, Extrude passes over a sketch of points, Rib says a selected sketch does not fit, a helix holds its sketch (${JSON.stringify({ mi, mi2, ex, rb, nest, errs })})`);
     await ctx.close();
   }
 

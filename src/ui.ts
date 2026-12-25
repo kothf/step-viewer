@@ -547,3 +547,20 @@ export function focusPanel(pm: HTMLElement): void {
   }
   pm.focus({ preventScroll: true });
 }
+
+/**
+ * ✓ on a command panel that still lacks something: the panel says what, in red under its title, and stays open. A
+ * message at the corner fades and lies away from where the answer goes. The next pick redraws the panel without it.
+ */
+export function panelLack(pm: HTMLElement, text: string) {
+  pm.querySelector("[data-lack]")?.remove();
+  const p = document.createElement("p");
+  p.className = "pm-err";
+  p.dataset.lack = "";
+  p.setAttribute("role", "alert");
+  p.textContent = `⚠ ${text}`;
+  const top = pm.querySelector(".pm-top");
+  if (top) top.after(p); else pm.prepend(p);
+  p.scrollIntoView({ block: "nearest" });
+  pm.addEventListener("input", () => p.remove(), { once: true });
+}

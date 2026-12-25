@@ -223,7 +223,7 @@ export function weldPanel(f: WeldFeature, ctx: WeldCtx, focus: string | undefine
   const sel = (k: string, label: string, opts: [string, string][], cur: string) => `<label class="pm-field"><span>${esc(label)}</span><select data-k="${k}">${opts.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
   const box = (fo: string, label: string, value: string) => `<div class="pm-field"><span>${esc(label)}</span><button class="pm-box${focus === fo ? " focus" : ""}" data-focus="${fo}" translate="no">${esc(value)}</button></div>`;
   const faces = (n: number) => t("{n} face|{n} faces", { n });
-  const help = (s: string) => `<p class="pm-help muted">${esc(s)}</p>`;
+  const help = (s: string) => `<p class="pm-help muted">${esc(s)}</p>`, ask = (s: string) => `<p class="pm-help muted pm-ask">${esc(s)}</p>`;
   if (f.type === "member") {
     const paths = pathSketches(ctx);
     const cur = f.segs[0]?.sketch ?? "";
@@ -241,7 +241,7 @@ export function weldPanel(f: WeldFeature, ctx: WeldCtx, focus: string | undefine
     const locate = (gi: number) => {
       const fo = gi ? `wlocate:${gi}` : "wlocate";
       return `<button class="btn small${focus === fo ? " focus" : ""}" data-focus="${focus === fo ? "" : fo}" aria-pressed="${focus === fo}">${esc(t("Locate profile"))}</button>`
-        + (focus === fo ? help(t("Click a point of the profile in the view: it moves onto the path.")) : "");
+        + (focus === fo ? ask(t("Click a point of the profile in the view: it moves onto the path.")) : "");
     };
     const groupBoxes = groups.map((g, i) => group(t("Group {n}", { n: i + 2 }),
       `<p class="pm-count">${esc(g.ents.map(e => segLabel(sk!, e)).join(", "))}</p>`
@@ -289,14 +289,14 @@ export function weldPanel(f: WeldFeature, ctx: WeldCtx, focus: string | undefine
       body: group(t("Corner type"), sel("wkind", t("Trim to"), [["face", t("Face or plane")], ["body", t("Body")], ["mitre", t("End miter")], ["butt1", t("End butt 1")], ["butt2", t("End butt 2")]], f.kind))
         + group(t("Bodies to be trimmed"), box("wbodies", t("Bodies"), t("{n} body|{n} bodies", { n: f.bodies.length }))
           + (f.bodies.length ? `<button class="btn small" data-k="wclear" data-wlist="bodies">${esc(t("Clear selections"))}</button>` : "")
-          + help(t("Click faces of the members to trim or extend.")))
+          + ask(t("Click faces of the members to trim or extend.")))
         + group(t("Trimming boundary"), (f.kind === "face" ? sel("wplane", t("Plane"), planeOpts(ctx), planeKey(f)) : "")
           + (f.kind === "face" && f.plane ? "" : box("wbound", f.kind === "face" ? t("Face") : pair(f) ? t("Member") : t("Bodies"), !f.boundary ? t("None") : f.kind === "body" ? t("{n} body|{n} bodies", { n: 1 + (f.more?.length ?? 0) }) : t("Picked")))
           + (f.kind === "body" ? help(t("Click more bodies to trim against several: each member end stops at the nearest one. Click a picked body again to take it out.")) : "")
           + (f.kind === "body" ? sel("wplanar", t("Trim with"), [["", t("Body trim")], ["1", t("Planar trim")]], f.planar ? "1" : "") : "")
           + chk("allowExt", !f.noExtend, t("Allow extension"))
           + chk("wGap", (f.gap?.v ?? 0) > 0, t("Weld gap")) + ((f.gap?.v ?? 0) > 0 ? numField("gap", t("Gap"), f.gap!, "length") : "")
-          + help(f.kind === "face" ? t("Click a flat face, or choose a plane: members are cut at that plane, or lengthened up to it.") : f.kind === "mitre" ? t("Click a face of the other member: both are lengthened to where their axes meet and cut on the plane halving the corner.") : f.kind === "butt1" ? t("Click a face of the other member: the first member stops at its side, the other runs on to the first one's far side.") : f.kind === "butt2" ? t("Click a face of the other member: it stops at the first member's side, the first runs on to its far side.") : t("Click any face of the body the members stop at."))),
+          + ask(f.kind === "face" ? t("Click a flat face, or choose a plane: members are cut at that plane, or lengthened up to it.") : f.kind === "mitre" ? t("Click a face of the other member: both are lengthened to where their axes meet and cut on the plane halving the corner.") : f.kind === "butt1" ? t("Click a face of the other member: the first member stops at its side, the other runs on to the first one's far side.") : f.kind === "butt2" ? t("Click a face of the other member: it stops at the first member's side, the first runs on to its far side.") : t("Click any face of the body the members stop at."))),
     };
   }
   if (f.type === "endcap") {
@@ -306,7 +306,7 @@ export function weldPanel(f: WeldFeature, ctx: WeldCtx, focus: string | undefine
         + (f.faces.length ? `<button class="btn small" data-k="wclear" data-wlist="faces">${esc(t("Clear faces"))}</button>` : "")
         + numField("thickness", t("Thickness"), f.thickness, "length")
         + sel("wCapDir", t("Thickness direction"), [["out", t("Outward")], ["in", t("Inward")], ["internal", t("Internal")]], capDir(f))
-        + help(t("Click the flat end faces of members. Drag the arrow to change the thickness.")))
+        + ask(t("Click the flat end faces of members. Drag the arrow to change the thickness.")))
         + group(t("Offset"), chk("wInset", f.inset.v > 0, capDir(f) === "internal" ? t("Clearance to the tube") : t("Inset from the edges"))
           + (f.inset.v > 0 && capDir(f) !== "internal" ? chk("wRatio", !!f.ratio, t("Use thickness ratio")) : "")
           + (f.inset.v > 0 && f.ratio && capDir(f) !== "internal"
@@ -322,7 +322,7 @@ export function weldPanel(f: WeldFeature, ctx: WeldCtx, focus: string | undefine
     return {
       title: t("Gusset"),
       body: group(t("Supporting faces"), box("wf1", t("Face 1"), f.face1 ? t("Picked") : t("None")) + box("wf2", t("Face 2"), f.face2 ? t("Picked") : t("None"))
-        + help(t("Click two flat faces that meet at a corner, such as a beam and a post.")))
+        + ask(t("Click two flat faces that meet at a corner, such as a beam and a post.")))
         + group(t("Profile"), sel("wshape", t("Shape"), [["tri", t("Triangular")], ["poly", t("Polygonal")]], f.shape)
           + numField("d1", t("Length along face 1"), f.d1, "length") + numField("d2", t("Length along face 2"), f.d2, "length")
           + (f.shape === "poly" ? numField("d3", t("End width"), f.d3 ?? { v: 10 }, "length")
@@ -352,7 +352,7 @@ export function weldPanel(f: WeldFeature, ctx: WeldCtx, focus: string | undefine
           + chk("wStagger", !!f.inter.stagger, t("Staggered")) + help(t("Welds of this length every pitch, centre to centre, from the start of each run of edges. Staggered starts every other run half a pitch on.")) : ""))
       + group(t("Face set 1"), box("wf1", t("Faces"), faces(f.faces1.length)) + (f.faces1.length ? `<button class="btn small" data-k="wclear" data-wlist="faces1">${esc(t("Clear faces"))}</button>` : ""))
       + group(t("Face set 2"), box("wf2", t("Faces"), faces(f.faces2.length)) + (f.faces2.length ? `<button class="btn small" data-k="wclear" data-wlist="faces2">${esc(t("Clear faces"))}</button>` : "")
-        + help(t("Click flat or cylindrical faces: the bead runs along the straight and round edges where set 1 meets set 2. With tangent propagation it follows on round corners."))),
+        + ask(t("Click flat or cylindrical faces: the bead runs along the straight and round edges where set 1 meets set 2. With tangent propagation it follows on round corners."))),
   };
 }
 

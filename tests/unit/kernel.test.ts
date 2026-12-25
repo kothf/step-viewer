@@ -143,6 +143,20 @@ test("revolve with the axis through the profile: each side turned, the axis is c
   close(m.props(sr.sheets as never).area, 2 * Math.PI * 5 * 5 * Math.SQRT2, 1e-4);
 });
 
+test("revolves in parts made today: an axis through the profile, two directions, mid plane (runner RA7)", async () => {
+  const m = new Modeller(await occ()), today = (f: Feature[]) => ({ ...doc(f), naming: 4 }) as PartDoc;
+  const c = circle("c", 0, 0, 10, { std: "XY" }), ball = (4 / 3) * Math.PI * 1000;
+  const a: SketchFeature = { id: "a", type: "sketch", name: "a", plane: { std: "XY" }, rels: [], dims: [], ents: [
+    { id: "a0", t: "point", x: 0, y: 0 }, { id: "a1", t: "point", x: -7, y: 7 }, { id: "al", t: "line", a: "a0", b: "a1" }] };
+  const rev = (more: object) => ({ id: "f1", type: "revolve", name: "R", sketch: "c", op: "boss", axis: "", axisRef: { sk: { sketch: "a", ent: "al" } }, angle: { v: Math.PI * 2 }, ...more }) as Feature;
+  close(run(m, today([c, a, rev({})])).props!.volume, ball, 1e-4);
+  const t = circle("t", 30, 0, 5, { std: "XY" }), ring = 2 * Math.PI * 30 * Math.PI * 25;
+  for (const more of [{ angle2: { v: Math.PI / 2 } }, { mid: true }]) {
+    const r = run(m, today([t, rev({ sketch: "t", axisRef: { std: "Y" }, angle: { v: Math.PI / 2 }, ...more })]));
+    close(r.props!.volume, ring * ("mid" in more ? 1 / 4 : 1 / 2), 1e-4);
+  }
+});
+
 test("revolve about a profile line on the axis; holes on a revolved web go into the material (exam bugs 15, 18)", async () => {
   const m = new Modeller(await occ());
   // A closed profile whose bottom line lies on the axis (sketch x on world X): Ø20 x 10 then Ø12 x 10.
