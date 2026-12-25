@@ -24835,6 +24835,56 @@ return res.maxDisplacement;`);
     await ctx.close();
   }
 
+  // ---------- one frame 1.1046: folding groups, the header over a drawing, the board's command bar, sheets on a phone ----------
+  if (inShard(6)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const fp = await ctx.newPage();
+    const errs = [];
+    fp.on("pageerror", e => errs.push(e.message));
+    await fp.goto(`${origin}/index.html?debug`);
+    await fp.waitForFunction(() => window.__sv);
+    await fp.evaluate(() => void window.__sv.modeller.newPart("Frame"));
+    await fp.waitForFunction(() => window.__sv.modeller.store, null, { timeout: 60000 });
+    await fp.evaluate(() => window.__sv.modeller.store.change("Block", d => d.features.push(
+      { id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, ents: [{ id: "a", t: "point", x: 0, y: 0 }, { id: "b", t: "point", x: 40, y: 0 }, { id: "c", t: "point", x: 40, y: 30 }, { id: "d", t: "point", x: 0, y: 30 }, { id: "l1", t: "line", a: "a", b: "b" }, { id: "l2", t: "line", a: "b", b: "c" }, { id: "l3", t: "line", a: "c", b: "d" }, { id: "l4", t: "line", a: "d", b: "a" }], rels: [], dims: [] },
+      { id: "e1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", depth: { v: 10 }, end: "blind" })));
+    await fp.waitForFunction(() => window.__sv.modeller.last?.faceNames.length === 6, null, { timeout: 60000 });
+    await fp.click("#cm-t-features");
+    await fp.click('#mc-tools [data-c="fillet"]');
+    const folded = () => fp.$$eval("#mc-pm .pm-group", g => g.filter(x => x.classList.contains("folded")).map(x => x.querySelector("legend").textContent));
+    await fp.click('#mc-pm .pm-fold:has-text("Setback parameters")');
+    await fp.selectOption('#mc-pm select[data-k="fprofile"]', "conic");
+    await fp.waitForTimeout(400);
+    const f1 = await folded();
+    await fp.click("#mc-pm .pm-cancel");
+    // On a phone: no open panel, a command brings its own up and takes it away, Properties slides up from the bottom bar.
+    await fp.setViewportSize({ width: 390, height: 844 });
+    await fp.waitForTimeout(400);
+    const open = () => fp.evaluate(() => ["#tree-panel", "#right"].filter(x => document.querySelector(x).offsetHeight > 0).join());
+    const ph = { start: await open(), wide: await fp.evaluate(() => document.documentElement.scrollWidth - innerWidth) };
+    await fp.click('#mc-tools [data-c="fillet"]'); await fp.waitForSelector("#mc-pm .pm-ok"); await fp.waitForTimeout(200); ph.cmd = await open();
+    await fp.click("#mc-pm .pm-cancel"); await fp.waitForTimeout(200); ph.after = await open();
+    await fp.click('#m-nav [data-msheet="right"]'); await fp.waitForTimeout(200); ph.props = await open();
+    await fp.click('#m-nav [data-msheet=""]');
+    await fp.click("#cm-tabs button.on"); ph.tabs = await fp.$$eval("#cm-tabs button", b => b.filter(x => x.offsetHeight).length); await fp.keyboard.press("Escape");
+    check(f1.join() === "Setback parameters" && ph.wide <= 0 && ph.start === "" && ph.cmd === "#tree-panel" && ph.after === "" && ph.props === "#right" && ph.tabs >= 6,
+      `one frame 1.1046: a group folds and stays folded; on a phone panels are sheets, a command brings its own, the tab name opens the tabs (${JSON.stringify({ f1, ph })})`);
+    await fp.setViewportSize({ width: 1440, height: 900 });
+    await fp.click("#new-more"); await fp.click("#new-drawing");
+    await fp.waitForFunction(() => window.__sv.drw.loaded(), null, { timeout: 120000 });
+    const head = await fp.evaluate(() => ({ name: document.querySelector("#doc-name").textContent, file: document.elementFromPoint(...(r => [r.x + r.width / 2, r.y + r.height / 2])(document.querySelector("#file-btn").getBoundingClientRect()))?.closest("#file-btn") != null, top: Math.round(document.querySelector("#drw").getBoundingClientRect().top) }));
+    await fp.click("#nav-toggle"); const side = await fp.$eval("#drw .drw-side", e => e.offsetWidth); await fp.click("#nav-toggle");
+    await fp.click('#drw [data-a="back"]'); await fp.waitForFunction(() => !document.querySelector("#app").classList.contains("drawing"));
+    const back = await fp.$eval("#doc-name", e => e.textContent);
+    const pcb = resolve("tests/fixtures/pcb");
+    await fp.setInputFiles("#file-input", readdirSync(pcb).map(f => join(pcb, f)));
+    await fp.waitForSelector("#app.gerber", { timeout: 30000 }); await fp.waitForTimeout(500);
+    const bar = await fp.evaluate(() => { const g = window.__sv.gerber, b = [...document.querySelectorAll("#g-cm .cm-pane button")].filter(x => x.offsetWidth); return { n: b.length, pics: b.every(x => x.querySelector("svg.i3") && x.textContent.trim()), fits: g.toScreen(0, 0)[0] > 0 && g.toScreen(30, 0)[0] < document.querySelector("#g-canvas").clientWidth }; });
+    check(/\.mcaddrw/.test(head.name) && head.file && head.top === 46 && side === 0 && /Frame|\.mcadprt/.test(back) && !/mcaddrw/.test(back) && bar.n === 12 && bar.pics && bar.fits && !errs.length,
+      `one frame 1.1046: the header names the drawing and folds its panel, Model brings the part's name back, a board has its command bar and fits (${JSON.stringify({ head, side, back, bar, errs })})`);
+    await ctx.close();
+  }
+
   // ---------- insert open documents: a STEP file, a part and an assembly open in other tabs go into an assembly ----------
   if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

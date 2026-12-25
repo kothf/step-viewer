@@ -8,6 +8,7 @@ const lay = () => pg.evaluate(() => {
   const small = [...document.querySelectorAll("#cm button, #m-nav button, .topbar button")].filter(b => { const c = b.getBoundingClientRect(); return c.width && c.height && (c.width < 24 || c.height < 24); }).map(b => b.id || b.dataset.c || b.className);
   return { top: r(".topbar"), cm: r("#cm"), vp: r("#viewport"), left: r("#tree-panel"), right: r("#right"), nav: r("#m-nav"), hud: r("#hud"), cube: r("#navcube"), wide: document.documentElement.scrollWidth - innerWidth, small };
 });
+const CUBE = [new URL("../../node_modules/occt-import-js/test/testfiles/cax-if/as1-oc-214.stp", import.meta.url).pathname];
 const over = (a, b) => a && b && a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b;
 for (const [n, w, h] of [["tablet", 820, 1180], ["phone", 390, 844]]) {
   await pg.setViewportSize({ width: w, height: h }); await pg.waitForTimeout(700);
@@ -32,4 +33,8 @@ await pg.click("#file-btn"); await pg.click('#file-menu [data-f="new-drawing"]')
 const d0 = await pg.evaluate(() => ({ side: document.querySelector("#drw .drw-side").offsetHeight, wide: document.documentElement.scrollWidth - innerWidth, paper: document.querySelector("#drw .drw-paper").getBoundingClientRect().width }));
 await pg.click("#nav-toggle"); await pg.waitForTimeout(400); const d1 = await pg.$eval("#drw .drw-side", e => e.offsetHeight);
 check("SS-5", d0.side === 0 && d0.wide <= 0 && d0.paper > 250 && d1 > 200, "a drawing shows its sheet first on a phone, its panel slides up from the header's button", { d0, d1 }, await snap(pg, "phone-drawing"));
+await pg.click('#drw [data-a="back"]'); await pg.waitForTimeout(500);
+await pg.setInputFiles("#file-input", CUBE); await pg.waitForTimeout(3000);
+const s6 = await lay();
+check("SS-6", s6.wide <= 0 && s6.hud && !(await pg.isVisible(".topbar #display-mode")), "an opened model file has the view bar over the model, not cut off in the header", s6, await snap(pg, "phone-step"));
 await finish(browser, pg);

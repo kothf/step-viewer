@@ -3947,8 +3947,8 @@ const sessionViews = new Map<string, NamedView[]>();
   const moved = ([["#views", "views"], ["#projection", "more"], ["#display-mode", "style"]] as const).map(([sel, k]) => { const el = $(sel), mark = document.createComment(sel); el.before(mark); return { el, mark, to: pops.get(k)!.querySelector<HTMLElement>(".hud-slot") ?? pops.get(k)! }; });
   const sync = () => {
     const app = $("#app"), modelled = app.classList.contains("model") || app.classList.contains("asm");
-    // The desktop app has no header row (desktopRow below), so there an opened STEP file uses this bar as well.
-    const on = (modelled || (isDesktop() && $("#empty").hidden)) && !app.classList.contains("gerber");
+    // The desktop app has no header row (desktopRow below) and a phone has no room in it, so there an opened STEP file uses this bar as well.
+    const on = (modelled || ((isDesktop() || innerWidth <= 900) && $("#empty").hidden)) && !app.classList.contains("gerber");
     if (on === !hud.hidden) return;
     hud.hidden = !on;
     if (!on) open(null);
@@ -3968,7 +3968,7 @@ const sessionViews = new Map<string, NamedView[]>();
     const left = Math.max(8, Math.min((vp.width - w) / 2, limit - vp.left - 8 - w));
     hud.style.left = `${Math.round(left)}px`;
   };
-  new ResizeObserver(place).observe($("#viewport"));
+  new ResizeObserver(() => { sync(); place(); }).observe($("#viewport"));
   new ResizeObserver(place).observe(hud);
   for (const id of ["#mc-confirm", "#asm-confirm"]) new MutationObserver(place).observe($(id), { attributes: true, attributeFilter: ["hidden", "class"] });
   new MutationObserver(sync).observe($("#app"), { attributes: true, attributeFilter: ["class"] });

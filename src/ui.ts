@@ -353,7 +353,7 @@ export function initPanels(app: HTMLElement, drawingSide?: () => boolean) {
   const key = (side: "left" | "right") => `sv:panel:${side}:${breakpoint()}`;
   const narrow = () => innerWidth <= 900;
   // The start page has no model to list or inspect: both panels stay away until something asks for one.
-  const atHome = () => app.classList.contains("home"), homeOpen = new Set<string>();
+  const atHome = () => app.classList.contains("home"), homeOpen = new Set<string>(), carried = new Set<string>();
   // Phones and small tablets, 3D view: one panel at a time, a sheet that slides up over the bottom bar (`#m-nav`).
   let sheet3d: "" | "left" | "right" = "";
   const small3d = () => narrow() && !app.classList.contains("gerber");
@@ -390,8 +390,8 @@ export function initPanels(app: HTMLElement, drawingSide?: () => boolean) {
     setSheet3d(k === "left" ? "left" : "right");
   });
   // A command's panel lives in the left sheet: it comes up with the command and goes with it.
+  const pms = ["#mc-pm", "#sim-pm", "#asm-pm"].map(x => $(x));
   {
-    const pms = ["#mc-pm", "#sim-pm", "#asm-pm"].map(x => $(x));
     let was = false, before = "" as "" | "left" | "right";
     const seen = new MutationObserver(() => {
       const now = pms.some(p => !p.hidden);
@@ -455,6 +455,7 @@ export function initPanels(app: HTMLElement, drawingSide?: () => boolean) {
     bp = breakpoint();
     wasNarrow = narrow();
     if (bp !== "mobile" && app.dataset.sheet) setSheet("");
+    if (small3d()) sheet3d = pms.some(p => !p.hidden) ? "left" : "";
     apply();
   });
   // The PCB mode switch changes the tablet default.
@@ -462,9 +463,15 @@ export function initPanels(app: HTMLElement, drawingSide?: () => boolean) {
   new MutationObserver(() => {
     if (atHome() !== wasHome) {
       wasHome = atHome();
-      // what was opened beside the start page (the vault, the Assistant, the tutorial) stays open beside the model
-      if (!wasHome && !app.classList.contains("gerber")) for (const side of homeOpen) storage.set(key(side as "left" | "right"), "open");
-      homeOpen.clear(); apply();
+      // what was opened beside the start page (the vault, the Assistant, the tutorial) stays open beside the model, and
+      // is there again when the model goes (a discarded first try of the Assistant leads back here)
+      if (!wasHome) { carried.clear(); if (!app.classList.contains("gerber")) for (const side of homeOpen) { carried.add(side); storage.set(key(side as "left" | "right"), "open"); } }
+      const back = wasHome ? [...carried].filter(x => storage.get(key(x as "left" | "right")) !== "closed") : [];
+      // the page changes as a whole: the panels do not slide in with it
+      app.style.transition = "none";
+      requestAnimationFrame(() => requestAnimationFrame(() => { app.style.transition = ""; }));
+      homeOpen.clear(); for (const x of back) homeOpen.add(x);
+      apply();
     }
     const pcb = app.classList.contains("gerber");
     if (pcb !== wasPcb) { wasPcb = pcb; if (!pcb && app.dataset.sheet) setSheet(""); apply(); }

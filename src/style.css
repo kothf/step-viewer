@@ -653,6 +653,7 @@ dialog td:first-child { font-family: var(--mono); font-size: var(--fs-caption); 
 @media (max-width: 639px) {
   /* New, Vault and Settings are in the File menu */
   #app:not(.gerber) .topbar :is(#new-part, #new-more, #vault-btn, #settings-btn, #theme) { display: none; }
+  #st-coord { display: none; }
   #cm .cm-quick [data-c="filter"], #cm .cm-quick [data-c="filter"] + .mc-sep { display: none; }
 }
 .readout .cp { cursor: copy; font-weight: inherit; border-radius: var(--r-s); }
