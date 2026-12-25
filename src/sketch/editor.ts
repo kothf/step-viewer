@@ -5966,8 +5966,8 @@ function intersect(a: V2, b: V2, c: V2, d: V2): V2 | null {
 }
 
 export function trimNum(v: number, places: number) {
-  const s = v.toFixed(places);
-  return s.includes(".") ? s.replace(/\.?0+$/, "") : s;
+  const s = v.toFixed(places), r = s.includes(".") ? s.replace(/\.?0+$/, "") : s;
+  return r === "-0" ? "0" : r;
 }
 
 function circumcentre(a: V2, b: V2, c: V2): V2 | null {

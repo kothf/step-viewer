@@ -187,7 +187,7 @@ const skPts = await pg.evaluate(() => window.__sv.model.editor()?.sk.ents.filter
 check("E1-place", S.mode === "sketch" && skPts === 1, "Hole: a click on the top face opens its position sketch with the Point tool; a click places a hole", { mode: S.mode, skPts });
 const imgE1 = await snap(pg, "hole-placed");
 const holeMode = S.mode;
-if (S.mode === "sketch") { await ok(); await pg.waitForTimeout(500); }
+if (S.mode === "sketch") { await pg.click('#mc-pm [data-hsk="type"]'); await idle(pg); await pg.waitForTimeout(500); }
 S = await st();
 const dia = S.draft?.diameter?.v;
 await ok();
@@ -435,8 +435,7 @@ await clickAt(pg, await P(0, 0, 20));
 await idle(pg);
 await clickAt(pg, await P(0, 0, 20));
 await idle(pg);
-if ((await st()).mode === "sketch") { await ok(); }
-await pg.click('#mc-pm [data-htab="type"]').catch(() => {});
+if ((await st()).mode === "sketch") await pg.click('#mc-pm [data-hsk="type"]');
 await idle(pg);
 await pg.selectOption('#mc-pm select[data-k="kind"]', "cbore").catch(e => console.log("kind", e.message));
 await idle(pg);
@@ -471,7 +470,6 @@ await cmd(pg, "Hole");
 await pg.waitForTimeout(500);
 await clickAt(pg, await P(-35, 0, 20)); await idle(pg);
 await clickAt(pg, await P(-35, 0, 20)); await idle(pg);
-if ((await st()).mode === "sketch") await ok();
 await ok();
 await blank();
 const hId = (await pg.evaluate(() => window.__sv.model.store.doc.features.at(-1).id));
@@ -573,7 +571,6 @@ await cmd(pg, "Hole");
 await pg.waitForTimeout(500);
 await clickAt(pg, await P(30, 0, 10)); await idle(pg);
 await clickAt(pg, await P(30, 0, 10)); await idle(pg);
-if ((await st()).mode === "sketch") await ok();
 await ok();
 await blank();
 const vOne = vDisc - (await st()).v;

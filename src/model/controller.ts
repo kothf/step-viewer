@@ -31,7 +31,7 @@ import type { EdgeInfo, FaceInfo, PartData } from "../topology";
 import { pickFacts, NO_PICK, type Pick } from "../ai/pick";
 import { edgeLoop, sameEdges, tangentChain } from "./chain";
 import { DocStore, dependants, featureRefs, moved, newPart, nextName, orderProblem, parents, setSuppressed, uid } from "./doc";
-import { hasHolePoints, syncHole, syncHoleSketches } from "./holePos";
+import { hasHolePoints, holeSketchPoints, syncHole, syncHoleSketches } from "./holePos";
 import { canCopy, copyClip, pasteClip, type Clip } from "./paste";
 import { activate, addConfig, applyConfigTable, configTable, nextConfigName, removeConfig, renameConfig } from "./configs";
 import { download } from "../tools/exporters";
@@ -2417,6 +2417,12 @@ export class ModelController {
       // A sketch with points selected first places the holes (Hole command on existing sketch points).
       const psk = this.selected ? this.store!.feature(this.selected) : undefined;
       if (psk?.type === "sketch" && hasHolePoints(psk)) { h.sketch = psk.id; syncHole(d, h); }
+      else if (psk?.type === "sketch") toast(t("{name} has no points for holes. Pick a face, or add points to the sketch.", { name: featureLabel(psk.name) }), "warn");
+      else if (!h.plane) {
+        // A sketch of points drawn just before, used by nothing yet: made for this hole, as Extrude takes the last profile.
+        const last = d.features.slice(0, d.rollback ?? d.features.length).at(-1);
+        if (last?.type === "sketch" && !last.suppressed && hasHolePoints(last) && last.ents.every(e => e.t === "point" || e.cons)) { h.sketch = last.id; syncHole(d, h); }
+      }
       draft = h;
     } else if (type === "thread") {
       if (!this.last?.data) { toast(t("There is no body yet."), true); return; }
@@ -2684,9 +2690,17 @@ export class ModelController {
       if (m.editor.sk.editBlock) m.editor.finishEditBlock();
       const sk = this.store!.feature(m.id);
       const park = this.holeParked?.sketch === m.id ? this.holeParked : null;
+      // Positions are part of the Hole command: ✓ finishes the hole itself. With no point yet it says so and stays.
+      if (park && !hasHolePoints(sk) && !park.draft.spots?.length) { this.holeMissed = true; this.renderPanel(); return; }
       this.exitMode(true);
       if (sk) this.store!.collapse(this.sketchMark, m.isNew ? `Add ${sk.name}` : `Edit ${sk.name}`);
-      if (park) { this.resumeHole(park); return; }
+      if (park) {
+        const st = this.last?.statuses.find(x => x.id === park.draft.id);
+        this.resumeHole(park);
+        // A hole the preview shows failing stays open with the reason, as any other feature does.
+        if (!st || st.ok) this.ok(repeat);
+        return;
+      }
       this.renderBar();
       void this.rebuild();
       // Extrude/Cut/Revolve started with no sketch to use: the new sketch goes straight into it, as in other CAD apps.
@@ -2922,8 +2936,8 @@ export class ModelController {
     if (m.kind === "sketch" || m.kind === "plane") this.afterSketch = null;
     if (m.kind === "sketch") {
       const changed = this.sketchChanged(m);
-      if (changed && !(await confirmModal(t("Discard the changes made to this sketch?"), t("Discard"), t("Exit sketch")))) return;
       const park = this.holeParked?.sketch === m.id ? this.holeParked : null;
+      if (changed && !(await confirmModal(t(park ? "Discard this hole and its positions?" : "Discard the changes made to this sketch?"), t("Discard"), t(park ? "Discard the hole" : "Exit sketch")))) return;
       this.exitMode(false);
       if (changed) {
         const entry = JSON.parse(m.entry) as PartDoc;
@@ -2935,7 +2949,8 @@ export class ModelController {
         }
         else void this.rebuild();
       }
-      if (park) this.resumeHole(park);
+      // Positions are part of the Hole command: ✕ leaves the whole command.
+      if (park) { this.resumeHole(park); await this.cancel(); }
       return;
     }
     if (m.kind === "none") return;
@@ -3077,6 +3092,8 @@ export class ModelController {
    */
   private holeParked: { draft: HoleFeature; isNew: boolean; index: number; base: number; sketch: string; prev?: string } | null = null;
   /** The open hole command's first undo mark: ✓ folds the position sketch and the hole into one step, ✕ throws both away. */
+  /** ✓ was tried on the hole's positions with no point placed. */
+  private holeMissed = false;
   private holeCmd: { id: string; mark: number } | null = null;
   private holeSkTimer = 0;
   /** Folders collapsed in the tree (view state, not saved). */
@@ -6178,6 +6195,22 @@ export class ModelController {
     this.draftChanged();
   }
 
+  /** The sketch before feature `before`, shown in the view, that has a hole point within a few pixels of the pointer. */
+  private pointSketchAt(x: number, y: number, before: number): string | null {
+    const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect(), used = this.doc.features.filter(g => g.type === "sketch" && this.doc.features.some(f => absorbs(f, g.id))).map(g => g.id);
+    let best: string | null = null, near = 9;
+    for (const sk of this.doc.features.slice(0, before)) {
+      if (sk.type !== "sketch" || sk.suppressed || (sk.hidden ?? used.includes(sk.id))) continue;
+      const fr = this.frameOf(sk);
+      for (const p of holeSketchPoints(sk)) {
+        const s = new THREE.Vector3(fr.o[0] + p.x * fr.x[0] + p.y * fr.y[0], fr.o[1] + p.x * fr.x[1] + p.y * fr.y[1], fr.o[2] + p.x * fr.x[2] + p.y * fr.y[2]).project(v.camera);
+        const d = Math.hypot(r.left + ((s.x + 1) / 2) * r.width - x, r.top + ((1 - s.y) / 2) * r.height - y);
+        if (d < near) { near = d; best = sk.id; }
+      }
+    }
+    return best;
+  }
+
   /** Hole: the face first, then each click on it places a hole there (a click on a hole removes it). */
   private pickHole(e: PointerEvent, f: HoleFeature) {
     const m = this.mode;
@@ -6198,6 +6231,11 @@ export class ModelController {
       m.focus = "pts";
       this.draftChanged();
       return;
+    }
+    // A point of a sketch shown in the view: its points are the hole centres.
+    if (!f.sketch && !f.pts.length) {
+      const sk = this.pointSketchAt(e.clientX, e.clientY, m.index);
+      if (sk) { f.sketch = sk; syncHole(this.doc, f); m.focus = "pts"; this.draftChanged(); return; }
     }
     if ((m.focus === "hplane" && !f.sketch) || (!f.plane && !f.sketch)) {
       const r = this.pickRef(e);
@@ -6283,7 +6321,7 @@ export class ModelController {
     const len = (v: number) => trimNum(v * fu, Math.max(dec, 2)), ang = (v: number) => trimNum(v, 2);
     const s = holeSection(f), lines = holeCallout(f, len, ang, x => t(x), holeCount(f));
     return `<div class="pm-hpreview" data-hpreview>${s ? holeDiagram(s) : ""}<div class="pm-hcallout" translate="no" aria-label="${esc(t("Callout"))}">${lines.map(l => `<div>${esc(l)}</div>`).join("")}</div>`
-      + `<p class="pm-help muted">${esc(f.sketch ? t("The hole centres are the points of the position sketch: dimension and constrain them there. Click the face to add a point.") : f.plane ? t("Click on the face: the position sketch opens with the Point tool, so the holes can be dimensioned. Or pick a sketch with points in the tree.") : t("Or pick a sketch with points in the tree."))}</p></div>`;
+      + `</div>`;
   }
 
   /**
@@ -6344,12 +6382,12 @@ export class ModelController {
       const fr = mm.editor.frame, d: V3 = [at[0] - fr.o[0], at[1] - fr.o[1], at[2] - fr.o[2]];
       mm.editor.addPointAt([d[0] * fr.x[0] + d[1] * fr.x[1] + d[2] * fr.x[2], d[0] * fr.y[0] + d[1] * fr.y[1] + d[2] * fr.y[2]], ev);
     }
-    toast(t("Hole positions: place points, dimension them, then ✓ to go back to the hole."));
+    this.renderPanel();
     this.renderBar();
   }
 
   /** Back to the hole command after its position sketch: the hole takes the sketch's points (or what it had, when the sketch was thrown away). */
-  private resumeHole(p: NonNullable<ModelController["holeParked"]>) {
+  private resumeHole(p: NonNullable<ModelController["holeParked"]>, tab: "type" | "pos" = "pos") {
     const f = p.draft;
     let index = p.index;
     if (this.store?.feature(p.sketch)?.type === "sketch") f.sketch = p.sketch;
@@ -6357,9 +6395,20 @@ export class ModelController {
     if (!p.isNew) { const j = this.doc.features.findIndex(x => x.id === f.id); if (j >= 0) index = j; }
     if (f.sketch) syncHole(this.doc, f);
     this.mode = { kind: "feature", draft: f, index, isNew: p.isNew, focus: "pts" };
-    this.holeTab = "pos";
+    this.holeTab = tab;
+    this.holeTabOf = f;
     this.renderAll();
     void this.rebuild();
+  }
+
+  /** The Type tab while the positions are open: the points stay, and the hole's settings come back. */
+  private holeType() {
+    const m = this.mode;
+    if (m.kind !== "sketch" || this.holeParked?.sketch !== m.id) return;
+    const sk = this.store!.feature(m.id), park = this.holeParked;
+    this.exitMode(true);
+    if (sk) this.store!.collapse(this.sketchMark, m.isNew ? `Add ${sk.name}` : `Edit ${sk.name}`);
+    this.resumeHole(park, "type");
   }
 
   /** A first hole waiting for the hole's plane frame (it comes with the next rebuild). */
@@ -6852,7 +6901,7 @@ export class ModelController {
         ...(dir2Apart(d) && (d.end2 === "upto" || d.end2 === "offset") ? [{ focus: "upto2", label: t("Up to (direction 2)"), faces: pf(d.upTo2) }] : []),
         ...(dir2Apart(d) && d.end2 === "body" ? [{ focus: "upbody2", label: t("Body (direction 2)"), faces: d.upToBody2 ? [d.upToBody2] : [] }] : [])];
       case "revolve": return d.end === "upto" ? [{ focus: "upto", label: t("Up to"), faces: pf(d.upTo), sel: '.pm-box[data-k="focus-upto"]' }] : [];
-      case "hole": return [{ focus: "hplane", label: t("Face"), faces: pf(d.plane) },
+      case "hole": return [{ focus: "hplane", label: t("Face"), faces: holeCount(d) ? [] : pf(d.plane) },
         ...(d.end === "upto" || d.end === "offset" ? [{ focus: "hupto", label: t("Up to"), faces: pf(d.upTo) }] : [])];
       case "mirror": return [{ focus: "mplane", label: t("Plane"), faces: pf(d.plane) },
         ...(d.copy === "faces" ? [{ focus: "faces", label: t("Faces"), faces: d.faces ?? [] }] : [])];
@@ -7387,7 +7436,8 @@ export class ModelController {
     // Standard planes: always while picking a plane; otherwise unless hidden, fainter, and clickable (context bar).
     const colors = { XY: 0x2f6fed, XZ: 0x2f9e44, YZ: 0xe8590c };
     // A command that can take a plane keeps them in reach.
-    const wanted = m.kind === "sketch" ? false : m.kind === "feature" && !NO_PLANES.has(m.draft.type);
+    const placed = m.kind === "feature" && m.draft.type === "hole" && !!(m.draft.plane || m.draft.sketch) && m.focus !== "hplane" && m.focus !== "hupto";
+    const wanted = m.kind === "sketch" ? false : m.kind === "feature" && !NO_PLANES.has(m.draft.type) && !placed;
     // a result plot is read by its colours: planes stay off it unless they are being picked or are selected
     const plot = !std && !!this.simHook?.plotting();
     for (const k of ["XY", "XZ", "YZ"] as const) {
@@ -8455,6 +8505,14 @@ export class ModelController {
     });
   }
 
+  /** What to do now in the Hole command, one line under its title. */
+  private holeStep(f: HoleFeature) {
+    const psk = f.sketch ? this.store?.feature(f.sketch) : undefined, n = holeCount(f);
+    if (!f.plane && !psk) return t("Click the flat face for the holes, or a sketch with points.");
+    if (!n) return t("Click on the face where each hole goes.");
+    return psk ? t("{n} hole at the points of {name}. Click the face to add more.|{n} holes at the points of {name}. Click the face to add more.", { n, name: featureLabel(psk.name) }) : t("{n} hole. Click the face to add more.|{n} holes. Click the face to add more.", { n });
+  }
+
   /** What a command just opened still needs picked (the panel's step line), "" once it has it. */
   private asking = "";
 
@@ -8470,6 +8528,7 @@ export class ModelController {
         : m.kind === "feature" && m.draft.type === "shell" ? t(m.focus === "mthick" ? "Click walls that need their own thickness; click again to remove." : "Click the faces to leave open; click again to remove.")
         : m.kind === "feature" && m.draft.type === "sketch3d" ? $("#mc-status").textContent
         : m.kind === "feature" && m.draft.type === "delbody" ? t("Red bodies are deleted. Click a face to pick or drop one.")
+        : m.kind === "feature" && m.draft.type === "hole" && m.focus !== "hupto" ? this.holeStep(m.draft)
         : m.kind === "feature" ? m.isNew && !m.tried && this.asking || t("Set the values; the view shows the result.") : "";
       // The open panel says it under its title, so the view stays free; screen readers still hear it from here.
       const quiet = (m.kind === "plane" && !m.edit?.pickX) || (m.kind === "feature" && m.draft.type !== "sketch3d");
@@ -8738,8 +8797,14 @@ export class ModelController {
         if (g.length === 1) return btn(`sk:${id}`, l, ti, tool === id);
         return `<span class="mc-fly">${btn(`sk:${id}`, l, ti, tool === id)}<button class="mc-caret" data-fly="${g[0]}" aria-haspopup="menu" title="${esc(t("More tools like this"))}" aria-label="${esc(t("More tools like this"))}: ${esc(l)}">▾</button></span>`;
       }).join("")}</div>`
-        + `<div class="mc-sep"></div><div class="mc-g">${btn("cons", t("Construction"), t("Construction geometry (Q): turns the selected curves into dashed construction lines or back; with nothing selected, the curves you draw next are construction lines"), m.editor.forCons)}${btn("skmirror", t("Mirror"), t("Mirror entities about a line; select them first or after"))}${btn("skdynmirror", t("Dynamic mirror"), t("Dynamic mirror: select a line, click, then draw; each new entity is mirrored about it"), !!m.editor.dynMirror)}${btn("skdxf", t("DXF"), t("Import a DXF drawing into the sketch"))}${btn("skpic", t("Sketch Picture"), t("Sketch picture: an image on the sketch plane to trace over"))}${btn("skblock", t("Make Block"), t("Make block: the selected entities become one block you can insert again, move, turn and scale"))}${btn("skinsblk", t("Insert Block"), t("Insert block: another copy of a block of this part, or one saved to a file"))}${btn("sksec", t("Section"), t("Section view at the sketch plane: hides the material in front of it"), this.skSection)}</div>`
-        + `<div class="mc-sep"></div><div class="mc-g">${btn("sklpat", t("Linear pattern"), t("Linear sketch pattern: select entities, then set count and spacing"))}${btn("skcpat", t("Circular pattern"), t("Circular sketch pattern: select entities (and a centre point), then set count and angle"))}${btn("skmove", t("Move"), t("Move or copy entities by a distance"))}${btn("skrot", t("Rotate"), t("Rotate entities about a point"))}${btn("skscale", t("Scale"), t("Scale entities about a point"))}${btn("skstretch", t("Stretch"), t("Stretch entities: select points or one end of a shape, then move them; lines ending there stretch"))}</div>`
+        + `<div class="mc-sep"></div><div class="mc-g">${btn("cons", t("Construction"), t("Construction geometry (Q): turns the selected curves into dashed construction lines or back; with nothing selected, the curves you draw next are construction lines"), m.editor.forCons)}`
+        // What changes or brings in curves: three named menus (the first two show the command used last).
+        + (["skmirror", "skmove"] as const).map(key => {
+          const on = key === "skmirror" && !!m.editor.dynMirror, cur = on ? "skdynmirror" : this.flyLast.get(key) ?? key, [l, ti] = this.skCmd(cur);
+          return `<span class="mc-fly">${btn(cur, l, ti, on)}<button class="mc-caret" data-fly="${key}" aria-haspopup="menu" title="${esc(t("More tools like this"))}" aria-label="${esc(t("More tools like this"))}: ${esc(l)}">▾</button></span>`;
+        }).join("")
+        + `<button class="mc-b" data-fly="skins" aria-haspopup="menu" title="${esc(t("Insert a drawing, a picture or a block into the sketch"))}"><span class="mc-i" aria-hidden="true">${ICON_SVG.skpic}</span><span class="mc-l">${esc(t("Insert"))} <span class="mc-v" aria-hidden="true">▾</span></span></button>`
+        + `${btn("sksec", ...this.skCmd("sksec"), this.skSection)}</div>`
         + `<div class="mc-sep"></div><div class="mc-g mc-keepg" role="group" aria-label="${esc(t("Features from this sketch"))}">${(["extrude", "cut", "revolve"] as const).map(id => { const [l, ti] = this.cmdInfo(id); return btn(id, l, ti); }).join("")}</div>`
         + `<div class="mc-sep"></div><div class="mc-g mc-keepg">${btn("exit", t("Exit sketch"), t("Exit sketch (Enter)"))}</div>`;
     } else {
@@ -8784,12 +8849,37 @@ export class ModelController {
         return;
       }
       if (mm.kind !== "sketch" || cmTab() !== "sketch") return;
+      if (SK_FLY[key]) {
+        const r = b.getBoundingClientRect();
+        this.showMenu(SK_FLY[key].map(id => [this.skCmd(id)[0], () => { if (key !== "skins") this.flyLast.set(key, id); this.command(id); this.renderBar(); }, ICON_SVG[id]] as [string, () => void, string]), r.left - 40, r.bottom + 4,
+          () => $("#mc-tools").querySelector<HTMLElement>(`[data-fly="${key}"]`)?.focus());
+        return;
+      }
       const g = ({ line: ["line", "cline", "mline", "spline", "sspline", "eqn"], rect: ["rect", "crect", "rect3", "crect3", "pgram", "polygon"], circle: ["circle", "circle3", "pcircle", "ellipse", "earc", "parabola", "conic"], arc: ["arc", "arc3", "tarc"], slot: ["slot", "cslot", "aslot", "aslot3"], trim: ["trim", "extend", "split", "jog", "segment"], fillet: ["fillet", "chamfer"], offset: ["offset", "convert", "intersect"], dim: ["dim", "hord", "vord"], point: ["point", "text"] } as Record<string, SkTool[]>)[key];
       const label: Record<string, string> = { point: t("Point"), text: t("Text"), line: t("Line"), cline: t("Centerline"), mline: t("Midpoint line"), spline: t("Spline"), sspline: t("Style spline"), rect: t("Corner rectangle"), crect: t("Centre rectangle"), rect3: t("3-point corner rectangle"), crect3: t("3-point centre rectangle"), pgram: t("Parallelogram"), polygon: t("Polygon"), circle: t("Circle"), circle3: t("3-point circle"), pcircle: t("Perimeter circle"), arc: t("Centre-point arc"), arc3: t("3-point arc"), tarc: t("Tangent arc"), slot: t("Straight slot"), cslot: t("Centerpoint straight slot"), aslot: t("Centerpoint arc slot"), aslot3: t("3-point arc slot"), ellipse: t("Ellipse"), earc: t("Partial ellipse"), parabola: t("Parabola"), conic: t("Conic"), eqn: t("Equation driven curve"), trim: t("Trim"), extend: t("Extend"), split: t("Split"), jog: t("Jog line"), segment: t("Segment"), fillet: t("Sketch fillet"), chamfer: t("Sketch chamfer"), offset: t("Offset entities"), convert: t("Convert entities"), intersect: t("Intersection curve"), dim: t("Smart dimension"), hord: t("Horizontal ordinate"), vord: t("Vertical ordinate") };
       const r = b.getBoundingClientRect();
       this.showMenu(g.map(id => [label[id], () => { this.flyLast.set(g[0], id); mm.editor.setTool(id); this.renderBar(); this.renderPanel(); }, ICON_SVG[`sk:${id}`]] as [string, () => void, string]), r.left - 40, r.bottom + 4,
         () => $("#mc-tools").querySelector<HTMLElement>(`[data-fly="${b.dataset.fly}"]`)?.focus());
     }));
+  }
+
+  /** A sketch command's name and tooltip. */
+  private skCmd(id: string): [string, string] {
+    switch (id) {
+      case "skmirror": return [t("Mirror"), t("Mirror entities about a line; select them first or after")];
+      case "skdynmirror": return [t("Dynamic mirror"), t("Dynamic mirror: select a line, click, then draw; each new entity is mirrored about it")];
+      case "sklpat": return [t("Linear pattern"), t("Linear sketch pattern: select entities, then set count and spacing")];
+      case "skcpat": return [t("Circular pattern"), t("Circular sketch pattern: select entities (and a centre point), then set count and angle")];
+      case "skmove": return [t("Move"), t("Move or copy entities by a distance")];
+      case "skrot": return [t("Rotate"), t("Rotate entities about a point")];
+      case "skscale": return [t("Scale"), t("Scale entities about a point")];
+      case "skstretch": return [t("Stretch"), t("Stretch entities: select points or one end of a shape, then move them; lines ending there stretch")];
+      case "skdxf": return [t("DXF"), t("Import a DXF drawing into the sketch")];
+      case "skpic": return [t("Sketch Picture"), t("Sketch picture: an image on the sketch plane to trace over")];
+      case "skblock": return [t("Make Block"), t("Make block: the selected entities become one block you can insert again, move, turn and scale")];
+      case "skinsblk": return [t("Insert Block"), t("Insert block: another copy of a block of this part, or one saved to a file")];
+      default: return [t("Section"), t("Section view at the sketch plane: hides the material in front of it")];
+    }
   }
 
   /** Last pointer position over the view (where the shortcut bar opens). */
@@ -9374,7 +9464,7 @@ export class ModelController {
     const end = d.rollback ?? d.features.length;
     // A sketch used by exactly one later feature is shown under it (absorbed, FR-HIS-008).
     const users = new Map<string, number[]>();
-    d.features.forEach((f, i) => { if (f.type === "extrude" || f.type === "revolve") users.set(f.sketch, [...(users.get(f.sketch) ?? []), i]); });
+    d.features.forEach((f, i) => { if (f.type === "extrude" || f.type === "revolve" || f.type === "hole") { if (f.sketch) users.set(f.sketch, [...(users.get(f.sketch) ?? []), i]); } });
     const absorbed = new Map<number, number>();
     d.features.forEach((f, i) => {
       const u = users.get(f.id);
@@ -10419,13 +10509,12 @@ export class ModelController {
       // Positions from a sketch (Hole command Positions): the points' coordinates show; they change in the sketch.
       const skList = psk && f.pts.length ? `<ul class="pm-items pm-hpts pm-hskpts" aria-label="${esc(t("Hole positions"))}">${f.pts.map((p, i) => `<li><span>${i + 1}</span>${ha.names.map((ax, j) => `<span class="pm-in"><span class="muted">${ax}</span><span data-hpv="${i}:${j}" translate="no">${esc(trimNum(ha.show(p)[j] * UNITS[unit].f, 4))}</span></span>`).join("")}</li>`).join("")}</ul>` : "";
       const posTab = group(t("Positions"), (psk ? hbox("hsketch", t("Position sketch"), featureLabel(psk.name)) : hbox("hplane", t("Face"), this.refLabel(f.plane))) + hbox("pts", t("Hole positions"), t("{n} hole|{n} holes", { n: holeCount(f) }))
-          + (f.plane || psk ? `<button class="btn small pm-hpos" data-k="hpos">${esc(psk ? t("Edit positions in the sketch") : t("Place and dimension positions"))}</button>` : "")
+          + (f.plane || psk ? `<button class="btn small pm-hpos" data-k="hpos">${esc(psk ? t("Edit positions") : t("Place holes"))}</button>` : "")
           + skList
           + (!psk && f.pts.length ? `<ul class="pm-items pm-hpts" aria-label="${esc(t("Hole positions"))}">${f.pts.map((p, i) => `<li><span>${i + 1}</span>${holeAxes(this.last?.frames[f.id]).names.map((ax, j) => `<span class="pm-in"><span class="muted">${ax}</span><input type="text" inputmode="decimal" data-hp="${i}:${j}" value="${esc(trimNum(holeAxes(this.last?.frames[f.id]).show(p)[j] * UNITS[unit].f, 6))}" aria-label="${esc(t("Hole {n}", { n: i + 1 }))} ${ax}" spellcheck="false" /></span>`).join("")}<button class="icon" data-rmh="${i}" title="${esc(t("Remove"))}" aria-label="${esc(t("Remove"))} ${esc(t("Hole {n}", { n: i + 1 }))}">✕</button></li>`).join("")}</ul>` : "")
           + (f.plane && !psk && f.pts.length ? `<button class="btn small" data-k="addPt">${esc(t("Add hole"))}</button> ` : "")
           + (f.spots?.length ? `<ul class="pm-items pm-hpts" aria-label="${esc(t("Holes on other faces"))}">${f.spots.map((sp, i) => `<li><span>${f.pts.length + i + 1}</span><span class="muted" translate="no">${esc(this.refLabel({ face: sp.face }))}</span><button class="icon" data-rms="${i}" title="${esc(t("Remove"))}" aria-label="${esc(t("Remove"))} ${esc(t("Hole {n}", { n: f.pts.length + i + 1 }))}">✕</button></li>`).join("")}</ul>` : "")
           + ((psk ? f.spots?.length : holeCount(f)) ? `<button class="btn small" data-k="clearPts">${esc(psk ? t("Clear holes on other faces") : t("Clear holes"))}</button>` : "")
-          + `<p class="pm-help muted">${esc(psk ? t("The hole centres are the points of the position sketch: dimension and constrain them there. Click the face to add a point.") : f.plane ? t("Click on the face: the position sketch opens with the Point tool, so the holes can be dimensioned. Or pick a sketch with points in the tree.") : t("Or pick a sketch with points in the tree."))}</p>`
           + (f.plane && "face" in f.plane ? `<p class="pm-help muted">${esc(t("Click another face, flat or curved, for a hole square to it there."))}</p>` : ""));
       const tabBtn = (k: "type" | "pos", label: string) => `<button type="button" role="tab" data-tab="${k}" data-htab="${k}" class="${tab === k ? "on" : ""}" aria-selected="${tab === k}" tabindex="${tab === k ? 0 : -1}">${esc(label)}</button>`;
       body = `<div class="tabs pm-htabs" role="tablist" aria-label="${esc(t("Hole"))}">${tabBtn("type", t("Type"))}${tabBtn("pos", holeCount(f) ? `${t("Positions")} (${holeCount(f)})` : t("Positions"))}</div>`
@@ -11799,7 +11888,16 @@ export class ModelController {
     const nSel = ed.selection.size;
     const plane = this.refLabel(sk.plane);
     this.syncSketchStatus();
-    pm.innerHTML = okHead(featureLabel(sk.name), { ok: t("Exit sketch (Enter)"), noTranslate: true })
+    // The hole's positions: the same Hole panel with its Positions tab, so ✓ finishes the hole and Type is one click away.
+    const hole = this.holeParked && this.mode.kind === "sketch" && this.holeParked.sketch === this.mode.id ? this.holeParked.draft : null;
+    const nHole = hole ? holeSketchPoints(this.store?.feature(this.holeParked!.sketch)).length + (hole.spots?.length ?? 0) : 0;
+    if (nHole) this.holeMissed = false;
+    const htab = (k: "type" | "pos", label: string) => `<button type="button" role="tab" data-tab="${k}" data-hsk="${k}" class="${k === "pos" ? "on" : ""}" aria-selected="${k === "pos"}" tabindex="${k === "pos" ? 0 : -1}">${esc(label)}</button>`;
+    pm.innerHTML = (hole ? okHead(t("Hole"), { ok: t("OK (Enter)") })
+        + (this.holeMissed ? `<p class="pm-err" role="alert">⚠ ${esc(t("Click on the face to place the holes."))}</p>`
+          : `<p class="pm-help muted pm-step">${esc(nHole ? t("Click to add holes. Drag the points or add dimensions to place them.") : t("Click on the face where each hole goes."))}</p>`)
+        + `<div class="tabs pm-htabs" role="tablist" aria-label="${esc(t("Hole"))}">${htab("type", t("Type"))}${htab("pos", nHole ? `${t("Positions")} (${nHole})` : t("Positions"))}</div>`
+      : okHead(featureLabel(sk.name), { ok: t("Exit sketch (Enter)"), noTranslate: true }))
       + `<p class="pm-help muted">${esc(t("Plane"))}: <span class="pm-skplane" translate="no">${esc(plane)}</span> · <b class="pm-def" data-state="${ed.empty ? "empty" : isOver(info) ? "over" : info.dof === 0 ? "full" : "under"}">${esc(def)}</b>${!isOver(info) && info.dof > 0 ? ` <button class="btn small" data-a="fulldef" title="${esc(t("Add horizontal/vertical relations and dimensions from the origin until nothing is free"))}">${esc(t("Fully define sketch"))}</button>` : ""}</p>`
       + `<details class="pm-colours"${this.legendOpen() ? " open" : ""}><summary>${esc(t("Colours"))}</summary><ul class="pm-legend"><li><i class="sw under"></i>${esc(t("Blue: under defined, can still move"))}</li><li><i class="sw full"></i><span class="on-light">${esc(t("Black: fully defined by dimensions and relations"))}</span><span class="on-dark">${esc(t("White: fully defined by dimensions and relations"))}</span></li><li><i class="sw over"></i>${esc(t("Red: over defined, relations or dimensions conflict"))}</li><li><i class="sw cons"></i>${esc(t("Dashed: construction geometry, not in profiles"))}</li><li><i class="sw hot"></i>${esc(t("Thick turquoise: under the cursor, what a click takes"))}</li><li><i class="sw sel"></i>${esc(t("Orange: selected"))}</li><li><i class="sw fill"></i>${esc(t("Light blue fill: a closed region a feature can use"))}</li><li><i class="sw open"></i>${esc(t("Orange dot: an open end, joined to nothing"))}</li></ul></details>`
       + `<div class="pm-sec"><h4>${esc(t("Selected"))}: ${nSel + picks.length}</h4>`
@@ -11829,7 +11927,7 @@ export class ModelController {
       + this.danglingBox(ed)
       + this.dimNameBox(ed)
       + this.assistant(ed)
-      + this.checkBox(ed)
+      + (hole ? "" : this.checkBox(ed))
       + `<div class="pm-sec"><h4>${esc(t("Relations"))}</h4>${this.relationList(ed)}</div>`
       + `<div class="pm-sec"><h4>${esc(t("Dimensions"))}</h4>${sk.dims.length ? `<label class="chk pm-chk"><input type="checkbox" data-a="shownames"${ed.showNames ? " checked" : ""} />${esc(t("Show dimension names"))}</label><ul class="pm-dims">${sk.dims.map(d => `<li><button class="link" data-dim="${d.id}" translate="no" title="${esc(`${d.name}@${sk.name}`)}">${esc(d.name)}</button> <span class="muted">${esc(d.val.expr ?? (d.t === "angle" ? `${trimNum((d.val.v * 180) / Math.PI, 3)}°` : `${trimNum(d.val.v * UNITS[units.current].f, 4)} ${units.current}`))}${d.driven ? ` (${esc(t("reference"))})` : ""}</span></li>`).join("")}</ul>` : `<p class="muted">${esc(t("None yet: use Dimension (D)."))}</p>`}</div>`;
     pm.querySelectorAll<HTMLElement>("[data-rel]").forEach(b => b.addEventListener("click", () => { ed.addRelation(b.dataset.rel as never); this.renderPanel(); }));
@@ -11837,6 +11935,8 @@ export class ModelController {
     pm.querySelector("[data-a=cons]")?.addEventListener("click", () => ed.toggleConstruction());
     pm.querySelector<HTMLInputElement>("[data-a=forcons]")?.addEventListener("change", e => ed.setForCons((e.target as HTMLInputElement).checked));
     pm.querySelector("[data-a=merge]")?.addEventListener("click", () => { ed.mergePoints(); this.renderPanel(); });
+    pm.querySelector("[data-hsk=type]")?.addEventListener("click", () => this.holeType());
+    pm.querySelector(".pm-htabs")?.addEventListener("keydown", e => { if (["ArrowLeft", "ArrowRight"].includes((e as KeyboardEvent).key)) { e.preventDefault(); this.holeType(); } });
     pm.querySelector<HTMLDetailsElement>(".pm-colours")?.addEventListener("toggle", e => { const open = (e.target as HTMLDetailsElement).open; if (open !== this.legendOpen()) this.keepLegend(open); });
     pm.querySelector("[data-a=fulldef]")?.addEventListener("click", () => { ed.fullyDefineUi(); this.renderPanel(); });
     pm.querySelector("[data-a=del]")?.addEventListener("click", () => { ed.deleteSelection(); this.renderPanel(); });
@@ -13354,6 +13454,10 @@ function setAxisValue(f: { axis: string; axisRef?: LineRef }, v: string) {
 /** Commands Ctrl+K leaves out while a sketch is open (the rest exit the sketch and start on it). */
 const FROM_SKETCH_SKIP = new Set(["sketch", "import", "save", "step", "filter", "undo", "redo", "smflat", "smdxf", "smdwg", "smprops"]);
 
+/** The sketch bar's menus of commands (the drawing tools have their own groups). */
+const SK_FLY: Record<string, string[]> = {
+  skmirror: ["skmirror", "skdynmirror", "sklpat", "skcpat"], skmove: ["skmove", "skrot", "skscale", "skstretch"], skins: ["skdxf", "skpic", "skblock", "skinsblk"],
+};
 const CM_FLY: Record<string, string[]> = {
   sweep: ["sweep", "loft", "boundary"],
   sweepcut: ["sweepcut", "loftcut", "boundarycut"],

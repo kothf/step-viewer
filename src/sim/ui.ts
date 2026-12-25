@@ -9,7 +9,7 @@ import { airBalance, type AirBalance } from "./airBalance";
 import * as THREE from "three";
 import { cmTab, onCmTab, selectCmTab } from "../commandBar";
 import fontUrl from "dejavu-fonts-ttf/ttf/DejaVuSans.ttf?url";
-import { lang, layerLabel, onLangChange, t, withLang } from "../i18n";
+import { tAs, lang, layerLabel, onLangChange, t, withLang } from "../i18n";
 import { pickMaterial } from "../materialPicker";
 import { cacheGet, cacheKey, cachePut } from "../buildCache";
 import { keyHash, packResults, stableJson, setResultsHub, unpackResults, type SavedStudy } from "./resultsFile";
@@ -286,6 +286,8 @@ const GIF_FRAMES = 24;
 const SUPPORT_COLOR = 0x2f9e44, LOAD_COLOR = 0xd6336c, REFINE_COLOR = 0x1c7ed6, WELD_COLOR = 0xf08c00, CONNECTOR_COLOR = 0x9c36b5, MASS_COLOR = 0x0c8599;
 /** A picked connection's patch: on its first component and on its second. */
 const PATCH_A = 0xf59f00, PATCH_B = 0x1c7ed6;
+/** Sections folded until someone opens them: rare options and the solver's accuracy. */
+const RARE_SECTIONS = ["structural:sim-print", "structural:sim-fat", "structural:sim-acc", "thermal:sim-acc", "flow:sim-acc"];
 const WELD_NOTE = "A weld joins two components along the picked edges. Set their connection to Sliding or Not joined, else the bonded faces carry the load and the weld almost nothing.";
 const CONNECTOR_NOTE = "A connector ties the faces of its two sides together, each side moving as a whole: rigidly, or through a spring.";
 const MASS_NOTE = "A mass is spread over its faces: it weighs under gravity and spinning, and lowers the natural frequencies.";
@@ -5888,6 +5890,35 @@ export class SimController {
     return t("None yet. Add one from the bar: {list}", { list: kinds.map(label).join(", ") });
   }
 
+  /**
+   * The strip of steps at the top of a study: each with a tick once it is done, the first one missing marked. A click on
+   * a step that is missing starts it; on one that is done, goes to its section.
+   */
+  private stepsHtml(st: Study): string {
+    const doc = this.host.doc();
+    if (!doc) return "";
+    type Step = { key: string; label: string; done: boolean; go: string; cmd?: string };
+    let steps: Step[], solved: boolean, ready: boolean;
+    if (st.kind === "flow") {
+      const s = this.flow.stepState(st);
+      steps = [{ key: "fluid", label: tAs("Fluid", "Fluid (flow)"), done: true, go: ".sim-fluid" }, s.tunnel ? { key: "wind", label: t("Wind"), done: s.ready, go: ".sim-wind" } : { key: "open", label: t("Openings"), done: s.ready, go: ".sim-openings" }];
+      solved = s.solved; ready = s.ready;
+    } else {
+      const m = this.matOf(doc), matOk = st.kind === "thermal" ? !!m && !!m.k : !!m && !!m.E && m.nu != null;
+      const LABEL: Record<string, [string, string]> = { mat: [t("Material"), ".sim-mat"], heat: [t("Heat"), ".sim-heat"], out: [t("Cooling"), ".sim-cool"], support: [t("Supports"), ".sim-sup"], load: [t("Loads"), ".sim-loads"] };
+      const todo = studyTodo(st, matOk, this.host.asm());
+      steps = todo.map(i => ({ key: i.key, label: LABEL[i.key][0], done: i.done, go: LABEL[i.key][1], cmd: i.cmd }));
+      ready = todo.every(i => i.done);
+      solved = st.kind === "topology" ? !!this.topo.freshOf(st) : !!this.res && !this.stale() && !this.running;
+    }
+    steps.push({ key: "solve", label: tAs("Solve", "Solve (step)"), done: solved, go: "", cmd: "solve" }, { key: "results", label: t("Results"), done: solved, go: ".sim-res" });
+    const cur = steps.find(s => !s.done)?.key;
+    return `<ol class="sim-steps" aria-label="${esc(t("Steps of the study"))}">${steps.map((s, i) => {
+      const off = (s.key === "results" && !solved) || (s.key === "solve" && !ready), state = s.done ? t("done") : s.key === cur ? t("next") : "";
+      return `<li class="${s.done ? "done" : s.key === cur ? "cur" : ""}"><button type="button" data-a="step" data-step="${s.key}" data-go="${s.go}"${s.cmd && (!s.done || s.key === "solve") ? ` data-c="${s.cmd}"` : ""}${s.key === cur ? ' aria-current="step"' : ""}${off ? " disabled" : ""}><span class="n" aria-hidden="true">${s.done ? "✓" : i + 1}</span><span>${esc(s.label)}</span>${state ? `<span class="sr-only">, ${esc(state)}</span>` : ""}</button></li>`;
+    }).join("")}</ol>`;
+  }
+
   /** What the open study still needs before it can be solved, each step a button that starts it. */
   private todoHtml(st: Study): string {
     const doc = this.host.doc();
@@ -5932,6 +5963,7 @@ export class SimController {
       + (this.renaming ? `<input type="text" data-k="sname" value="${esc(st.name)}" aria-label="${esc(t("Study name"))}" translate="no" />` : list.length > 1 ? `<select data-k="study" aria-label="${esc(t("Study"))}" translate="no">${list.map(s => `<option value="${s.id}"${s.id === st.id ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select>`
         : `<b translate="no">${esc(st.name)}</b>`)
       + (() => { const kind = st.kind === "flow" ? t(st.flow?.type === "tunnel" ? "Wind tunnel" : "Flow") : st.kind === "buckling" ? t("Buckling") : st.kind === "topology" ? t("Topology") : st.kind === "modal" ? t("Modal") : thermal ? t(st.settings.transient ? "Transient thermal" : "Thermal") : t("Static"), said = list.length < 2 && !this.renaming && st.name.toLowerCase().includes(kind.toLowerCase()); return `<span class="muted" data-v="kind"${said ? " hidden" : ""}>${esc(kind)}</span>`; })() + `<button class="sim-ib" data-a="renstudy" aria-pressed="${this.renaming}" title="${esc(t("Rename study"))}" aria-label="${esc(t("Rename study"))}">✎</button><button class="sim-ib" data-a="dupstudy" title="${esc(t("Duplicate study"))}" aria-label="${esc(t("Duplicate study"))}">⧉</button><button class="sim-ib" data-a="delstudy" title="${esc(t("Delete study"))}" aria-label="${esc(t("Delete study"))}">×</button></div>`;
+    html += this.stepsHtml(st);
     if (st.kind === "flow") { el.innerHTML = html + this.flow.treeHtml(st); this.foldSections(el, "flow"); this.flow.treeShown(); return; }
     if (this.host.asm() && thermal) html += this.compsHtml(st) + this.thermalLinksHtml(st);
     else if (this.host.asm()) html += this.compsHtml(st) + this.boltsHtml(st)
@@ -5944,7 +5976,7 @@ export class SimController {
       + (thermal || st.kind === "buckling" || st.kind === "topology" ? "" : this.printHtml(st, m));
     if (st.kind === "topology") {
       // topology: supports, loads and faces to keep, then the Lighten and Results sections of its own
-      html += `<div class="sim-sec"><h4>${esc(t("Supports"))}</h4><ul class="sim-list">${st.supports.map(s => row(s, false)).join("") || none(this.addFromBar([...TOPO_SUPPORTS]))}</ul></div>`
+      html += `<div class="sim-sec sim-sup"><h4>${esc(t("Supports"))}</h4><ul class="sim-list">${st.supports.map(s => row(s, false)).join("") || none(this.addFromBar([...TOPO_SUPPORTS]))}</ul></div>`
         + `<div class="sim-sec sim-loads"><h4>${esc(t("Loads"))}</h4><ul class="sim-list">${st.loads.map(l => row(l, true)).join("") || none(this.addFromBar([...TOPO_LOADS]))}</ul></div>`
         + `<div class="sim-sec sim-keep"><h4>${esc(t(KEEP_SOLID))}</h4><ul class="sim-list">${(st.refine ?? []).map(r => row(r, false)).join("") || none(t("Faces with a support or a load stay anyway. To keep others, such as mounting faces: Keep solid on the bar."))}</ul></div>`
         + this.topo.treeHtml(st);
@@ -5984,7 +6016,7 @@ export class SimController {
     }
     const modal = st.kind === "modal", buckling = st.kind === "buckling";
     const relief = !modal && !buckling && !!st.settings.relief;
-    if (!thermal) html += `<div class="sim-sec${relief ? " sim-relieved" : ""}"><h4>${esc(t("Supports"))}</h4><ul class="sim-list">${st.supports.map(s => row(s, false)).join("") || none(modal ? t("None: the part is free. Supports are optional here.") : relief ? t("None: the part is free.") : this.addFromBar(SUPPORTS.filter(k => !MORE.sup.includes(k))))}</ul>`
+    if (!thermal) html += `<div class="sim-sec sim-sup${relief ? " sim-relieved" : ""}"><h4>${esc(t("Supports"))}</h4><ul class="sim-list">${st.supports.map(s => row(s, false)).join("") || none(modal ? t("None: the part is free. Supports are optional here.") : relief ? t("None: the part is free.") : this.addFromBar(SUPPORTS.filter(k => !MORE.sup.includes(k))))}</ul>`
       + (modal || buckling ? "" : `<label class="chk sim-relief" title="${esc(t(RELIEF_NOTE))}"><input type="checkbox" data-k="relief"${relief ? " checked" : ""} />${esc(t("Inertia relief"))}</label>` + (relief ? `<p class="sim-note muted">${esc(t(RELIEF_NOTE))}</p>` : "")) + `</div>`;
     if (!thermal && st.connectors?.length) html += `<div class="sim-sec sim-conns"><h4>${esc(t("Connectors"))}</h4><p class="sim-note muted">${esc(t(CONNECTOR_NOTE))}</p><ul class="sim-list">${st.connectors.map(c => row(c, false)).join("")}</ul></div>`;
     if (!thermal && st.masses?.length) html += `<div class="sim-sec sim-masses"><h4>${esc(t("Masses"))}</h4><p class="sim-note muted">${esc(t(MASS_NOTE))}</p><ul class="sim-list">${st.masses.map(c => row(c, false)).join("")}</ul></div>`;
@@ -6035,7 +6067,8 @@ export class SimController {
 
   /** The study's sections folded by the user, by analysis and section (localStorage `mc:simFold`). */
   private folded(): Set<string> {
-    try { const v = JSON.parse(localStorage.getItem("mc:simFold") ?? "[]"); return new Set(Array.isArray(v) ? v.filter(x => typeof x === "string") : []); } catch { return new Set(); }
+    // Rarely needed sections start folded; from the first section folded or opened by hand on, the list is the user's.
+    try { const v = JSON.parse(localStorage.getItem("mc:simFold") ?? JSON.stringify(RARE_SECTIONS)); return new Set(Array.isArray(v) ? v.filter(x => typeof x === "string") : []); } catch { return new Set(); }
   }
   /** Turns each section's heading into a fold button (aria-expanded) over a body; a section holding a problem, an out-of-date result or the item being edited stays open. */
   private foldSections(el: HTMLElement, analysis: Analysis) {
@@ -6051,7 +6084,9 @@ export class SimController {
       while (h.nextSibling) body.appendChild(h.nextSibling);
       sec.appendChild(body);
       const keep = !!body.querySelector(".sim-prob, .sim-row.bad, .sim-row.cur, .sim-warn");
-      const open = keep || !shut.has(key);
+      // a rare option that is on is not hidden by the first folding
+      const used = localStorage.getItem("mc:simFold") === null && !!body.querySelector('[data-k="print"]:checked, [data-k="fat"]:checked, .sim-refs');
+      const open = keep || used || !shut.has(key);
       const rows = body.querySelectorAll(":scope > .sim-list > .sim-row").length;
       const btn = document.createElement("button");
       btn.type = "button"; btn.className = "sim-fold"; btn.dataset.a = "fold"; btn.dataset.sec = key;
@@ -6884,6 +6919,13 @@ export class SimController {
       if (this.topo.treeClick(a)) return;
     }
     if (a === "back") { if (st) this.setMode(analysisOf(st.kind)); }
+    else if (a === "step" && st) {
+      const c = b.dataset.c, go = b.dataset.go;
+      if (c === "solve") { if (st.kind === "flow") this.flow.command("solve"); else void this.solve(); }
+      else if (c === "surround") { const s = $("#sim-tree").querySelector<HTMLElement>('[data-a="surround"]'); this.reveal(s); s?.scrollIntoView({ block: "center" }); s?.focus(); }
+      else if (c) this.command(c);
+      else if (go) { const s = $("#sim-tree").querySelector<HTMLElement>(`:scope > ${go}`); this.reveal(s?.querySelector(".sim-sec-b") ?? null); s?.scrollIntoView({ block: "start", behavior: "smooth" }); s?.querySelector<HTMLElement>(".sim-fold")?.focus({ preventScroll: true }); }
+    }
     else if (a === "todo" && st) {
       const c = b.dataset.c ?? "";
       if (c === "surround") this.host.change(t("Add surroundings"), d => { const s = d.studies?.find(x => x.id === st.id); if (s && !hasSurroundings(s)) addSurroundings(s, 0.9, t); });

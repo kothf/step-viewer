@@ -203,12 +203,12 @@ await row("CS-12", async () => {
   await tool("point");
   await clickAt(pg, await screenOf(pg, H));
   const s = await ed();
-  await pg.click("#mc-ok"); await pg.waitForTimeout(800); await idle(pg);
+  await pg.click('#mc-pm [data-hsk="type"]'); await pg.waitForTimeout(800); await idle(pg);
   const again = await pg.evaluate(() => window.__sv.modeller.mode.kind);
   await clickAt(pg, await screenOf(pg, [35, -35, -11])); await pg.waitForTimeout(1000); await idle(pg);
   const s2 = await ed();
   const img = await snap(pg, "hole-positions");
-  if (s2) { await pg.click("#mc-ok"); await pg.waitForTimeout(800); await idle(pg); }
+  if (s2) { await pg.click('#mc-pm [data-hsk="type"]'); await pg.waitForTimeout(800); await idle(pg); }
   await clickAt(pg, await screenOf(pg, L)); await pg.waitForTimeout(1000); await idle(pg);
   const s3 = await ed();
   if (s3) { await pg.click("#mc-ok"); await pg.waitForTimeout(800); await idle(pg); }

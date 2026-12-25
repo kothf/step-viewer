@@ -15,9 +15,6 @@ export async function makeFlange(pg) {
   await clickAt(pg, await screenOf(pg, [25, -15, 20]));
   await pg.waitForTimeout(400);
   await pg.click("#mc-ok");
-  await pg.waitForFunction(() => window.__sv.modeller.mode.kind === "feature", null, { timeout: 30000 });
-  await idle(pg);
-  await pg.click("#mc-ok");
   await pg.waitForFunction(() => window.__sv.modeller.mode.kind === "none", null, { timeout: 30000 });
   await idle(pg);
   await cmd(pg, "Sketch");

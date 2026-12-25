@@ -352,7 +352,10 @@ export const breakpoint = (): Breakpoint => (innerWidth >= 1280 ? "desktop" : in
 export function initPanels(app: HTMLElement) {
   const key = (side: "left" | "right") => `sv:panel:${side}:${breakpoint()}`;
   const narrow = () => innerWidth <= 900;
+  // The start page has no model to list or inspect: both panels stay away until something asks for one.
+  const atHome = () => app.classList.contains("home"), homeOpen = new Set<string>();
   const isOpen = (side: "left" | "right") => {
+    if (atHome()) return homeOpen.has(side);
     const pcb = app.classList.contains("gerber");
     // Narrow 3D layouts stack the panel under the view and have no button to fold it.
     if (!pcb && narrow()) return true;
@@ -371,6 +374,7 @@ export function initPanels(app: HTMLElement) {
   };
   const toggle = (side: "left" | "right") => {
     if (breakpoint() === "mobile" && app.classList.contains("gerber")) { setSheet(side === "left" ? "layers" : "tools"); return; }
+    if (atHome()) { if (!homeOpen.delete(side)) homeOpen.add(side); apply(); return; }
     if (narrow() && !app.classList.contains("gerber")) return;
     storage.set(key(side), isOpen(side) ? "closed" : "open");
     apply();
@@ -422,8 +426,9 @@ export function initPanels(app: HTMLElement) {
     apply();
   });
   // The PCB mode switch changes the tablet default.
-  let wasPcb = app.classList.contains("gerber");
+  let wasPcb = app.classList.contains("gerber"), wasHome = atHome();
   new MutationObserver(() => {
+    if (atHome() !== wasHome) { wasHome = atHome(); homeOpen.clear(); apply(); }
     const pcb = app.classList.contains("gerber");
     if (pcb !== wasPcb) { wasPcb = pcb; if (!pcb && app.dataset.sheet) setSheet(""); apply(); }
   }).observe(app, { attributes: true, attributeFilter: ["class"] });

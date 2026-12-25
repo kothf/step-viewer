@@ -1,7 +1,7 @@
 // 2D sketches by hand: every drawing tool, relations, dimensions and the editing tools (trim, extend, offset,
 // fillet, chamfer, mirror, patterns, move, convert, split, undo, discard). Test ids follow
 // /mnt/project-files/tests/extrude-sketch-surface-tests.md (S, D, T).
-import { open, snap, cmd, idle, screenOf, clickAt, dblAt, check, finish, skTool } from "./lib.mjs";
+import { open, snap, cmd, idle, screenOf, clickAt, dblAt, check, finish, skTool, skCmd } from "./lib.mjs";
 const { browser, pg } = await open("sketch2");
 const P = (x, y) => screenOf(pg, [x, y, 0]);
 const tool = t => skTool(pg, t);
@@ -407,7 +407,7 @@ await tool("select");
 b = await sk();
 await dblAt(pg, await P(0, 20));
 await clickAt(pg, await P(50, 0), { modifiers: ["Control"] });
-await pg.click('#mc-tools [data-c="skmirror"]').catch(() => {});
+await skCmd(pg, "skmirror").catch(() => {});
 await pg.waitForTimeout(400);
 s = await sk();
 {
