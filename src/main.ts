@@ -4,7 +4,7 @@ import "./keyLayout";
 import "./userConfig";
 import { isSnapOf } from "./undoSnap";
 import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from "./sim/resultsFile";
-import { icon, iconVars, type IconName } from "./icons";
+import { chev, icon, iconVars, type IconName } from "./icons";
 import { MI, iconSlot, menuIcon } from "./menuIcons";
 import { rgbOf } from "./colorPick";
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
@@ -79,6 +79,7 @@ import { gerberName } from "./thermal/copper";
 import { findMaterial, toRef, type MatRef } from "./tools/materials";
 import { BOARD_MATERIAL, DEFAULT_STACK, boardConductivity, boardPlan } from "./thermal/study";
 import { unzipLimited, zip as zipFiles } from "./model/zip";
+import { watchGroups } from "./foldGroups";
 import { bindTabs, busy, fitTabStrip, confirmModal, emptyState, initConfirmCorners, initModals, initPanels, storage, toast, trapFocus } from "./ui";
 import { lang, onLangChange, setLang, startI18n, t, withLang } from "./i18n";
 import { bindPluginBar, hasPlugins } from "./script/pluginBar";
@@ -620,6 +621,7 @@ const gerber = new GerberView($("#gerber"), {
 const panels = initPanels($("#app"));
 initModals();
 initConfirmCorners();
+for (const id of ["mc-pm", "sim-pm", "asm-pm"]) watchGroups($(`#${id}`));
 iconVars();
 // the desktop app opens files through a native dialog, so they keep their paths (Save goes back to them)
 const openPicker = () => {
@@ -2163,7 +2165,7 @@ function buildTree() {
     if (hasKids) row.setAttribute("aria-expanded", "true");
     row.tabIndex = depth === 0 ? 0 : -1;
     const sw = leafPart ? `<span class="swatch" aria-hidden="true" style="background:#${leafPart.baseColor.getHexString()}"></span>` : "";
-    row.innerHTML = `<span class="caret" aria-hidden="true">${hasKids ? "▾" : ""}</span><button class="eye" title="${esc(t("Show/hide"))}" aria-label="${esc(t("Show or hide {name}", { name: n.name }))}" tabindex="-1">${icon("show", 16)}</button>${sw}<span class="nm" translate="no" title="${esc(n.name)}">${esc(n.name)}</span><span class="cnt">${count > 1 ? count : ""}</span>`;
+    row.innerHTML = `<span class="caret" aria-hidden="true">${hasKids ? chev("down") : ""}</span><button class="eye" title="${esc(t("Show/hide"))}" aria-label="${esc(t("Show or hide {name}", { name: n.name }))}" tabindex="-1">${icon("show", 16)}</button>${sw}<span class="nm" translate="no" title="${esc(n.name)}">${esc(n.name)}</span><span class="cnt">${count > 1 ? count : ""}</span>`;
     el.appendChild(row);
     const kids = document.createElement("div");
     kids.className = "kids";
@@ -3822,7 +3824,7 @@ const sessionViews = new Map<string, NamedView[]>();
   // arrows did nothing at all; here they turn the view, as in other CAD apps (exam #78).
   hud.setAttribute("role", "group");
   hud.hidden = true;
-  const caret = `<span class="hud-v" aria-hidden="true">▾</span>`;
+  const caret = chev("down");
   const part = (k: string, pic: string, menu = false) => `<button type="button" data-hud="${k}"${menu ? ` aria-haspopup="true" aria-expanded="false" aria-controls="hud-${k}"` : ""}><span class="hud-i">${pic}</span><span class="hud-l"></span>${menu ? caret : ""}</button>`;
   hud.innerHTML = part("fit", icon("fit")) + part("views", icon("view"), true) + part("section", icon("section")) + part("style", "", true) + part("more", icon("show"), true);
   const btn = (k: string) => hud.querySelector<HTMLButtonElement>(`:scope > [data-hud="${k}"]`)!;

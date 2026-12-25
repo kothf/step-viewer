@@ -58,3 +58,6 @@ export function iconVars() {
   const url = (n: IconName) => `url("data:image/svg+xml,${encodeURIComponent(iconFile(n))}")`;
   for (const n of ["ok", "cancel"] as const) document.documentElement.style.setProperty(`--i3-${n}`, url(n));
 }
+
+/** The one arrow of the app: opens a menu (down) or shows whether a row or group is folded (right = folded). */
+export const chev = (d: "down" | "right" | "up"): string => `<i class="chev" data-d="${d}" aria-hidden="true"></i>`;

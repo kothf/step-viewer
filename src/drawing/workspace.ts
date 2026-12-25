@@ -3,7 +3,8 @@
 // lines as a live preview, then projected views come off it as the cursor moves
 // around (Esc or ✓ ends); views drag on the sheet and projected ones stay lined up
 // with their parent. Lines come from the drawing worker (exact HLR).
-import { icon, iconSet } from "../icons";
+import { foldGroups } from "../foldGroups";
+import { chev, icon, iconSet } from "../icons";
 import { seamed, settleDrawing } from "../model/joined";
 import { MI, menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
@@ -256,7 +257,7 @@ const BAR_LAYOUT: (string | BarMenu)[] = [
 ];
 /** A command bar button: icon over its label, like the 3D command bar's `.mc-b`; `title` feeds the rich tooltip. */
 const cmdButton = (attrs: string, icon: string, label: string, tip: string, menu = false) =>
-  `<button class="drw-cb" ${attrs}${menu ? ' aria-haspopup="menu" aria-expanded="false"' : ""} title="${esc(t(tip))}">${icon}<span class="mc-l">${menu ? `<span>${esc(t(label))}</span> ▾` : esc(t(label))}</span></button>`;
+  `<button class="drw-cb" ${attrs}${menu ? ' aria-haspopup="menu" aria-expanded="false"' : ""} title="${esc(t(tip))}">${icon}<span class="mc-l">${menu ? `<span>${esc(t(label))}</span> ${chev("down")}` : esc(t(label))}</span></button>`;
 /** An annotation tool as an icon menu row under a ▾ of the Annotation tab. */
 const annotButton = ([k, label]: [string, string, string]) =>
   `<button role="menuitem" ${k === "dim" ? 'data-a="dim"' : `data-an="${k}"`}>${AICON[k]}<span>${esc(t(label))}</span></button>`;
@@ -843,7 +844,7 @@ export class DrawingWorkspace {
     this.el.innerHTML = `
       <div class="drw-top">
         <button class="btn small" data-a="back" title="${esc(t("Back to the 3D model"))}">${ICON.back}<span>${esc(t("Model"))}</span></button>
-        ${this.host.fileMenu ? `<button class="btn small drw-file" data-a="file" aria-haspopup="menu" aria-expanded="false" aria-controls="file-menu" title="${esc(t("File: new, open, save, Pack and Go, export, print, recent documents"))}"><span>${esc(t("File"))}</span> ▾</button>` : ""}
+        ${this.host.fileMenu ? `<button class="btn small drw-file" data-a="file" aria-haspopup="menu" aria-expanded="false" aria-controls="file-menu" title="${esc(t("File: new, open, save, Pack and Go, export, print, recent documents"))}"><span>${esc(t("File"))}</span> ${chev("down")}</button>` : ""}
         <span class="drw-name" translate="no"></span><span class="drw-vault doc-vault" translate="no" hidden></span>
         <div class="drw-right" role="toolbar" aria-label="${esc(t("Edit and file"))}">
           <button class="icon" data-a="undo" aria-label="${esc(t("Undo (Ctrl+Z)"))}" title="${esc(t("Undo (Ctrl+Z)"))}">${ICON.undo}</button>
@@ -851,7 +852,7 @@ export class DrawingWorkspace {
           <button class="icon" data-a="fit" aria-label="${esc(t("Fit the sheet (F)"))}" title="${esc(t("Fit the sheet (F)"))}">${ICON.fit}</button>
           <span class="drw-sep"></span>
           <button class="btn small" data-a="save" title="${esc(t("Save the drawing (Ctrl+S)"))}">${ICON.save}<span>${esc(t("Save"))}</span></button>
-          <div class="drw-dd"><button class="btn small" data-a="export" aria-haspopup="menu" aria-expanded="false" title="${esc(t("PDF, SVG, DXF, DWG, PNG or print"))}">${ICON.exp}<span>${esc(t("Export"))}</span> ▾</button>
+          <div class="drw-dd"><button class="btn small" data-a="export" aria-haspopup="menu" aria-expanded="false" title="${esc(t("PDF, SVG, DXF, DWG, PNG or print"))}">${ICON.exp}<span>${esc(t("Export"))}</span> ${chev("down")}</button>
             <div class="drw-menu right" role="menu" hidden>
               <button role="menuitem" data-x="pdf">${MI.export}<span>${esc(t("PDF (all sheets)"))}</span></button>
               <button role="menuitem" data-x="pdf1">${MI.export}<span>${esc(t("PDF (this sheet)"))}</span></button>
@@ -4106,15 +4107,6 @@ export class DrawingWorkspace {
     try { localStorage.setItem("mc:drwPalFold", fold ? "1" : "0"); } catch { /* storage off */ }
   }
 
-  private foldGroup(b: HTMLElement) {
-    const fs = b.closest("fieldset")!, fold = !fs.classList.contains("folded");
-    fs.classList.toggle("folded", fold);
-    b.setAttribute("aria-expanded", String(!fold));
-    const folded = readFolds();
-    if (fold) folded.add(b.dataset.fold!); else folded.delete(b.dataset.fold!);
-    try { localStorage.setItem("mc:drwFolds", JSON.stringify([...folded])); } catch { /* storage off */ }
-  }
-
   /** What the properties show, as a property panel title: icon, name and kind, and the key its folds are kept under. */
   private pmTitle(): { icon: string; name: string; kind: string; key: string; own: boolean } {
     const sa = this.selA ? this.annot(this.selA) : undefined;
@@ -4141,13 +4133,7 @@ export class DrawingWorkspace {
       + (this.selA && (() => { const a = this.annot(this.selA!); return a?.t === "dim" && (a.k === "h" || a.k === "v"); })() ? `<button class="icon drw-pm-paint${this.aligner ? " on" : ""}" data-a="dalign" aria-pressed="${!!this.aligner}" aria-label="${esc(t("Align dimensions"))}" title="${esc(t("Align: click other dimensions to put them on this one's line"))}">⇉</button>` : "")
       + (selected ? `<button class="icon drw-pm-x" data-a="pmclose" aria-label="${esc(t("Close (Esc)"))}" title="${esc(t("Close (Esc)"))}">✕</button>` : "");
     host.prepend(head);
-    const folded = readFolds();
-    host.querySelectorAll<HTMLElement>(":scope > fieldset.pm-group > legend").forEach((lg, i) => {
-      if (lg.children.length) return;
-      const key = `${h.key}:${i}`, fold = folded.has(key);
-      lg.innerHTML = `<button type="button" class="drw-fold" data-fold="${key}" aria-expanded="${!fold}">${lg.innerHTML}</button>`;
-      lg.parentElement!.classList.toggle("folded", fold);
-    });
+    foldGroups(host, h.key, { store: "mc:drwFolds", key: (_lg, i) => `${h.key}:${i}`, cls: "drw-fold" });
     // A new selection brings its properties into sight, as a CAD app swaps in the property panel.
     const at = `${h.key}|${this.selA ?? this.sel ?? ""}`;
     if (at !== this.pmAt) {
@@ -4252,7 +4238,6 @@ export class DrawingWorkspace {
     if (b.getAttribute("aria-disabled") === "true") { this.closeMenus(); toast(t(b.dataset.why ?? "")); return; }
     if (a === "palfold") { this.foldPalette(!this.el.querySelector(".drw-side")!.classList.contains("palfold")); return; }
     if (a === "pmclose") { this.cancelMode(); this.selA = null; this.sel = null; this.renderTree(); this.renderProps(); this.renderOverlay(); return; }
-    if (b.dataset.fold) { this.foldGroup(b); return; }
     if (b.dataset.orient) { this.closeMenus(); this.startModel(b.dataset.orient as Orient); return; }
     if (b.dataset.flatview) { this.closeMenus(); this.startModel("top", FLAT_CONFIG); return; }
     if (b.dataset.cut) { this.closeMenus(); this.startKind("section", b.dataset.cut as "h"); return; }
@@ -4850,10 +4835,6 @@ function annotHint(a: Annot): string {
   if (a.t === "balloon" && a.txt) return cut(a.txt);
   if (a.t === "hole" && a.txt) return cut(a.txt.split("\n")[0]);
   return "";
-}
-/** Groups of the properties folded by the user, "<kind>:<index>". */
-function readFolds(): Set<string> {
-  try { const v = JSON.parse(localStorage.getItem("mc:drwFolds") ?? "[]"); return new Set(Array.isArray(v) ? v.filter(x => typeof x === "string") : []); } catch { return new Set(); }
 }
 const KIND_NAMES: Record<NonNullable<DrawingView["kind"]>, string> = { section: "Section", detail: "Detail", aux: "Auxiliary" };
 const ARROW_NAMES: Record<NonNullable<DraftStyle["arrow"]>, string> = { filled: "Filled", open: "Open arrow", dot: "Dot", tick: "Oblique stroke" };

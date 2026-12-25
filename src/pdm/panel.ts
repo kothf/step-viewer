@@ -1,7 +1,7 @@
 // The Vault tab (FR-PDM-002, 080): create or open a vault, list its files with their state, version and lock,
 // and the commands Check out, Check in, Undo check-out, Get latest, History (open a version, roll back),
 // Add files, Save the open part to the vault, the audit trail and the integrity check.
-import { icon } from "../icons";
+import { chev, icon } from "../icons";
 import { askFile } from "../pickFile";
 import { menuIcon } from "../menuIcons";
 import { tApp } from "../desktop";
@@ -2422,7 +2422,7 @@ export class VaultPanel {
             const dir = dirs.slice(0, i + 1).join("/");
             if (i > 0 && this.folded(dirs.slice(0, i).join("/") + "/x")) continue;
             const open = !this.closedDirs.has(dir);
-            out += `<button class="v-folder" data-folder="${esc(dir)}" aria-expanded="${open}" style="--d:${i}"><span class="v-twist" aria-hidden="true">${open ? "▾" : "▸"}</span><span translate="no">${esc(dirs[i])}</span> <span class="muted">${count(dir)}</span></button>`;
+            out += `<button class="v-folder" data-folder="${esc(dir)}" aria-expanded="${open}" style="--d:${i}"><span class="v-twist" aria-hidden="true">${chev(open ? "down" : "right")}</span><span translate="no">${esc(dirs[i])}</span> <span class="muted">${count(dir)}</span></button>`;
           }
           cur = dirs;
           if (!this.folded(f.path)) out += row(f, dirs.length);

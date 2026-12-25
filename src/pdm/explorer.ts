@@ -3,7 +3,7 @@
 // Ctrl/Shift, a right-click menu, drag and drop to move or add), a preview on the right and the selected file's
 // data card, versions, references and bill of materials in tabs under the list. The side panel's Vault tab stays
 // the quick list; both run the same commands through `VaultPanel`, so a change made in one shows in the other.
-import { icon, type IconName } from "../icons";
+import { chev, icon, type IconName } from "../icons";
 import { onLangChange, t, tAs } from "../i18n";
 import "./explorer.css";
 import { makeGrip } from "../resize";
@@ -402,7 +402,7 @@ export class VaultExplorer {
       const on = !this.searching && this.folder === path;
       const n = count(path);
       return `<li role="treeitem" class="vx-node${on ? " on" : ""}" data-dir="${esc(path)}" aria-level="${level}" aria-selected="${on}"${kids.length ? ` aria-expanded="${open}"` : ""} tabindex="${on ? 0 : -1}" draggable="false">
-        <div class="vx-nr" style="--l:${level - 1}">${kids.length && path ? `<span class="vx-tw" data-tw aria-hidden="true">${open ? "▾" : "▸"}</span>` : '<span class="vx-tw" aria-hidden="true"></span>'}${svg(path ? ICON.folder : ICON.vault)}<span class="vx-nl" translate="no">${esc(label)}</span>${n ? `<span class="vx-cnt">${n}</span>` : ""}</div>
+        <div class="vx-nr" style="--l:${level - 1}">${kids.length && path ? `<span class="vx-tw" data-tw aria-hidden="true">${chev(open ? "down" : "right")}</span>` : '<span class="vx-tw" aria-hidden="true"></span>'}${svg(path ? ICON.folder : ICON.vault)}<span class="vx-nl" translate="no">${esc(label)}</span>${n ? `<span class="vx-cnt">${n}</span>` : ""}</div>
         ${kids.length && open ? `<ul role="group">${kids.map(k => item(k, base(k), level + 1)).join("")}</ul>` : ""}</li>`;
     };
     void dirs;
@@ -609,7 +609,7 @@ export class VaultExplorer {
         <button class="btn small primary" data-x="open">${esc(t("Open"))}</button>
         ${this.panel.canCheckOut(f.id) ? `<button class="btn small" data-x="co">${esc(t("Check out"))}</button>` : ""}
         ${st?.mine ? `<button class="btn small" data-x="ci">${esc(t("Check in…"))}</button>` : ""}
-        ${trs.length ? `<button class="btn small" data-x="state" aria-haspopup="menu">${esc(t("Change state"))} ▾</button>` : ""}
+        ${trs.length ? `<button class="btn small" data-x="state" aria-haspopup="menu">${esc(t("Change state"))} ${chev("down")}</button>` : ""}
       </div>
       <dl class="vx-kv">
         <dt>${esc(t("Type"))}</dt><dd>${esc(typeOf(f))}</dd>

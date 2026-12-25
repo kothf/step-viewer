@@ -1,5 +1,6 @@
 // The context toolbar of a component (FR-ASM-007, FR-UI-026), as in other CAD apps: a click on a component in the view
 // or the tree brings up its main commands as icons beside it, Open first; the right-click menu has the same row on top.
+import { chev } from "../icons";
 import { t } from "../i18n";
 import { menuIcon } from "../menuIcons";
 
@@ -11,7 +12,7 @@ const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;
 /** The icons as buttons; `attr` gives each its role and index. The command is its name for screen readers. */
 export function barHtml(items: BarItem[], attr: (i: number) => string): string {
   return items.map((it, i) => `<button type="button" ${attr(i)} class="ctx-i${it.caret ? " ctx-caret" : ""}${it.gap ? " ctx-gap" : ""}" title="${esc(it.tip ?? it.label)}">`
-    + `<span aria-hidden="true">${it.caret ? "▾" : menuIcon(it.label)}</span><span class="sr-only">${esc(it.label)}</span></button>`).join("");
+    + `<span aria-hidden="true">${it.caret ? chev("down") : menuIcon(it.label)}</span><span class="sr-only">${esc(it.label)}</span></button>`).join("");
 }
 
 let off: (() => void) | null = null;
