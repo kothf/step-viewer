@@ -242,6 +242,8 @@ export class GerberView {
 
   // ---------- view ----------
 
+  /** The view as Fit left it: while nobody moved it since, a window or panel that changes size fits the board again. */
+  private fitted: { s: number; ox: number; oy: number; mirror: boolean } | null = null;
   private resize() {
     const r = this.root.getBoundingClientRect();
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -250,6 +252,8 @@ export class GerberView {
     for (const c of [this.main, this.over]) { c.style.width = `${this.w}px`; c.style.height = `${this.h}px`; }
     this.compView = null;
     this.b3?.resize(this.w, this.h);
+    const v = this.view, f = this.fitted;
+    if (!this.is3d && f && v.s === f.s && v.ox === f.ox && v.oy === f.oy && v.mirror === f.mirror) this.fit(false);
     this.render(true);
   }
 
@@ -342,6 +346,7 @@ export class GerberView {
     this.view.s = s;
     this.view.ox = this.w / 2 - s * (this.view.mirror ? -cx : cx);
     this.view.oy = this.h / 2 + s * cy;
+    this.fitted = { ...this.view };
     this.viewChanged();
   }
 
