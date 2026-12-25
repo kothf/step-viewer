@@ -61,11 +61,13 @@
 html, body { margin: 0; height: 100%; }
 body {
   font: 13px/1.4 var(--font);
+  /* Inter runs a little wide at these sizes */
+  letter-spacing: -0.011em;
   color: var(--text);
   background: var(--bg);
   overflow: hidden;
 }
-button, select, input { font: inherit; color: inherit; }
+button, select, input, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
 #app.gerber, .modal, .toasts { font-size: var(--fs-body); }
 
 /* ---------- interaction states: default, hover, active, focus (keyboard), disabled ---------- */

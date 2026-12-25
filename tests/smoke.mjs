@@ -678,7 +678,7 @@ try {
       circles: edges.filter(e => e.type === "circle" || e.type === "arc").length,
       cylinders: faces.filter(f => f.type === "cylinder").length,
       allClosed: viewer.parts.every(p => p.data.closed),
-      protocol: document.querySelector("#props").innerText.includes("AP214"),
+      protocol: document.querySelector("#props").textContent.includes("AP214"),
     };
   });
   check(as1.parts >= 10 && as1.treeRows > as1.parts, `as1 assembly: ${as1.parts} parts, ${as1.treeRows} tree rows`);
@@ -3286,7 +3286,7 @@ try {
     await mp.evaluate(() => { window.__sv.handlePick(null); window.__sv.modeller.ok(); });
     await idle();
     const vdDrop = { box: vdBox, depth: await mp.evaluate(() => window.__sv.model.store.doc.features.find(f => f.id === "x").depth) };
-    check(vdPick?.drag && /^40\.0+ mm$/.test(vdPick.text) && vdDrop.depth.v === 40 && !vdDrop.depth.expr, `model 1.319: a measured 40 mm dragged from the readout sets the extrude depth to 40 (${JSON.stringify([vdPick, vdDrop])})`);
+    check(vdPick?.drag && /^40 mm$/.test(vdPick.text) && vdDrop.depth.v === 40 && !vdDrop.depth.expr, `model 1.319: a measured 40 mm dragged from the readout sets the extrude depth to 40 (${JSON.stringify([vdPick, vdDrop])})`);
     // 1.324: hover link (FR-UI-061): a tree row lights its feature's faces; a face marks its feature's row.
     await mp.mouse.move(5, 5);
     await mp.evaluate(() => { window.__sv.modeller.selected = null; });
@@ -3628,7 +3628,7 @@ try {
     }
     // 1.371 (FR-UI-022): heads-up view bar: with a part open the view groups sit in #hud at the top centre of the view; its Previous view button works.
     {
-      const hud = await mp.evaluate(() => { const h = document.querySelector("#hud"), r = h?.getBoundingClientRect(), v = document.querySelector("#viewport").getBoundingClientRect(); return h && { shown: !h.hidden, views: !!h.querySelector("#views"), mode: !!h.querySelector("#display-mode"), proj: !!h.querySelector("#projection"), centred: Math.abs((r.left + r.right) / 2 - (v.left + v.right) / 2) < 4, inHeader: !!document.querySelector(".topbar #views") }; });
+      const hud = await mp.evaluate(() => { const h = document.querySelector("#hud"), r = h?.getBoundingClientRect(), v = document.querySelector("#viewport").getBoundingClientRect(); return h && { shown: !h.hidden, views: !!document.querySelector("#hud-views #views"), mode: !!document.querySelector("#hud-style #display-mode"), proj: !!document.querySelector("#hud-more #projection"), centred: Math.abs((r.left + r.right) / 2 - (v.left + v.right) / 2) < 4, inHeader: !!document.querySelector(".topbar #views") }; });
       await mp.evaluate(() => { const v = window.__sv.viewer; v.viewFrom(new (v.camera.position.constructor)(0, 0, 1), false); v.viewFrom(new (v.camera.position.constructor)(1, 0, 0), false); });
       await hudPick(mp, "more", '[data-hud="prev"]');
       await mp.waitForTimeout(500);
