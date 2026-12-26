@@ -3644,6 +3644,17 @@ export class Modeller {
     return out;
   }
 
+  /** The kind of surface a face lies on (`GeomAbs_SurfaceType`). */
+  private surfaceKind(face: any): any {
+    const ad = new this.oc.BRepAdaptor_Surface_2(face, true);
+    try { return ad.GetType(); } finally { ad.delete(); }
+  }
+  /** Is the face a plane, cylinder, cone, sphere or torus? */
+  private elementary(face: any): boolean {
+    const T = this.oc.GeomAbs_SurfaceType;
+    return [T.GeomAbs_Plane, T.GeomAbs_Cylinder, T.GeomAbs_Cone, T.GeomAbs_Sphere, T.GeomAbs_Torus].includes(this.surfaceKind(face));
+  }
+
   /**
    * Merges the new side faces `fid:side:*` into the coplanar faces next to them (ShapeUpgrade_UnifySameDomain,
    * only across their edges, so split lines and other seams stay). A merged face keeps the older name.
@@ -3655,9 +3666,16 @@ export class Modeller {
     const sideEdges = new oc.TopTools_IndexedMapOfShape_1();
     b.faces.forEach((x, i) => { if (own(b.names[i])) oc.TopExp.MapShapes_1(x, oc.TopAbs_ShapeEnum.TopAbs_EDGE, sideEdges); });
     for (const e of seams) sideEdges.Add(e);
+    // The groove of a modelled thread (its swept faces, named `…:t<k>`) and the round face it runs through are flush
+    // with nothing, and OCCT does not come back from joining the strips the groove leaves of that face: copies of a
+    // threaded hole hung the rebuild.
+    const groove = new oc.TopTools_IndexedMapOfShape_1(), across = new oc.TopTools_IndexedMapOfShape_1();
+    const edgesInto = (x: any, map: any) => oc.TopExp.MapShapes_1(x, oc.TopAbs_ShapeEnum.TopAbs_EDGE, map);
+    b.faces.forEach((x, i) => { if (/:t\d+$/.test(b.names[i]) && !this.elementary(x)) edgesInto(x, groove); });
+    if (groove.Extent()) for (const x of b.faces) if (this.surfaceKind(x) !== oc.GeomAbs_SurfaceType.GeomAbs_Plane && this.sub(x, "EDGE").some(e => groove.Contains(e))) edgesInto(x, across);
     if (!sideEdges.Extent()) return b;
     const u = new oc.ShapeUpgrade_UnifySameDomain_2(b.shape, true, true, false);
-    for (const e of this.sub(b.shape, "EDGE")) if (!sideEdges.Contains(e)) u.KeepShape(e);
+    for (const e of this.sub(b.shape, "EDGE")) if (!sideEdges.Contains(e) || across.Contains(e)) u.KeepShape(e);
     try { u.Build(); } catch { return b; }
     const shape = u.Shape(), h = u.History_1().get();
     const faces = this.sub(shape, "FACE");
@@ -4146,19 +4164,37 @@ export class Modeller {
       if (probe(d, r - eps, eps) && !probe(d, r + eps, eps)) { dir = d; internal = false; break; }
     }
     if (!dir) throw new FeatureError("E-THR-EDGE", "A thread needs a round edge of a cylinder.");
-    // Length: as set, or as far as the cylinder runs (probed at a quarter pitch).
+    // Length: as set, or as far as the cylinder runs.
     const size = this.size(prev.shape);
-    let L = f.upToEnd ? 0 : f.length.v;
     const rr = internal ? r + eps : r - eps, rf = internal ? r - eps : r + eps;
-    // Material in the way at an end (a shoulder, the floor of a blind hole): the groove stops short of it.
-    let farWall = false;
-    if (f.upToEnd) {
-      for (let s = eps; s < size * 2; s += P / 4) {
-        if (probe(dir, rf, s)) { farWall = true; break; }
-        if (!probe(dir, rr, s)) break;
-        L = s;
+    const cham = f.chamfer?.v ?? 0;
+    // Where the cylinder ends: at a wall (a shoulder, the floor of a blind hole; the groove stops short of it) or
+    // free. A slot or cross hole under the probe is not the end while the surface goes on elsewhere round the axis.
+    const yd0 = cross(a, xd);
+    const surfaceAt = (s: number) => {
+      for (let k = 0; k < 8; k++) {
+        const an = (k * Math.PI) / 4, u = add(mul(xd, Math.cos(an)), mul(yd0, Math.sin(an)));
+        const q = (rad: number) => inside(add(add(c, mul(dir!, s)), mul(u, rad)));
+        if (k === 0 && q(rf)) return "wall";
+        if (q(rr) && !q(rf)) return "on";
       }
+      return "off";
+    };
+    const reach = f.upToEnd ? size * 2 : f.length.v + Math.max(cham, 1e-3);
+    let full = 0, farWall = false, freeEnd = false;
+    for (let s = eps; ; s = Math.min(s + P / 4, reach)) {
+      if (surfaceAt(s) === "on") { full = s; if (s >= reach) break; continue; }
+      // The end lies in this last step: halved down to it, so a thread up to the end really gets there (it
+      // stopped up to a quarter pitch short, and its end chamfer cut a ring inside the hole).
+      let hi = s;
+      while (hi - full > 1e-6) { const mid = (full + hi) / 2; if (surfaceAt(mid) === "on") full = mid; else hi = mid; }
+      full = hi;
+      if (surfaceAt(hi + 1e-5) === "wall") farWall = true; else freeEnd = true;
+      break;
     }
+    // A set length never runs past the cylinder, as the dashed circles of the cosmetic thread show it.
+    const L = f.upToEnd ? full : Math.min(f.length.v, full);
+    farWall = farWall && L > full - 1e-6;
     const nearWall = probe(dir, rf, -eps) && probe(dir, rr, -eps);
     if (!(L > P * 0.5)) throw new FeatureError("E-FT-ZERO", "The thread length must be more than half a pitch.");
     // Groove depth: to the other diameter of the thread, else ISO's 0.5413 P (internal) / 0.6134 P (external).
@@ -4173,11 +4209,12 @@ export class Modeller {
     // each copy starts exactly where the one before ends. A last piece takes what is left, and all are sewn
     // into one solid with the two end faces.
     // End chamfers first (a real screw's point, a nut's countersink): a 45° cone at each end of the thread
-    // that is a free end of the cylinder, so the groove then runs out over it.
-    const cham = f.chamfer?.v ?? 0;
-    const ends = cham > 1e-9 ? [nearWall ? null : 0, f.upToEnd && !farWall ? L : null] : [null, null];
+    // that is a free end of the cylinder, so the groove then runs out over it. A set length gets the far one
+    // too when the thread runs out there, or stops within the chamfer of it.
+    const ends = cham > 1e-9 ? [nearWall ? null : 0, freeEnd ? full : null] : [null, null];
+    const coneTools: Tool[] = [];
     if (ends[0] !== null || ends[1] !== null) {
-      if (!(cham < (internal ? r : r - 1e-3)) || !(cham < L * (ends[0] !== null && ends[1] !== null ? 0.5 : 1) - P * 0.5)) throw new FeatureError("E-THR-CHAMFER", "The end chamfer is too large for this thread: keep it under the thread's radius and its length.");
+      if (!(cham < (internal ? r : r - 1e-3)) || !(cham * ends.filter(x => x !== null).length < L - P * 0.5)) throw new FeatureError("E-THR-CHAMFER", "The end chamfer is too large for this thread: keep it under the thread's radius and its length.");
       const e = Math.max(P * 0.05, r * 0.02), io = internal ? 1 : -1;
       const cones = ends.flatMap((s, k) => {
         if (s === null) return [];
@@ -4194,6 +4231,8 @@ export class Modeller {
         return [{ shape, faces, names: faces.map(() => `${f.id}:chamfer${k ? 2 : ""}`) } as Named];
       });
       prev = this.boolAll("cut", prev, cones, f.id);
+      // A pattern or mirror of the thread copies its chamfers too.
+      coneTools.push(...cones.map(x => ({ shape: x, op: "cut" as const })));
     }
     const s0 = nearWall ? half : -P, s1 = farWall ? L - half : L, turns = (s1 - s0) / P;
     if (!(turns > 0.25)) throw new FeatureError("E-FT-ZERO", "The thread length must be more than half a pitch.");
@@ -4274,7 +4313,7 @@ export class Modeller {
       if (rest > 1e-6) for (const face of piece(rest)) sides.push(at(face, whole * K));
       const tool = grooveOf(sides, 0, turns);
       const res = checked(this.bool("cut", prev, tool, f.id));
-      this.tools.set(f.id, [{ shape: tool.shape, op: "cut" }]);
+      this.tools.set(f.id, [...coneTools, { shape: tool, op: "cut" }]);
       return res;
     };
     /**
@@ -4366,18 +4405,18 @@ export class Modeller {
       seedMass(oc, shape, joinMass([mb, ...Array.from({ length: n }, (_x, j) => ({ ...mc, com: add(mc.com, mul(step, j)) }))]), open(body) + n * open(cell));
       const res = checked({ shape, faces, names });
       // The whole groove, for a pattern or mirror of the thread: made when one asks for it.
-      let whole: any = null;
-      const tool = { op: "cut" as const, get shape() {
+      let whole: Named | null = null;
+      const tool: Tool = { op: "cut", get shape() {
         if (!whole) {
           const sides: any[] = [], full = Math.floor(turns / THREAD_PIECE + 1e-9), rest = turns - full * THREAD_PIECE;
           const one = full > 0 ? piece(THREAD_PIECE) : [];
           for (let j = 0; j < full; j++) for (const face of one) sides.push(at(face, j * THREAD_PIECE));
           if (rest > 1e-6) for (const face of piece(rest)) sides.push(at(face, full * THREAD_PIECE));
-          whole = grooveOf(sides, 0, turns).shape;
+          whole = grooveOf(sides, 0, turns);
         }
         return whole;
       } };
-      this.tools.set(f.id, [tool]);
+      this.tools.set(f.id, [...coneTools, tool]);
       return res;
     };
     // Anything that goes wrong on the quick way leaves the thread to the whole cut below.

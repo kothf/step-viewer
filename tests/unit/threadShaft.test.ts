@@ -133,3 +133,21 @@ test("end chamfer of a modelled thread: at free ends only, as on a screw", async
   const big = m.evaluate(shaft(30, "free", { chamfer: { v: 6 } }).threaded);
   assert.equal(big.statuses.find(s => !s.ok)?.code, "E-THR-CHAMFER");
 });
+
+test("a set length that runs out at the free end gets its chamfer there; a pattern copies a long thread", async () => {
+  const m = new Modeller(await occ());
+  const r = m.evaluate(shaft(30, "shoulder", { chamfer: { v: 1 }, upToEnd: false, length: { v: 30 } }).threaded);
+  assert.deepEqual(r.statuses.filter(s => !s.ok), []);
+  assert.ok(r.body!.names.includes("t:chamfer2") && !r.body!.names.includes("t:chamfer"), "chamfer at the far free end");
+
+  // The shaft on a wide plate, then shaft and thread copied 20 mm along X (a pattern of a modelled thread never built).
+  const d = shaft(60, "free", { chamfer: { v: 1 } });
+  d.threaded.naming = 4;
+  (d.threaded.features[2] as SketchFeature).ents[1] = { id: "s2k", t: "circle", c: "s2c", r: 40 };
+  const one = Math.PI * 1600 * 3, seed = m.props(m.evaluate(d.threaded).body!).volume - one;
+  d.threaded.features.push({ id: "p", type: "lpattern", name: "Pattern1", features: ["f1", "t"], dir: { std: "X" }, count: 2, spacing: { v: 20 } } as unknown as Feature);
+  const p = m.evaluate(d.threaded);
+  assert.deepEqual(p.statuses.filter(s => !s.ok), []);
+  const both = m.props(p.body!).volume - one;
+  assert.ok(Math.abs(both - 2 * seed) < seed * 2e-3, `two shafts ${both}, one ${seed}`);
+});

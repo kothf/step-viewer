@@ -5601,6 +5601,11 @@ try {
     const ch = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), names: (l.faceNames ?? []).filter(n => /chamfer/.test(n)) }; });
     const chOff = sh.v - ch.v;
     check(Math.abs(chv - 1) < 1e-6 && ch.st.ok && chOff > 5 && chOff < 14.7, `model 1.919: a modelled thread takes a 45° end chamfer at its free end (${chv} mm, ${chOff.toFixed(2)} mm³ more, ${JSON.stringify(ch.st)}, ${ch.names.join()})`);
+    // 1.1049: a threaded through hole gets its countersink on both faces (it came on the picked side only), and so does the copy of a pattern.
+    await mp.evaluate(() => { const circle = (id, x, r, plane) => ({ id, type: "sketch", name: id, plane, rels: [], dims: [], ents: [{ id: id + "c", t: "point", x, y: 0 }, { id: id + "k", t: "circle", c: id + "c", r }] }); window.__sv.model.store.change("Plate", d => { d.features = [circle("s1", 10, 30, { std: "XY" }), { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 5 } }, circle("s2", 0, 4.25, { face: { name: "f1:end" } }), { id: "f2", type: "extrude", name: "Cut1", sketch: "s2", op: "cut", end: "through", depth: { v: 10 } }, { id: "t3", type: "thread", name: "Thread1", edge: { faces: ["f1:end", "f2:side:s2k"] }, size: "M10", pitch: 1.5, diameter: { v: 10 }, length: { v: 5 }, internal: true, modelled: true, chamfer: { v: 1 } }, { id: "p1", type: "lpattern", name: "Pattern1", features: ["f2", "t3"], dir: { std: "X" }, count: 2, spacing: { v: 20 } }]; }); });
+    await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 6 && document.querySelector("#mc-busy").hidden, null, { timeout: 180000 });
+    const cs = await mp.evaluate(() => { const l = window.__sv.model.last(), es = window.__sv.viewer.parts[0].data.edges; return { bad: l.statuses.filter(s => !s.ok).map(s => s.message), rims: [0, 20].flatMap(x => [5, 0].map(z => es.some(e => e.center && Math.hypot(e.center[0] - x, e.center[1], e.center[2] - z) < 0.05 && Math.abs((e.radius ?? 0) - 5.25) < 0.02))) }; });
+    check(!cs.bad.length && cs.rims.every(Boolean), `model 1.1049: a threaded through hole and its copy have a countersink on both faces (${JSON.stringify(cs)})`);
     await ctx.close();
   }
 

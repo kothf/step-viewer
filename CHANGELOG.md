@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1049.0] - 2026-12-26
+
+### Added
+
+- Patterns and mirrors take a modelled thread, and the copies have its end chamfers too. Several features picked in the tree with Ctrl go into the command together, such as a hole and its thread.
+
+### Fixed
+
+- Modelled threads: Chamfer the thread ends countersinks both sides of a through hole. It came on the picked side only, or cut a ring inside the hole near the other side. The same with a length typed in that reaches the far side, and on shafts.
+- Modelled threads up to the end of the cylinder really reach it. They stopped up to a quarter of the pitch short, and a cross hole or slot in the wall could end them early.
+
 ## [1.1048.0] - 2026-12-26
 
 ### Fixed
@@ -7710,6 +7721,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1045.0...HEAD
+[1.1049.0]: https://github.com/kothf/step-viewer/compare/v1.1048.0...v1.1049.0
 [1.1048.0]: https://github.com/kothf/step-viewer/compare/v1.1047.0...v1.1048.0
 [1.1047.0]: https://github.com/kothf/step-viewer/compare/v1.1046.0...v1.1047.0
 [1.1046.0]: https://github.com/kothf/step-viewer/compare/v1.1045.0...v1.1046.0
