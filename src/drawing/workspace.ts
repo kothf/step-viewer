@@ -1735,6 +1735,8 @@ export class DrawingWorkspace {
   }
 
   private placeProjected(v: DrawingView) {
+    // the command stays on after a view, so a double-click would put a second one exactly on the first
+    if (this.sheet.views.some(o => o.parent === v.parent && !o.kind && JSON.stringify(o.side) === JSON.stringify(v.side) && Math.hypot(o.x - v.x, o.y - v.y) < 1)) return;
     const id = uid("v_"), n = this.nextViewNumber();
     this.store!.change("Projected view", d => {
       d.sheets[this.sheetIdx].views.push({ ...v, id, name: `${t("Drawing View")}${n}`, x: round(v.x), y: round(v.y) });
@@ -3620,6 +3622,8 @@ export class DrawingWorkspace {
       return;
     }
     const q = fromSheet(pl, p[0], p[1]), from = m.from!, comp = m.comp;
+    // the same point again would put the copy exactly on the component, where nobody sees it: the click waits for another place
+    if (Math.hypot(q[0] - from[0], q[1] - from[1]) * pl.s < 0.5) return;
     this.mode = { kind: "none" };
     this.setView("Alternate position", v => {
       const moves = (v.alt ?? []).filter(x => x.comp !== comp);

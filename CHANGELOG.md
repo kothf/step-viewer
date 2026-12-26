@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1048.0] - 2026-12-26
+
+### Fixed
+
+- Drawings: a second click on the same point in Alternate position put a copy exactly on the component, where nobody could see it. The command now waits for another place.
+- Drawings: a double-click with Projected view placed two views on top of each other.
+- Sketches: a centre point arc clicked three times on one point left an arc with no size.
+
 ## [1.1047.0] - 2026-12-26
 
 ### Changed
@@ -7702,6 +7710,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1045.0...HEAD
+[1.1048.0]: https://github.com/kothf/step-viewer/compare/v1.1047.0...v1.1048.0
 [1.1047.0]: https://github.com/kothf/step-viewer/compare/v1.1046.0...v1.1047.0
 [1.1046.0]: https://github.com/kothf/step-viewer/compare/v1.1045.0...v1.1046.0
 [1.1045.0]: https://github.com/kothf/step-viewer/compare/v1.1044.0...v1.1045.0

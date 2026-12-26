@@ -5,6 +5,7 @@ const PICK = /^(Pick|Click|Select|For a|For the)\b/, READY = /^Set the values/;
 const words = t => new Set((t.toLowerCase().match(/[a-z]{4,}/g) ?? []).map(w => w.replace(/s$/, "")));
 const alike = (x, y) => { const a = words(x), b = words(y); let n = 0; for (const w of a) if (b.has(w)) n++; return n / Math.max(1, Math.min(a.size, b.size)); };
 const lone = t => t.replace(/^⚠\s*/, "");
+// BR-15 (samefaults.mjs) and BR-18 (samepoint.mjs) need steps of their own and are checked there.
 export const RULES = [
   ["BR-1", "One instruction at a time: the panel does not ask for the same pick twice", "Hole", ({ a }) => { const st = a.step[0]; if (!st || !PICK.test(st)) return ""; const p = a.paras.find(x => x !== st && PICK.test(x) && alike(x, st) > 0.5); return p ? `"${st}" and "${p}"` : ""; }],
   ["BR-2", "✓ with something missing says it once, in the panel, and stays", "Hole", ({ a, b, made }) => !b || made || b.mode === "none" ? "" : !b.err.length ? `no reason in the panel (${b.toasts.join("; ") || "nothing said"})` : b.toasts.some(x => !a.toasts.includes(x) && alike(x, b.err[0]) > 0.5) ? `also as a message: ${b.toasts.at(-1)}` : ""],
