@@ -24913,6 +24913,23 @@ return res.maxDisplacement;`);
     const nest = await bp.evaluate(() => document.querySelector('#mc-tree .ft-row[data-id="sc"]').classList.contains("child"));
     check(/plane/.test(mi.step) && mi.planes === 3 && mi.hint === mi.step && !mi.err && /plane/.test(mi2.err) && mi2.toasts === 0 && !/shows the result/.test(mi2.step) && ex.sketch === "sc" && !ex.err && rb.toasts === 1 && nest && !errs.length,
       `bugs list 1.1047: Mirror asks for its plane once and says once what ✓ misses, Extrude passes over a sketch of points, Rib says a selected sketch does not fit, a helix holds its sketch (${JSON.stringify({ mi, mi2, ex, rb, nest, errs })})`);
+    // 1.1048: two clicks on one point leave nothing that cannot be seen (arc, projected view)
+    await bp.evaluate(() => window.__sv.modeller.command("sketch")); await bp.waitForTimeout(300);
+    await bp.click('#mc-pm [data-std="XY"]'); await bp.waitForTimeout(1300);
+    await bp.click('#mc-tools [data-c="sk:arc"]');
+    const vb = await bp.evaluate(() => { const r = window.__sv.viewer.renderer.domElement.getBoundingClientRect(); return [r.left + r.width * 0.75, r.top + r.height * 0.75]; });
+    for (let k = 0; k < 3; k++) { await bp.mouse.move(vb[0] + k, vb[1]); await bp.mouse.click(vb[0] + (k % 2), vb[1]); await bp.waitForTimeout(350); }
+    const arcs = () => bp.evaluate(() => window.__sv.model.editor().sk.ents.filter(e => e.t === "arc").length), arc0 = await arcs();
+    await bp.mouse.click(vb[0] + 40, vb[1]); await bp.waitForTimeout(350); await bp.mouse.move(vb[0] + 30, vb[1] - 30, { steps: 4 }); await bp.mouse.click(vb[0], vb[1] - 40); await bp.waitForTimeout(350);
+    const arc1 = await arcs(); await bp.keyboard.press("Escape"); await bp.keyboard.press("Escape"); await bp.click("#mc-ok"); await bp.waitForTimeout(500);
+    await bp.click("#new-more"); await bp.click("#new-drawing"); await bp.waitForFunction(() => window.__sv.drw.loaded(), null, { timeout: 120000 });
+    await bp.click('#drw .drw-cmds [data-a="std3"]'); await bp.waitForFunction(() => window.__sv.drw.ready(), null, { timeout: 180000 }); await bp.waitForTimeout(500);
+    const nViews = () => bp.evaluate(() => window.__sv.drw.doc().sheets[0].views.length), pv0 = await nViews();
+    const spot = await bp.evaluate(() => { const d = window.__sv.drw, p = d.placement(d.doc().sheets[0].views[0].id); return [d.sheetPt(p.x, p.y), d.sheetPt(p.x - (p.box[2] - p.box[0]) * p.s / 2 - 25, p.y)]; });
+    await bp.mouse.click(...spot[0]); await bp.waitForTimeout(200); await bp.click('#drw .drw-cmds [data-a="proj"]'); await bp.waitForTimeout(200);
+    await bp.mouse.move(...spot[1]); await bp.mouse.dblclick(...spot[1]); await bp.waitForTimeout(500);
+    const pv1 = await nViews();
+    check(arc0 === 0 && arc1 === 1 && pv1 === pv0 + 1 && !errs.length, `one point twice 1.1048: no arc without a size, no second projected view on the first (${JSON.stringify({ arc0, arc1, pv0, pv1, errs })})`);
     await ctx.close();
   }
 

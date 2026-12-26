@@ -2197,6 +2197,8 @@ export class SketchEditor {
       return;
     }
     if (this.tool === "arc") {
+      // a start or an end on the centre gives an arc with no radius or no direction: the click waits for another place
+      if (d.pts.length && Math.hypot(p[0] - d.pts[0][0], p[1] - d.pts[0][1]) < this.px(p) * 3) return;
       if (d.pts.length < 2) {
         d.pts.push(p); d.ids.push(s.id);
         if (d.pts.length === 2) { this.arcTurn = 0; this.arcLast = Math.atan2(p[1] - d.pts[0][1], p[0] - d.pts[0][0]); }
