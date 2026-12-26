@@ -1616,7 +1616,7 @@ export const RU: Record<string, string> = {
   "Chamfer the thread ends": "Фаска на концах резьбы",
   "Chamfer size": "Размер фаски",
   "A 45° chamfer at each free end of the thread, like the point of a screw.": "Фаска 45° на каждом свободном конце резьбы, как на конце винта.",
-  "A 45° countersink where the thread starts at an open end of the hole, like on a nut.": "Зенковка 45° там, где резьба выходит на открытый конец отверстия, как у гайки.",
+  "A 45° countersink at each open end it reaches, like on a nut.": "Зенковка 45° на каждом открытом конце, до которого она доходит, как у гайки.",
   "The end chamfer is too large for this thread: keep it under the thread's radius and its length.": "Фаска слишком велика для этой резьбы: она должна быть меньше радиуса резьбы и её длины.",
   "A thread needs a round edge of a cylinder.": "Резьбе нужна круглая кромка цилиндра.",
   "The thread length must be more than half a pitch.": "Длина резьбы должна быть больше половины шага.",

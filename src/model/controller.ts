@@ -271,6 +271,7 @@ function freePoints(sk: Feature): { id: string; x: number; y: number }[] {
 }
 /** Features whose result mirror and patterns can copy. */
 const SEED_TYPES = new Set(["extrude", "revolve", "mirror", "lpattern", "cpattern", "spattern", "hole"]);
+const canSeed = (f: Feature | undefined) => !!f && (SEED_TYPES.has(f.type) || (f.type === "thread" && !!f.modelled));
 
 const DEFAULT_COLOR: V3 = NO_COLOR;
 const STD_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
@@ -2347,7 +2348,7 @@ export class ModelController {
     const csysEdge = type === "csys" ? this.pickedEdge() : null;
     const shellFace = type === "fpattern" || type === "shell" || type === "hole" || type === "draft" || type === "delface" || type === "moveface" || type === "dome" || type === "wrap" || type === "deform" || type === "offsurf" || type === "knit" || type === "thicken" || type === "replaceface" || type === "trimsurf" || type === "fillsurf" || type === "extendsurf" || type === "untrimsurf" ? this.pickedFace() : null;
     const weldFace = WELD_TOOL_SET.has(type) ? this.pickedFace() : null;
-    const seedSel = this.selected && SEED_TYPES.has(this.store.feature(this.selected)?.type ?? "") ? this.selected : null;
+    const seedSel = this.pickedFeatures().filter(x => canSeed(this.store!.feature(x)));
     this.exitMode(false);
     const d = this.doc;
     const end = d.rollback ?? d.features.length;
@@ -2529,7 +2530,7 @@ export class ModelController {
       draft = dr;
     } else if (type === "shell" || type === "mirror" || type === "lpattern" || type === "cpattern" || type === "spattern" || type === "tpattern" || type === "cvpattern" || type === "fpattern" || type === "delface" || type === "moveface" || type === "dome") {
       if (!this.last?.data) { toast(t("There is no body yet."), true); return; }
-      const seeds = seedSel ? [seedSel] : [];
+      const seeds = seedSel;
       if (type === "delface" || type === "moveface" || type === "dome") {
         const fr = shellFace != null ? this.faceRef(shellFace) : null;
         const fs = multiFaces ?? (fr ? [fr] : []);
@@ -5966,7 +5967,7 @@ export class ModelController {
     const name = hit ? this.last?.faceNames[hit.faceId] : undefined;
     const owner = name?.split(":")[0];
     const sf = owner ? this.store?.feature(owner) : undefined;
-    if (!sf || sf.id === f.id || !SEED_TYPES.has(sf.type)) { toast(t("Pick a face made by an extrude, a cut, a revolve, a mirror or a pattern.")); return; }
+    if (!sf || sf.id === f.id || !canSeed(sf)) { toast(t("Pick a face made by an extrude, a cut, a revolve, a mirror or a pattern.")); return; }
     this.toggleSeed(f, sf.id);
   }
 
@@ -9754,7 +9755,7 @@ export class ModelController {
           mm.focus = mm.draft.features.length ? "skip" : "seeds"; this.draftChanged(); return;
         }
         if (mm.kind === "feature" && mm.draft.type === "spattern" && mm.draft.src === "table" && this.store!.feature(id)?.type === "csys") { mm.draft.csys = id; this.draftChanged(); return; }
-        if (mm.kind === "feature" && isCopy(mm.draft) && (mm.draft.copy ?? "features") === "features" && SEED_TYPES.has(this.store!.feature(id)?.type ?? "") && id !== mm.draft.id) { this.toggleSeed(mm.draft, id); return; }
+        if (mm.kind === "feature" && isCopy(mm.draft) && (mm.draft.copy ?? "features") === "features" && canSeed(this.store!.feature(id)) && id !== mm.draft.id) { this.toggleSeed(mm.draft, id); return; }
         // Revolve: a reference axis picked in the tree is the axis, and so is a sketch holding just one line (an axis
         // drawn on its own), unless the profile is not picked yet.
         if (mm.kind === "feature" && (mm.draft.type === "revolve" || mm.draft.type === "revsurf")) {
@@ -10522,7 +10523,7 @@ export class ModelController {
           + (f.modelled ? `<p class="pm-help muted">${esc(t("Cuts the real thread form into the body, for 3D printing. Slower to rebuild than a cosmetic thread."))}</p>`
             + chk("threadChamfer", !!f.chamfer, t("Chamfer the thread ends"))
             + (f.chamfer ? numField("chamfer", t("Chamfer size"), f.chamfer, "length") : "")
-            + `<p class="pm-help muted">${esc(f.internal ? t("A 45° countersink where the thread starts at an open end of the hole, like on a nut.") : t("A 45° chamfer at each free end of the thread, like the point of a screw."))}</p>` : ""));
+            + `<p class="pm-help muted">${esc(f.internal ? t("A 45° countersink at each open end it reaches, like on a nut.") : t("A 45° chamfer at each free end of the thread, like the point of a screw."))}</p>` : ""));
     }
     if (f.type === "hole") {
       title = t("Hole");
