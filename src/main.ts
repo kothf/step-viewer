@@ -3512,6 +3512,8 @@ const sim = new SimController({
   asm: () => asm.active,
   doc: () => (asm.active ? asmSim.doc() : partSim.doc()),
   change: (label, fn) => { if (asm.active) asmSim.change(d => fn(d)); else partSim.change(label, d => fn(d)); },
+  markUnsaved: () => { if (asm.active) asmSim.markUnsaved(); else partSim.markUnsaved(); },
+  openSettings: () => openSettings("analysis"),
   model: () => (asm.active ? simAsmModel() : viewer.parts[0] ? partModel(viewer.parts[0]) : null),
   stateKey: () => {
     if (asm.active) return { head: [asmSim.stateKey()], tail: [] };
@@ -5285,11 +5287,11 @@ const fileMenu = new FileMenu({
           if (!p) made.set(k, p = (async () => {
             const name = (st ? st.fileName : asm.title) || `${doc().name}${ASM_EXT}`;
             let dir = memDir();
-            const w = await writeRefs(doc(), dir, new Map(), appGen, "", name);
+            const w = await writeRefs(doc(), dir, new Map(), appGen, "", name, resultsOf);
             if (!k) { dir.files.set(name, await packAsm(w.doc, appGen)); return { name, files: dir.files }; }
             const r = renameRefs(w.doc, name, o);
             dir = memDir();
-            const w2 = await writeRefs(r.doc, dir, new Map(), appGen, "", r.name);
+            const w2 = await writeRefs(r.doc, dir, new Map(), appGen, "", r.name, resultsOf);
             dir.files.set(r.name, await packAsm(w2.doc, appGen));
             return { name: r.name, files: dir.files };
           })());

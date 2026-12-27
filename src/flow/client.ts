@@ -3,11 +3,12 @@
 import { askedThreads, getPref, nativeWanted } from "../prefs";
 import FlowWorker from "./flow.worker?worker";
 import type { CardNote } from "./native";
-import type { FilmsReply, FlowReply, ParticleReply, RegionReply, RegionRequest, SliceReply, SolveReply, StreamReply, SurfaceReply } from "./flow.worker";
+import type { FilmsReply, FlowReply, ParticleReply, RegionReply, RegionRequest, SaveReply, SliceReply, SolveReply, StreamReply, SurfaceReply } from "./flow.worker";
 import type { FlowProgress, FlowRunInput, FlowRunResult } from "./run";
 import type { TunnelInput, TunnelResult } from "./tunnel";
 import { threadsFor } from "../sim/client";
 import type { ParticleSpec } from "./particles";
+import type { FlowSaved } from "./save";
 
 /** The message of a solve the user stopped. */
 export const FLOW_STOPPED = "E-FL-STOPPED";
@@ -57,6 +58,27 @@ export class FlowClient {
 
   get solving() { return !!this.job; }
 
+  /** The solver's worker, made on first use. */
+  private worker(): Worker {
+    let w = this.solver;
+    if (!w) {
+      w = this.solver = new FlowWorker();
+      const asked = askedThreads();
+      w.postMessage({ id: 0, type: "threads", n: asked > 0 ? asked : threadsFor(navigator.hardwareConcurrency || 1), ...(nativeWanted() === false ? { native: false } : {}) });
+      w.onmessage = e => this.answer(e.data as FlowReply);
+      w.onerror = () => this.dropPlots();
+    }
+    return w;
+  }
+  /** Gives a plot's answer to whoever asked; false when the message is no plot's. */
+  private answer(m: FlowReply): boolean {
+    const pl = this.plots.get(m.id);
+    if (!pl) return false;
+    this.plots.delete(m.id);
+    if ("error" in m) pl.reject(new Error(m.error)); else pl.resolve(m);
+    return true;
+  }
+
   /** Solves a study in a worker of its own, on all the cores (`?simthreads=<n>` = that many). */
   solve(input: FlowRunInput, onProgress: (p: FlowProgress) => void): Promise<FlowRunResult> {
     return this.run({ type: "solve", input }, onProgress) as Promise<FlowRunResult>;
@@ -69,25 +91,15 @@ export class FlowClient {
 
   private run(q: { type: "solve"; input: FlowRunInput } | { type: "tunnel"; input: TunnelInput }, onProgress: (p: FlowProgress) => void): Promise<FlowRunResult | TunnelResult> {
     if (this.job) return Promise.reject(new Error("E-FL-BUSY"));
-    let w = this.solver;
-    if (!w) {
-      w = this.solver = new FlowWorker();
-      const asked = askedThreads();
-      w.postMessage({ id: 0, type: "threads", n: asked > 0 ? asked : threadsFor(navigator.hardwareConcurrency || 1), ...(nativeWanted() === false ? { native: false } : {}) });
-    }
-    const id = ++this.seq, worker = w;
+    const id = ++this.seq, worker = this.worker();
     this.solved = null;
     this.dropPlots();
     return new Promise((resolve, reject) => {
       this.job = { id, reject };
       const end = () => { if (this.job?.id === id) this.job = null; };
       worker.onmessage = (e: MessageEvent<FlowReply>) => {
-        const m = e.data, pl = this.plots.get(m.id);
-        if (pl) {
-          this.plots.delete(m.id);
-          if ("error" in m) pl.reject(new Error(m.error)); else pl.resolve(m);
-          return;
-        }
+        const m = e.data;
+        if (this.answer(m)) return;
         if (m.id !== id || this.job?.id !== id) return;
         if ("progress" in m) { onProgress(m.progress); return; }
         end();
@@ -104,11 +116,29 @@ export class FlowClient {
   solved: { id: number; box: { lo: number[]; hi: number[] }; range: SolveReply["range"] } | null = null;
   private plots = new Map<number, { resolve: (m: FlowReply) => void; reject: (e: Error) => void }>();
   private dropPlots() { for (const p of this.plots.values()) p.reject(new Error(FLOW_NO_SOLUTION)); this.plots.clear(); }
-  private plot(q: ({ type: "slice"; axis: number; at: number; n?: number; win?: { lo: [number, number]; hi: [number, number] } } | { type: "streams"; seeds: Float32Array; within?: { lo: number[]; hi: number[] } } | { type: "surface" | "films"; pos: Float32Array; nrm: Float32Array; area?: Float32Array; tw?: Float32Array } | { type: "particles"; seeds: Float32Array; spec: ParticleSpec; exits?: number[]; within?: { lo: number[]; hi: number[] }; start?: "fluid" | "rest" }) & { frame?: number }): Promise<FlowReply> {
+  private plot(q: ({ type: "slice"; axis: number; at: number; n?: number; win?: { lo: [number, number]; hi: [number, number] } } | { type: "streams"; seeds: Float32Array; within?: { lo: number[]; hi: number[] } } | { type: "surface" | "films"; pos: Float32Array; nrm: Float32Array; area?: Float32Array; tw?: Float32Array } | { type: "save" } | { type: "particles"; seeds: Float32Array; spec: ParticleSpec; exits?: number[]; within?: { lo: number[]; hi: number[] }; start?: "fluid" | "rest" }) & { frame?: number }): Promise<FlowReply> {
     const w = this.solver, of = this.solved?.id;
     if (!w || of === undefined || this.job) return Promise.reject(new Error(FLOW_NO_SOLUTION));
     const id = ++this.seq;
     return new Promise((resolve, reject) => { this.plots.set(id, { resolve, reject }); w.postMessage({ id, of, ...q }); });
+  }
+
+  /** The last solve as the model's file keeps it (null = too large), with the pictures of a run in time that were kept. */
+  async save(): Promise<SaveReply["save"]> {
+    const m = await this.plot({ type: "save" });
+    if (!("save" in m)) throw new Error(FLOW_NO_SOLUTION);
+    return m.save;
+  }
+
+  /** Puts a flow read from the model's file in the place of the last solve, so its plots can be asked for. */
+  async load(saved: FlowSaved): Promise<NonNullable<FlowClient["solved"]>> {
+    if (this.job) throw new Error("E-FL-BUSY");
+    const w = this.worker(), id = ++this.seq;
+    this.solved = null;
+    this.dropPlots();
+    const m = await new Promise<FlowReply>((resolve, reject) => { this.plots.set(id, { resolve, reject }); w.postMessage({ id, type: "load", saved }); });
+    if (!("loaded" in m)) throw new Error(FLOW_NO_SOLUTION);
+    return (this.solved = { id, ...m.loaded });
   }
 
   /** The solved fields on a plane square to `axis` (0..2) at `at` mm. */

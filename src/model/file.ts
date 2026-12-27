@@ -44,8 +44,10 @@ export async function unpackPart(buf: ArrayBuffer): Promise<PartDoc> {
 }
 
 /** The document and, when the file keeps one, its display mesh (`preview.bin`). */
-export async function unpackPartFile(buf: ArrayBuffer): Promise<{ doc: PartDoc; preview: Uint8Array | null; results: Uint8Array | null }> {
-  const files = await unzipLimited(buf, 512 * 1024 ** 2);
+export async function unpackPartFile(buf: ArrayBuffer): Promise<{ doc: PartDoc; preview: Uint8Array | null; results: Uint8Array | null; /** The results kept in it were damaged. */ lost: boolean }> {
+  // the picture and the analysis results can be made again: damaged ones never keep the model from opening
+  const lost: string[] = [];
+  const files = await unzipLimited(buf, 512 * 1024 ** 2, { soft: n => n === PREVIEW_FILE || n === RESULTS_ENTRY, lost });
   const mf = files.get("manifest.json"), dj = files.get("document.json");
   if (!mf || !dj) throw new FileError("Not a MöbiusCAD file: manifest or document missing.");
   const manifest = parseEntry<Manifest>(mf, "Not a MöbiusCAD file.");
@@ -55,7 +57,7 @@ export async function unpackPartFile(buf: ArrayBuffer): Promise<{ doc: PartDoc; 
   let doc = parseEntry<Record<string, unknown>>(dj, "The document is damaged.");
   // Schemas before the first (none, 0) are read as the first; a step with no migration keeps the document as it is.
   for (let s = Math.max(1, Math.floor(Number(doc.schema) || 1)); s < SCHEMA; s++) doc = MIGRATIONS[s]?.(doc) ?? doc;
-  return { doc: validate(doc), preview: files.get(PREVIEW_FILE) ?? null, results: files.get(RESULTS_ENTRY) ?? null };
+  return { doc: validate(doc), preview: files.get(PREVIEW_FILE) ?? null, results: files.get(RESULTS_ENTRY) ?? null, lost: lost.includes(RESULTS_ENTRY) };
 }
 
 /** Checks the shape of a document read from a file or the journal. */
