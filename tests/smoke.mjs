@@ -6060,8 +6060,8 @@ try {
       `vault UI: folders in the list fold, filter chips narrow it (${tree} | ${foldedList} | ${chipsShown} | ${onlyDrw})`);
     check(top === "explorer,more,close,add,addfolder,savepart,search" && more === "behind,notes,changes,packages,audit,verify,storage,export,tocloud,bin,settings,workflow,users,user" && back === "more:true",
       `vault UI: a slim panel top with the vault's commands in ⋯ (${top} | ${more} | ${back})`);
-    check(ctrlSel === "a.txt,c.txt" && shiftSel === "c.txt,d.txt" && /^Check out\|Get latest\|Change state: Submit for review\|Request change…\|Delete$/.test(multiMenu)
-      && versions === "a.txt:1:Added,b.txt:1:Added,c.txt:1:Added,d.txt:2:both" && /^Open\|Check out\|Get latest\|.*History\|Where used\|Data card\|Rename/.test(oneMenu) && oneSel === "a.txt" && allSel === "a.txt,b.txt,c.txt,d.txt",
+    check(ctrlSel === "a.txt,c.txt" && shiftSel === "c.txt,d.txt" && /^Check out\|Get latest\|Download\|Change state: Submit for review\|Request change…\|Delete$/.test(multiMenu)
+      && versions === "a.txt:1:Added,b.txt:1:Added,c.txt:1:Added,d.txt:2:both" && /^Open\|Check out\|Get latest\|Download\|New version…\|.*History\|Where used\|Data card\|Rename/.test(oneMenu) && oneSel === "a.txt" && allSel === "a.txt,b.txt,c.txt,d.txt",
       `vault UI: Ctrl/Shift multi-select, row menu, check-in / state change / delete for several files (${ctrlSel} | ${shiftSel} | ${multiMenu} | ${versions} | ${oneMenu} | ${oneSel} | ${allSel})`);
     check(nextRev === "becomes revision A|becomes revision A", `vault UI: the state change dialog names the revision each file will get (${nextRev})`);
     check(behindBtn === "1 behind" && /Drawings whose model changed/.test(behindDlg) && /plate\.mcaddrw/.test(behindDlg) && /plate\.mcadprt · v1 → v2/.test(behindDlg) && updated.n === 2 && /^Updated to the latest plate\.mcadprt$/.test(updated.comment) && !updated.lock && !updated.btn,
