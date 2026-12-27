@@ -17,6 +17,8 @@ import { folderHandle, forgetFolder, rememberFolder, vaultFolders } from "./fold
 import type { RecentVault } from "../recent";
 import { fsaDir, MOVED_ON, Vault, VaultError, type FileRec, type Msg, type RefRec, type Resolve, type SearchQuery, type TreeNode, type VDir, STORE } from "./vault";
 import { PASSWORD_MIN } from "./accounts";
+import { cloud, CLOUD_COMPUTER, CloudError, cloudSize, copyToCloud } from "./cloud";
+import { bindCloudLine, cloudDlg, cloudLine, connectDlg, roomHtml } from "./cloudUi";
 import { englishError, vaultIntro, type VaultIntro } from "../script/vaultApi";
 import { chipText, readSentence, relaxCounts, searchOf, smartContext } from "./smartSearch";
 import { hasLoose, withoutChip, type QueryChip } from "../ai/vaultQuery";
@@ -101,7 +103,7 @@ const download = (name: string, data: BlobPart, type: string) => {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 const csvOf = (rows: (string | number)[][]) => rows.map(r => r.map(x => `"${String(x).replace(/"/g, '""')}"`).join(",")).join("\n");
-const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
+const fmtSize = (n: number) => (n >= 1024 ** 3 ? cloudSize(n) : n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
 
 /** A list filter chip (FR-PDM-080). */
 type Chip = "all" | "part" | "assembly" | "drawing" | "other" | "mine" | "behind";
@@ -122,6 +124,8 @@ async function workspace(): Promise<VDir | null> {
 let menuUsed = -1e9;
 if (typeof document !== "undefined") document.addEventListener("pointerdown", e => { if ((e.target as Element | null)?.closest?.("#vault-menu")) menuUsed = performance.now(); }, true);
 if (typeof document !== "undefined") document.addEventListener("keydown", e => { if ((e.target as Element | null)?.closest?.("#vault-menu")) menuUsed = performance.now(); }, true);
+
+type VaultPlace = RecentVault["where"];
 
 export class VaultPanel {
   vault: Vault | null = null;
@@ -273,6 +277,21 @@ export class VaultPanel {
     const back = () => { if (document.visibilityState === "visible") void this.refreshShared(); };
     window.addEventListener("focus", back);
     document.addEventListener("visibilitychange", back);
+    // The cloud: its vaults are listed on the start screen, and a vault that lost its connection comes back by itself.
+    let was = cloud().state, list = "";
+    cloud().listeners.add(() => {
+      const now = cloud().state, names = JSON.stringify([now, cloud().me?.vaults.map(v => v.name)]);
+      if (now === "ok" && was !== "ok" && this.vault && this.where === "cloud") void this.refresh();
+      if (now === "offline" && was !== "offline") this.reconnect();
+      if (!this.vault && names !== list) { void this.render(); this.onChange?.(); void this.startCard(); }
+      was = now; list = names;
+    });
+    window.addEventListener("online", () => { if (cloud().state === "offline") void cloud().refresh().catch(() => {}); });
+  }
+
+  /** Asks the cloud again, less and less often, until it answers. */
+  private reconnect(ms = 5000) {
+    setTimeout(() => { if (cloud().state === "offline") void cloud().refresh().catch(() => this.reconnect(Math.min(60_000, ms * 1.6))); }, ms);
   }
 
   private sharedAt = 0;
@@ -301,6 +320,8 @@ export class VaultPanel {
       if (where === "folder" && this.foldersOk) {
         const f = (await vaultFolders()).find(x => x.name === name);
         if (f) open = () => void this.openFolder(f.key);
+      } else if (where === "cloud") {
+        if (cloud().url) open = () => void this.openCloud(name);
       } else if (where === "browser" && (await this.browserVaults()).includes(name)) open = () => void this.openInBrowser(name).catch(e => toast(t((e as Error).message), true));
     }
     if (!open || this.vault || !name) { row?.remove(); return; }
@@ -341,7 +362,7 @@ export class VaultPanel {
   }
 
   /** The vault's user: the logged-in account in a vault with accounts, else the name kept in this browser. */
-  get user() { return this.vault?.secured ? this.vault.user : storage.get("mc:vaultUser") || "User"; }
+  get user() { return this.vault?.secured || this.vault && this.where === "cloud" ? this.vault.user : storage.get("mc:vaultUser") || "User"; }
   private get computer() {
     let c = storage.get("mc:computer");
     if (!c) { c = `Browser-${Math.random().toString(36).slice(2, 6)}`; storage.set("mc:computer", c); }
@@ -426,11 +447,113 @@ export class VaultPanel {
     return ws ? (await ws.list()).filter(e => e.kind === "dir").map(e => e.name).sort() : [];
   }
 
-  /** Where the open vault lives: a folder on disk or this browser's storage (the Vault menu's Switch to leaves it out). */
-  where: "folder" | "browser" = "browser";
+  /** Where the open vault lives: a folder on disk, this browser's storage or the user's own server (the Vault menu's Switch to leaves it out). */
+  where: VaultPlace = "browser";
+
+  // ---------- cloud vaults (cloud.ts) ----------
+
+  /** The open cloud vault's name, or null. */
+  openCloudName() { return this.vault && this.where === "cloud" ? this.vault.root.name : null; }
+
+  /** Signed in to the cloud, asking when it is not; false when the user cancelled. */
+  private async cloudReady() { const c = cloud(); return (c.state !== "none" && c.state !== "signedout") || connectDlg(this); }
+
+  /** Connect a cloud vault… from the menu or the start screen: straight on to the vault when there is just one. */
+  async connectCloud() {
+    if (!await connectDlg(this)) return;
+    const list = cloud().me?.vaults ?? [];
+    if (this.vault) return;
+    if (list.length === 1) await this.openCloud(list[0].name);
+    else if (list.length) await cloudDlg(this);
+    else await this.newCloudVault();
+  }
+  cloudDlg() { return cloudDlg(this); }
+
+  async openCloud(name: string) {
+    const c = cloud();
+    try {
+      if (!await this.cloudReady()) return;
+      const me = c.me ?? await c.refresh();
+      await this.use(await Vault.open(c.dir(name), me.name, CLOUD_COMPUTER), "cloud");
+    } catch (e) {
+      // Signed out meanwhile (another device did it, or it was not used for long): sign in and go on.
+      if (e instanceof CloudError && e.kind === "signedout") { if (await connectDlg(this)) await this.openCloud(name); return; }
+      if (e instanceof CloudError && e.kind === "gone") void c.refresh().catch(() => {});
+      toast(errText(e), true);
+    }
+  }
+
+  /** Asks for a cloud vault's name and makes it; a name the server refuses is said at the field. Null when cancelled. */
+  private async makeCloud(title: string, value: string, text = "", label = t("Create vault")): Promise<{ name: string } | null> {
+    const d = this.dialog(title, `${text}<label class="v-lbl" for="cl-name">${esc(t("Vault name"))}</label><input id="cl-name" class="cl-url" value="${esc(value)}" maxlength="60" autofocus translate="no" aria-describedby="cl-name-err" /><p class="field-err" id="cl-name-err" role="alert" hidden></p>`, [[t("Cancel"), "cancel"], [label, "ok"]]);
+    const inp = d.el.querySelector<HTMLInputElement>("#cl-name")!, err = d.el.querySelector<HTMLElement>("#cl-name-err")!, ok = d.el.querySelector<HTMLButtonElement>('button[value="ok"]')!;
+    d.el.classList.add("cl-dlg");
+    let made: string | null = null;
+    const go = async () => {
+      if (ok.disabled) return;
+      const name = inp.value.trim();
+      let msg = name ? "" : t("Type a name for the vault, for example the project's name");
+      if (name) {
+        ok.classList.add("busy"); ok.disabled = true;
+        try { made = await cloud().create(name); d.el.close("ok"); return; } catch (e) { msg = errText(e); }
+        ok.classList.remove("busy"); ok.disabled = false;
+      }
+      err.textContent = msg; err.hidden = false;
+      inp.setAttribute("aria-invalid", "true");
+      inp.focus();
+    };
+    d.el.querySelector("form")!.addEventListener("submit", e => { if (((e as SubmitEvent).submitter as HTMLButtonElement | null)?.value !== "cancel") { e.preventDefault(); void go(); } });
+    inp.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void go(); } });
+    await d.done;
+    return made === null ? null : { name: made };
+  }
+
+  async newCloudVault() {
+    if (!await this.cloudReady()) return;
+    const v = await this.makeCloud(t("New cloud vault"), "");
+    if (!v) return;
+    try { await this.use(await Vault.create(cloud().dir(v.name), v.name, cloud().me!.name, CLOUD_COMPUTER, true), "cloud"); }
+    catch (e) { toast(errText(e), true); }
+  }
+
+  /** Copies the open vault, with all its versions and history, into a new cloud vault and opens that one. */
+  async copyToCloud() {
+    const v = this.vault;
+    if (!v || this.where === "cloud" || !await this.cloudReady()) return;
+    const c = cloud(), was = { user: v.user, computer: v.computer };
+    let made = "", d: ReturnType<VaultPanel["dialog"]> | null = null;
+    try {
+      const me = await c.refresh(), entries = await v.exportEntries(false);
+      const kept = (await v.storage()).reduce((a, x) => a + x.bytes, 0);
+      if (kept > me.limit - me.used) { toast(t("{name} needs {size}, and the cloud has {free} left. Purge old versions first, or make room in the cloud.", { name: v.info.name, size: cloudSize(kept), free: cloudSize(Math.max(0, me.limit - me.used)) }), true); return; }
+      const n = await this.makeCloud(t("Copy vault to the cloud"), v.root.name, `<p class="muted">${esc(t("All versions and the history go along ({size}). This vault stays where it is; the two are separate from then on.", { size: cloudSize(kept) }))}</p>`, t("Copy vault"));
+      if (!n) return;
+      made = n.name;
+      let stop = false;
+      d = this.dialog(t("Copying to the cloud"), `<p id="cl-prog" role="status"></p><progress class="cl-prog" max="1" value="0" aria-labelledby="cl-prog"></progress>`, [[t("Stop copying"), "cancel"]]);
+      d.el.classList.add("cl-dlg");
+      const el = d.el, line = el.querySelector("#cl-prog")!, bar = el.querySelector("progress")!;
+      void d.done.then(a => { if (a !== "done") stop = true; });
+      await copyToCloud(c.dir(made), entries, was, me.name, (i, all) => {
+        if (stop) throw new VaultError("Copying was stopped. Nothing was left in the cloud.");
+        line.textContent = t("{i} of {n} files", { i, n: all });
+        bar.value = i / all;
+      });
+      el.close("done");
+      const cv = await Vault.open(c.dir(made), me.name, CLOUD_COMPUTER);
+      made = "";
+      await this.use(cv, "cloud");
+      void c.refresh().catch(() => {});
+    } catch (e) {
+      if (d?.el.open) d.el.close("done");
+      // Half a copy is no vault: it goes, and nothing here has changed.
+      if (made) await c.remove(made).then(id => c.destroy(id)).catch(() => {});
+      toast(errText(e), true);
+    }
+  }
 
   /** Opens a vault given its directory (tests, and the folder picker). */
-  async use(v: Vault, where: "folder" | "browser" = "browser") {
+  async use(v: Vault, where: VaultPlace = "browser") {
     // A vault with user accounts opens after a log in (FR-PDM-037).
     if (v.locked && !(await this.loginDlg(v))) return;
     this.where = where;
@@ -475,8 +598,18 @@ export class VaultPanel {
   }
 
   async refresh() {
+    try { await this.reload(); }
+    catch (e) {
+      // No connection or signed out: what was read last stays on screen, and the cloud line says so.
+      if (!(e instanceof CloudError)) throw e;
+      await this.render();
+      this.changed();
+    }
+  }
+  private async reload() {
     const v = this.vault;
     if (v) {
+      if (this.where === "cloud") cloud().touch(4000);
       // Files and their status are swapped in together: a render while this runs sees the old pair, never a mix.
       const files = await v.files();
       const state = new Map<string, Awaited<ReturnType<Vault["status"]>>>();
@@ -760,6 +893,9 @@ export class VaultPanel {
         const f = (await vaultFolders()).find(x => x.name === r.vault);
         if (!f) return false;
         await this.openFolder(f.key);
+      } else if (r.where === "cloud") {
+        if (!cloud().url) return false;
+        await this.openCloud(r.vault);
       } else {
         if (!(await this.browserVaults()).includes(r.vault)) return false;
         try { await this.openInBrowser(r.vault); } catch { return false; }
@@ -1751,12 +1887,16 @@ export class VaultPanel {
       [t("Integrity check"), () => void this.verify(), false, "verify"],
       [t("Storage"), () => void this.storage(), false, "storage"],
       [t("Export ZIP"), () => void this.exportZip(), false, "export"],
+      this.where === "cloud" ? [t("Manage cloud vaults…"), () => void this.cloudDlg(), false, "cloud"] : [t("Copy vault to the cloud…"), () => void this.copyToCloud(), false, "tocloud"],
       [t("Recycle bin"), () => void this.recycleBinDlg(), false, "bin"],
       null,
       [t("Vault settings"), () => void this.settingsDlg(), false, "settings"],
       [t("Workflow"), () => void this.workflowDlg(), false, "workflow"],
-      [t("Users…"), () => void this.usersDlg(), false, "users"],
-      [t("User: {name}…", { name: this.user }), () => void (this.vault?.secured ? this.accountDlg() : this.userDlg()), false, "user"],
+      // Who works in a cloud vault is settled by the Cloudflare sign-in.
+      ...(this.where !== "cloud" || this.vault?.secured ? [
+        [t("Users…"), () => void this.usersDlg(), false, "users"],
+        [t("User: {name}…", { name: this.user }), () => void (this.vault?.secured ? this.accountDlg() : this.userDlg()), false, "user"],
+      ] as [string, () => void, boolean, string][] : []),
       ...(this.vault?.secured ? [[t("Log out"), () => void this.logout(), false, "logout"] as [string, () => void, boolean, string]] : []),
     ], x, y, back);
   }
@@ -2251,7 +2391,7 @@ export class VaultPanel {
 
   // ---------- dialogs ----------
 
-  private dialog(title: string, html: string, buttons: [string, string][]) {
+  dialog(title: string, html: string, buttons: [string, string][]) {
     // A new element every time: a dialog's close event comes a task after it closes, so on a reused element the
     // event of the dialog before would answer the new one at once (it then stayed open with nothing listening).
     const old = document.getElementById("vault-dlg") as HTMLDialogElement | null;
@@ -2337,8 +2477,15 @@ export class VaultPanel {
       const folders = fsa ? await vaultFolders() : [];
       // Read after the last await: a name typed while the folders were read is kept.
       const typed = h.querySelector<HTMLInputElement>("#v-name")?.value ?? "";
+      const c = cloud(), on = c.state === "ok" || c.state === "offline";
+      const cloudPart = `<p class="v-h">${esc(t("In the cloud"))}</p>
+        ${on ? `${c.me?.vaults.length ? `<div class="v-list">${c.me.vaults.map(x => `<button class="btn small" data-opencloud="${esc(x.name)}" translate="no">${esc(x.name)}</button>`).join("")}</div>` : ""}<p class="cl-startroom">${roomHtml()}</p>
+        <div class="row"><button class="btn small${c.me?.vaults.length ? "" : " primary"}" data-a="new-cloud">${esc(t("New cloud vault…"))}</button><button class="btn small" data-a="cloud">${esc(t("Manage cloud vaults…"))}</button></div>`
+          : `<p class="muted">${esc(c.state === "signedout" ? t("You are signed out of {host}.", { host: c.host }) : t("On your own server, so every computer you sign in on sees the same files."))}</p><div class="row"><button class="btn small" data-a="connect-cloud">${esc(c.state === "signedout" ? t("Sign in") : t("Connect a cloud vault…"))}</button></div>`}`;
+      if (on) c.touch();
       h.innerHTML = `<div class="pad v-start">
         <p class="muted">${esc(t("A vault keeps every version of your files, with check-out, check-in, history and an audit trail."))}</p>
+        ${on ? cloudPart : ""}
         ${user}
         ${names.length ? `<p class="v-h">${esc(tApp("Vaults in this browser", "Vaults in the app"))}</p><div class="v-list">${names.map(n => `<button class="btn small" data-openws="${esc(n)}" translate="no">${esc(n)}</button>`).join("")}</div>` : ""}
         <label class="v-lbl" for="v-name">${esc(t("Vault name"))}</label><div class="row"><input id="v-name" value="${esc(typed)}" maxlength="60" aria-describedby="v-name-err" /><button class="btn small primary" data-a="new-ws"${ws ? "" : " disabled"}>${esc(t("New vault"))}</button></div><p class="field-err v-ferr" id="v-name-err" hidden></p>
@@ -2348,6 +2495,7 @@ export class VaultPanel {
         ${folders.length ? `<div class="v-list">${folders.map(f => `<button class="btn small" data-openfolder="${esc(f.key)}" title="${esc(t("Open the vault in this folder"))}" translate="no">${esc(f.name)}</button>`).join("")}</div>` : ""}
         <div class="row"><button class="btn small primary" data-a="new-dir">${esc(t("New vault in a folder…"))}</button><button class="btn small" data-a="open-dir">${esc(t("Open vault folder…"))}</button></div>`
           : `<p class="muted v-nofsa">${esc(t("A vault in a folder needs Chrome or Edge on a computer. In this browser, use a browser vault and Export ZIP for backups."))}</p>`}
+        ${on ? "" : cloudPart}
       </div>`;
     } else {
       const many = this.selected, picked = new Set(many);
@@ -2433,9 +2581,10 @@ export class VaultPanel {
       const chipN = (c: Chip) => (this.found ? this.files.filter(f => this.found!.ids.has(f.id)) : this.files).filter(this.chipTest(c)).length;
       const chips = this.files.length ? `<div class="v-chips" role="group" aria-label="${esc(t("Show"))}">${CHIPS.filter(([c]) => c === "all" || c === this.filter || chipN(c)).map(([c, l]) => `<button class="v-chip${c === this.filter ? " on" : ""}" data-chip="${c}" aria-pressed="${c === this.filter}">${esc(t(l))}${c === "all" ? "" : ` <span class="v-chip-n">${chipN(c)}</span>`}</button>`).join("")}</div>` : "";
       h.innerHTML = `<div class="pad v-top"><div class="v-title"><b translate="no" title="${esc(v.info.name)}">${esc(v.info.name)}</b><span class="v-who muted" title="${esc(t("User"))}" translate="no">${esc(this.user)}</span><button class="btn small" data-a="explorer" title="${esc(t("The vault as a file manager in a tab of its own: folders, columns, preview, history"))}">${esc(t("Explorer"))}</button><button class="btn small v-more" data-a="more" aria-haspopup="menu" title="${esc(t("More vault commands"))}" aria-label="${esc(t("More vault commands"))}">⋯${this.unseen ? ` <span class="v-badge">${this.unseen}</span>` : ""}</button><button class="btn small" data-a="close">${esc(t("Close vault"))}</button></div>
-        <div class="row"><button class="btn small" data-a="add">${esc(t("Add files…"))}</button><button class="btn small" data-a="addfolder" title="${esc(t("Files already in the vault folder go in where they are, subfolders and all"))}">${esc(t("Add files in this folder…"))}</button><button class="btn small" data-a="savepart"${this.app.doc() && !this.openId ? "" : " disabled"} title="${esc(t("The open part, assembly or drawing becomes a vault file, checked out to you"))}">${esc(t("Save to vault"))}</button>${this.behindCount ? `<button class="btn small v-behind-btn" data-a="behind" title="${esc(t("Assemblies and drawings that use older versions, and local copies behind the vault"))}">${esc(t("{n} behind", { n: this.behindCount }))}</button>` : ""}</div>
+        <div class="row"><button class="btn small" data-a="add">${esc(t("Add files…"))}</button>${this.where === "cloud" ? "" : `<button class="btn small" data-a="addfolder" title="${esc(t("Files already in the vault folder go in where they are, subfolders and all"))}">${esc(t("Add files in this folder…"))}</button>`}<button class="btn small" data-a="savepart"${this.app.doc() && !this.openId ? "" : " disabled"} title="${esc(t("The open part, assembly or drawing becomes a vault file, checked out to you"))}">${esc(t("Save to vault"))}</button>${this.behindCount ? `<button class="btn small v-behind-btn" data-a="behind" title="${esc(t("Assemblies and drawings that use older versions, and local copies behind the vault"))}">${esc(t("{n} behind", { n: this.behindCount }))}</button>` : ""}</div>
         <div class="row v-search"><input id="v-q" type="search" value="${esc(this.found?.label ?? "")}" placeholder="${esc(t("Search the vault"))}" aria-label="${esc(t("Search the vault"))}" /><button class="btn small" data-a="search">${esc(t("Advanced…"))}</button>${this.found ? `<button class="btn small" data-a="clearq">${esc(t("Clear"))}</button>` : ""}</div>
         <input type="file" id="v-files" multiple hidden /></div>
+        ${this.where === "cloud" ? `<div class="v-cloud" role="status" tabindex="-1">${cloudLine()}</div>` : ""}
         ${this.smartHtml(shown.length)}
         ${chips}
         <div class="v-files" role="group" tabindex="-1" aria-label="${esc(t("Vault files"))}">${shown.length ? list : this.found ? `<p class="muted pad v-none">${esc(t("No file matches “{q}”", { q: this.found.label }))} <button class="btn small" data-a="clearq">${esc(t("Clear search"))}</button></p>${this.smart?.relax.length ? `<div class="pad v-relax">${this.smart.relax.map(r => `<button class="btn small" data-qrelax="${esc(r.key)}">${esc(t("Without “{c}”: {n} file|Without “{c}”: {n} files", { c: r.label, n: r.n }))}</button>`).join("")}</div>` : ""}` : this.filter !== "all" ? `<p class="muted pad v-none">${esc(t("No file in this view"))} <button class="btn small" data-chip="all">${esc(t("Show all files"))}</button></p>` : `<p class="muted pad v-none">${esc(t("No files yet: add files or save the open part to the vault."))}</p>`}</div>
@@ -2460,6 +2609,13 @@ export class VaultPanel {
       ${sm?.dropped?.length ? `<p class="muted pad v-aidrop">${esc(t("Left out, the vault has no such names: {list}", { list: sm.dropped.join(", ") }))}</p>` : ""}`;
   }
 
+  /** The cloud line's button (also the explorer's). */
+  cloudAct(a: "signin" | "retry" | "room") {
+    if (a === "signin") void connectDlg(this);
+    else if (a === "retry") void cloud().refresh().then(() => this.refresh()).catch(e => toast(errText(e), true));
+    else void this.storage();
+  }
+
   private wire() {
     const h = this.host;
     h.querySelector<HTMLInputElement>("#v-user")?.addEventListener("change", e => {
@@ -2468,6 +2624,9 @@ export class VaultPanel {
     });
     h.querySelectorAll<HTMLElement>("[data-openws]").forEach(b => b.addEventListener("click", () => void this.openInBrowser(b.dataset.openws!).catch(e => toast(t((e as Error).message), true))));
     h.querySelectorAll<HTMLElement>("[data-openfolder]").forEach(b => b.addEventListener("click", () => void this.openFolder(b.dataset.openfolder!)));
+    h.querySelectorAll<HTMLElement>("[data-opencloud]").forEach(b => b.addEventListener("click", () => void this.openCloud(b.dataset.opencloud!)));
+    const line = h.querySelector<HTMLElement>(".v-cloud");
+    if (line) bindCloudLine(line, a => this.cloudAct(a));
     const refocus = (sel: string) => h.querySelector<HTMLElement>(sel)?.focus();
     h.querySelectorAll<HTMLElement>(".v-folder").forEach(b => {
       const dir = b.dataset.folder!;
@@ -2550,6 +2709,9 @@ export class VaultPanel {
         case "new-dir": void this.pickFolder(true); break;
         case "open-dir": void this.pickFolder(false); break;
         case "close": void this.closeVault(); break;
+        case "connect-cloud": void this.connectCloud(); break;
+        case "new-cloud": void this.newCloudVault(); break;
+        case "cloud": void this.cloudDlg(); break;
         case "add": files?.click(); break;
         case "addfolder": void this.addFolderFiles(); break;
         case "savepart": void this.saveOpenDoc(); break;

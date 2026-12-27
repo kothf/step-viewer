@@ -17,7 +17,7 @@ export interface RecentEntry {
   thumb?: string;
 }
 /** A vault file behind a recent entry: the vault (its folder or browser storage name) and the file's id. */
-export interface RecentVault { vault: string; where: "folder" | "browser"; id: string }
+export interface RecentVault { vault: string; where: "folder" | "browser" | "cloud"; id: string }
 interface Stored extends RecentEntry { key: string; files: { name: string; data: ArrayBuffer }[] }
 
 export const RECENT_MAX = 8;

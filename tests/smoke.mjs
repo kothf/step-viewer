@@ -5831,9 +5831,9 @@ try {
     await mp.click('#vault-win [data-a="close"]');
     await mp.waitForFunction(() => document.querySelector("#vault-panel").parentElement.id === "tab-vault", null, { timeout: 5000 }).catch(() => {});
     const home = await mp.evaluate(() => document.querySelector("#vault-panel").parentElement.id);
-    check(btnShown && closed === "new-dir,open-dir,new-ws,import,panel,explorer" && lit === "Picked folder", `vault menu: Vault button and menu, new vault in a picked folder (${btnShown}, ${closed}, ${lit})`);
-    check(/v1 · .*checked out/.test(title1) && saved === "false/true" && opened === "save-,co-,ci,undo,latest,hist,add,addfolder,search,explorer,panel,settings,users,close" && refused === true && savedAgain === false && hist === "v2:Renamed|v1:Added", `vault menu: an assembly saved to the vault, saved into the working copy, checked in and out from the menu (${title1}, ${saved}, ${opened}, ${refused}, ${savedAgain}, ${hist})`);
-    check(again === "new-dir,open-dir,folder,new-ws,import,panel,explorer" && folderName === "Picked folder" && /\.mcadasm/.test(row) && /v2/.test(row) && home === "tab-vault", `vault menu: the vault folder is remembered and reopens; the file list opens in a window without the side panel (${again}, ${folderName}, ${row}, ${home})`);
+    check(btnShown && closed === "new-dir,open-dir,new-ws,import,connect-cloud,panel,explorer" && lit === "Picked folder", `vault menu: Vault button and menu, new vault in a picked folder (${btnShown}, ${closed}, ${lit})`);
+    check(/v1 · .*checked out/.test(title1) && saved === "false/true" && opened === "save-,co-,ci,undo,latest,hist,add,addfolder,search,explorer,panel,settings,tocloud,users,close" && refused === true && savedAgain === false && hist === "v2:Renamed|v1:Added", `vault menu: an assembly saved to the vault, saved into the working copy, checked in and out from the menu (${title1}, ${saved}, ${opened}, ${refused}, ${savedAgain}, ${hist})`);
+    check(again === "new-dir,open-dir,folder,new-ws,import,connect-cloud,panel,explorer" && folderName === "Picked folder" && /\.mcadasm/.test(row) && /v2/.test(row) && home === "tab-vault", `vault menu: the vault folder is remembered and reopens; the file list opens in a window without the side panel (${again}, ${folderName}, ${row}, ${home})`);
     await ctx.close();
   }
 
@@ -6058,7 +6058,7 @@ try {
     check(/Changes not checked in .*docs\/specs\/e\.txt/.test(remind) && stillOpen, `vault UI: closing the vault with changes not checked in reminds first (${remind}, ${stillOpen})`);
     check(tree === "plate.mcaddrw,plate.mcadprt,[docs],[docs/specs],e.txt" && foldedList === "plate.mcaddrw,plate.mcadprt,[docs]" && chipsShown === "All|Parts 1|Drawings 1|Other files 1" && onlyDrw === "plate.mcaddrw",
       `vault UI: folders in the list fold, filter chips narrow it (${tree} | ${foldedList} | ${chipsShown} | ${onlyDrw})`);
-    check(top === "explorer,more,close,add,addfolder,savepart,search" && more === "behind,notes,changes,packages,audit,verify,storage,export,bin,settings,workflow,users,user" && back === "more:true",
+    check(top === "explorer,more,close,add,addfolder,savepart,search" && more === "behind,notes,changes,packages,audit,verify,storage,export,tocloud,bin,settings,workflow,users,user" && back === "more:true",
       `vault UI: a slim panel top with the vault's commands in ⋯ (${top} | ${more} | ${back})`);
     check(ctrlSel === "a.txt,c.txt" && shiftSel === "c.txt,d.txt" && /^Check out\|Get latest\|Change state: Submit for review\|Request change…\|Delete$/.test(multiMenu)
       && versions === "a.txt:1:Added,b.txt:1:Added,c.txt:1:Added,d.txt:2:both" && /^Open\|Check out\|Get latest\|.*History\|Where used\|Data card\|Rename/.test(oneMenu) && oneSel === "a.txt" && allSel === "a.txt,b.txt,c.txt,d.txt",
@@ -17753,6 +17753,35 @@ try {
     const twin = await other.evaluate(() => window.__sv.vault.vault.add("plate.step", new TextEncoder().encode("x")).then(() => "ok", e => e.message));
     check(won === 1 && /Checked out by/.test(latest) && /already in the vault/.test(twin),
       `vault two users: one check-out wins a race, the other user's Get latest and a second file of the same path are refused (${won} | ${latest} | ${twin})`);
+    await ctx.close();
+  }
+
+  // --- Cloud vault (1.1050.0): connecting with the sign-in page, a file in and out, the room used, a server that goes away. ---
+  if (inShard(7)) {
+    const { cloudRig, signIn } = await import("./human/cloudrig.mjs");
+    const rig = await cloudRig(), ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } }), pg = await ctx.newPage();
+    pg.on("pageerror", e => errors.push(e.message));
+    await pg.addInitScript(() => localStorage.setItem("sv:tips", "off"));
+    await pg.goto(`${origin}/index.html?debug`);
+    await pg.waitForFunction(() => window.__sv);
+    await signIn(pg, rig);
+    await pg.fill("#cl-name", "Cloudy"); await pg.keyboard.press("Enter");
+    await pg.waitForFunction(() => window.__sv.vault.where === "cloud" && window.__sv.vault.vault);
+    await pg.setInputFiles("#v-files", [{ name: "note.txt", mimeType: "text/plain", buffer: Buffer.alloc(200_000, 7) }]);
+    await pg.waitForSelector("#vault-panel .v-row");
+    const line = () => pg.$eval("#vault-panel .v-cloud", e => e.textContent.replace(/\s+/g, " ").trim());
+    await pg.waitForFunction(() => /1\d\d KB of 5 GB used|2\d\d KB of 5 GB used/.test(document.querySelector("#vault-panel .v-cloud").textContent), null, { timeout: 15000 }).catch(() => {});
+    const room = await line(), kept = rig.store.vaults.get("Cloudy")?.files.get("note.txt")?.size;
+    rig.down = true;
+    await pg.click('#vault-panel .v-row'); await pg.click('#vault-panel [data-a="co"]');
+    await pg.waitForFunction(() => /No connection/.test(document.querySelector("#vault-panel .v-cloud").textContent), null, { timeout: 15000 }).catch(() => {});
+    const off = await line(), rows = await pg.$$eval("#vault-panel .v-row", r => r.length);
+    rig.down = false;
+    await pg.click('#vault-panel [data-cl="retry"]').catch(() => {});
+    await pg.waitForFunction(() => /of 5 GB used/.test(document.querySelector("#vault-panel .v-cloud").textContent), null, { timeout: 15000 }).catch(() => {});
+    const back = await line();
+    check(/^(19|20)\d KB of 5 GB used$/.test(room) && kept === 200_000 && /No connection/.test(off) && rows === 1 && /5 GB used/.test(back),
+      `cloud vault: sign in, a file kept on the server, the room used, no connection said and gone again (${room} | ${kept} | ${off} | ${rows} | ${back})`);
     await ctx.close();
   }
 

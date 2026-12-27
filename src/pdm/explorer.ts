@@ -3,6 +3,7 @@
 // Ctrl/Shift, a right-click menu, drag and drop to move or add), a preview on the right and the selected file's
 // data card, versions, references and bill of materials in tabs under the list. The side panel's Vault tab stays
 // the quick list; both run the same commands through `VaultPanel`, so a change made in one shows in the other.
+import { bindCloudLine } from "./cloudUi";
 import { chev, icon, type IconName } from "../icons";
 import { onLangChange, t, tAs } from "../i18n";
 import "./explorer.css";
@@ -310,6 +311,7 @@ export class VaultExplorer {
     const focusKey = hadFocus?.closest<HTMLElement>(".vx-row")?.dataset.key ?? null;
     const focusQ = hadFocus?.classList.contains("vx-q") ? (hadFocus as HTMLInputElement).selectionStart : null;
     this.el.innerHTML = `${this.barHtml()}${this.filtersOpen ? this.filtersHtml() : ""}
+      ${this.panel.where === "cloud" ? '<div class="vx-cloud" role="status" tabindex="-1"></div>' : ""}
       <div class="vx-main">
         <nav class="vx-tree" aria-label="${esc(t("Folders"))}"><ul role="tree" aria-label="${esc(t("Folders"))}">${this.treeHtml()}</ul></nav>
         <div class="vx-center">
@@ -321,6 +323,8 @@ export class VaultExplorer {
         <aside class="vx-prev" aria-label="${esc(t("Preview"))}"></aside>
       </div>
       <input type="file" class="vx-files" multiple hidden />`;
+    const line = this.el.querySelector<HTMLElement>(".vx-cloud");
+    if (line) bindCloudLine(line, a => this.panel.cloudAct(a));
     this.grips();
     const list = this.el.querySelector<HTMLElement>(".vx-list")!;
     list.scrollTop = keepScroll;

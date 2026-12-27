@@ -1,7 +1,7 @@
 // The vault by hand (FR-PDM): a browser vault, a part saved to it, check-out / check-in, history, states (Draft →
 // review → Released → change), the part's drawing beside it, the explorer. Ids follow the test list in
 // /mnt/project-files/tests/vault-tests.md. Every step is a real click or key; window.__sv is only read.
-import { open, snap, check, finish, makeBlock, idle, cmd } from "./lib.mjs";
+import { open, snap, check, finish, makeBlock, idle, cmd, changePart, WS } from "./lib.mjs";
 const { browser, pg } = await open("vault");
 const dlg = "#vault-dlg[open]";
 const okDlg = () => pg.click(`${dlg} button[value="ok"]`);
@@ -66,8 +66,7 @@ await step("D1", "a new file is in state Draft in the panel, header chip and too
 
 // C2 Ctrl+S writes the working copy; no new version.
 await step("C2", "Ctrl+S on a checked-out part writes its working copy (no new version, marked modified)", async () => {
-  // a change: a second sketch + extrude on top would be long; a chamfer-free change = the extrude undone and done again
-  await pg.mouse.click(700, 450); await pg.keyboard.press("Control+z"); await idle(pg); await pg.keyboard.press("Control+y"); await idle(pg);
+  await changePart(pg);
   const dp = await pg.evaluate(() => window.__sv.modeller?.store?.dirty ?? null);
   const dirty = await pg.evaluate(() => document.title);
   await pg.keyboard.press("Control+s");

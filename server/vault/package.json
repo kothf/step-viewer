@@ -1,0 +1,8 @@
+{
+  "name": "mobiuscad-vault-server",
+  "private": true,
+  "type": "module",
+  "description": "Cloud vault server for MöbiusCAD: files on your own disk, sign in through Cloudflare Access",
+  "engines": { "node": ">=22" },
+  "scripts": { "start": "node server.mjs", "test": "node --test" }
+}

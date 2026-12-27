@@ -9,6 +9,7 @@ const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;
 export const storage = {
   get(k: string) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k: string, v: string) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+  remove(k: string) { try { localStorage.removeItem(k); } catch { /* private mode */ } },
 };
 
 // ---------- toasts ----------

@@ -2643,6 +2643,7 @@ private get result(): FlowResult | null { const st = this.host.study(); return s
 
   /** The field a change came from: the tab is drawn again after it (at once, and after a rebuild), which drops the focus. */
   private refocus = "";
+  private refocusEnd = 0;
   /** Called after the Study tab is drawn: puts the keyboard back on the field that changed. */
   treeShown() {
     for (const l of document.querySelectorAll<HTMLElement>("#sim-tree label[title]")) { const c = l.querySelector<HTMLElement>("input, select"); if (c && !c.getAttribute("aria-description")) c.setAttribute("aria-description", l.title); }
@@ -2651,7 +2652,8 @@ private get result(): FlowResult | null { const st = this.host.study(); return s
     if (!this.refocus) return;
     const el = document.querySelector<HTMLElement>(this.refocus);
     if (el && document.activeElement !== el && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) el.focus();
-    if (el) setTimeout(() => { this.refocus = ""; }, 400);
+    // Kept for the slower redraws after a rebuild; one timer, so a field changed in the meantime keeps its own turn.
+    if (el) { clearTimeout(this.refocusEnd); this.refocusEnd = window.setTimeout(() => { this.refocus = ""; }, 2000); }
   }
 
   private tunnelHtml(fl: FlowSetup, busy: string): string {
