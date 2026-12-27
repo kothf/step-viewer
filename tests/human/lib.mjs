@@ -23,6 +23,15 @@ export async function open(name, query = "") {
   await pg.goto(`${BASE}/index.html?debug${query}`);
   await pg.waitForFunction(() => window.__sv);
   pg.name = name;
+  // HT_CLOUD=1: the vault scripts run on a cloud vault (cloudrig.mjs) instead of one in the browser.
+  if (process.env.HT_CLOUD) {
+    const { cloudRig, signIn, onCloud } = await import("./cloudrig.mjs");
+    pg.rig = await cloudRig();
+    await signIn(pg, pg.rig);
+    await pg.keyboard.press("Escape");
+    await pg.waitForTimeout(300);
+    onCloud(pg);
+  }
   return { browser, pg };
 }
 export async function snap(pg, label) {
@@ -125,6 +134,16 @@ export async function makeBlock(pg, w = 100, h = 60, depth = 20) {
   if (await pg.isVisible("#mc-ok")) await pg.click("#mc-ok");
   await idle(pg);
 }
+/** A real change to the open part that needs no picking: its units, mm to inches or back (an undo + redo is no change since 1.1016.0). */
+export async function changePart(pg) {
+  const inch = /in/.test(await pg.$eval("#st-units", e => e.textContent));
+  await pg.click("#st-units");
+  await pg.click(`#st-units-menu [data-u="${inch ? "mm" : "in"}"]`);
+  await idle(pg);
+}
+/** How the Vault menu names the vaults under test, and the name field's id (HT_CLOUD=1: vaults on a cloud server). */
+export const WS = process.env.HT_CLOUD ? "cloud:" : "ws:";
+export const VNAME = process.env.HT_CLOUD ? "cl-name" : "v-name";
 /** Opens files with File ▸ Open, as a person does (the file chooser gets the paths). */
 export async function openFiles(pg, paths) {
   await pg.click("#file-btn");

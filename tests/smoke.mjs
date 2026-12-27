@@ -17756,6 +17756,35 @@ try {
     await ctx.close();
   }
 
+  // --- Cloud vault (1.1050.0): connecting with the sign-in page, a file in and out, the room used, a server that goes away. ---
+  if (inShard(7)) {
+    const { cloudRig, signIn } = await import("./human/cloudrig.mjs");
+    const rig = await cloudRig(), ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } }), pg = await ctx.newPage();
+    pg.on("pageerror", e => errors.push(e.message));
+    await pg.addInitScript(() => localStorage.setItem("sv:tips", "off"));
+    await pg.goto(`${origin}/index.html?debug`);
+    await pg.waitForFunction(() => window.__sv);
+    await signIn(pg, rig);
+    await pg.fill("#cl-name", "Cloudy"); await pg.keyboard.press("Enter");
+    await pg.waitForFunction(() => window.__sv.vault.where === "cloud" && window.__sv.vault.vault);
+    await pg.setInputFiles("#v-files", [{ name: "note.txt", mimeType: "text/plain", buffer: Buffer.alloc(200_000, 7) }]);
+    await pg.waitForSelector("#vault-panel .v-row");
+    const line = () => pg.$eval("#vault-panel .v-cloud", e => e.textContent.replace(/\s+/g, " ").trim());
+    await pg.waitForFunction(() => /1\d\d KB of 5 GB used|2\d\d KB of 5 GB used/.test(document.querySelector("#vault-panel .v-cloud").textContent), null, { timeout: 15000 }).catch(() => {});
+    const room = await line(), kept = rig.store.vaults.get("Cloudy")?.files.get("note.txt")?.size;
+    rig.down = true;
+    await pg.click('#vault-panel .v-row'); await pg.click('#vault-panel [data-a="co"]');
+    await pg.waitForFunction(() => /No connection/.test(document.querySelector("#vault-panel .v-cloud").textContent), null, { timeout: 15000 }).catch(() => {});
+    const off = await line(), rows = await pg.$$eval("#vault-panel .v-row", r => r.length);
+    rig.down = false;
+    await pg.click('#vault-panel [data-cl="retry"]').catch(() => {});
+    await pg.waitForFunction(() => /of 5 GB used/.test(document.querySelector("#vault-panel .v-cloud").textContent), null, { timeout: 15000 }).catch(() => {});
+    const back = await line();
+    check(/^(19|20)\d KB of 5 GB used$/.test(room) && kept === 200_000 && /No connection/.test(off) && rows === 1 && /5 GB used/.test(back),
+      `cloud vault: sign in, a file kept on the server, the room used, no connection said and gone again (${room} | ${kept} | ${off} | ${rows} | ${back})`);
+    await ctx.close();
+  }
+
   // --- Buckling study (1.936.0): a 20 × 20 × 200 steel bar held at one end and pushed on the other with 10 kN.
   // Euler, fixed-free: P = π² E I / (4 L²) = π² · 210 000 · 13 333 / 160 000 = 172.7 kN, so the lowest load factor is 17.3. ---
   if (inShard(7)) {

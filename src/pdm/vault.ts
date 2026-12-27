@@ -22,6 +22,10 @@ export interface VDir {
   write(name: string, data: Uint8Array | string): Promise<void>;
   list(): Promise<{ name: string; kind: "file" | "dir" }[]>;
   remove(name: string): Promise<void>;
+  /** A file's size and SHA-256 without reading it, where the directory knows them (a cloud vault). */
+  stat?(name: string): Promise<{ size: number; sha: string } | null>;
+  /** The time all users of the directory go by (a cloud vault's server), in ms; absent: this computer's clock. */
+  clock?(): number;
 }
 
 export const STORE = ".mcadvault";
@@ -149,6 +153,8 @@ function guarded(d: VDir, ok: () => boolean): VDir {
     async write(name, data) { stop(); return d.write(name, data); },
     list: () => d.list(),
     async remove(name) { stop(); return d.remove(name); },
+    ...(d.clock ? { clock: () => d.clock!() } : {}),
+    ...(d.stat ? { stat: (name: string) => d.stat!(name) } : {}),
   };
 }
 
@@ -161,6 +167,9 @@ export class Vault {
     this.root = guarded(root, () => !this.locked);
     this.store = guarded(store, () => !this.locked);
   }
+
+  /** Now, by the clock everyone in this vault goes by: records are put in order by it, and two computers' clocks may differ by minutes. */
+  private now() { return new Date(this.root.clock?.() ?? Date.now()).toISOString(); }
 
   // ---------- accounts and log in (FR-PDM-037) ----------
 
@@ -218,7 +227,7 @@ export class Vault {
     if (first && (!sameName(name, this.user) || !roles.includes("Admin"))) throw new VaultError("The first account is yours, as an Admin.");
     const r = ROLES.filter(x => roles.includes(x));
     if (!r.length) throw new VaultError("Give the user at least one role.");
-    list.push({ name, ...(await hashPassword(password)), roles: r, created: new Date().toISOString(), ...(first ? {} : { reset: true }) });
+    list.push({ name, ...(await hashPassword(password)), roles: r, created: this.now(), ...(first ? {} : { reset: true }) });
     this.info.accounts = list;
     if (first) { this.user = name; this.authed = true; }
     if (!this.info.users.includes(name)) this.info.users.push(name);
@@ -282,10 +291,10 @@ export class Vault {
   }
 
   /** Makes a vault in an empty (or not yet vaulted) directory (FR-PDM-001). */
-  static async create(root: VDir, name: string, user: string, computer: string): Promise<Vault> {
+  static async create(root: VDir, name: string, user: string, computer: string, shared = false): Promise<Vault> {
     if (await root.dir(STORE, false)) throw new VaultError("This folder already holds a vault: open it instead.");
     const store = (await root.dir(STORE, true))!;
-    const info: VaultInfo = { format: "mobiuscad-vault", version: 1, name: name.trim() || root.name, created: new Date().toISOString(), users: [user], commentRequired: true };
+    const info: VaultInfo = { format: "mobiuscad-vault", version: 1, name: name.trim() || root.name, created: new Date(root.clock?.() ?? Date.now()).toISOString(), users: [user], commentRequired: true, ...(shared ? { shared } : {}) };
     await store.write("vault.json", json(info));
     for (const d of ["objects", "files", "log"]) await store.dir(d, true);
     const v = new Vault(root, store, info, user, computer);
@@ -395,7 +404,7 @@ export class Vault {
   }
 
   private async writeLock(id: string, r: Omit<LockRec, "user" | "computer" | "at">) {
-    const at = new Date().toISOString();
+    const at = this.now();
     await (await this.sub("locks")).write(`${id}~${at.replace(/[:.]/g, "-")}~${newId()}.json`, json({ user: this.user, computer: this.computer, at, ...r }));
   }
 
@@ -439,7 +448,7 @@ export class Vault {
   }
 
   private async log(action: string, e: Omit<LogEntry, "at" | "user" | "action"> = {}) {
-    const at = new Date().toISOString();
+    const at = this.now();
     const entry: LogEntry = { at, seq: this.seq++, user: this.user, action, ...e };
     await (await this.sub("log")).write(`${at.replace(/[:.]/g, "-")}-${newId()}.json`, json(entry));
   }
@@ -461,7 +470,7 @@ export class Vault {
   private async putObject(data: Uint8Array) {
     const sha = await sha256(data);
     const objs = await this.sub("objects");
-    if (!(await objs.read(sha))) await objs.write(sha, data);
+    if (!(await (objs.stat ? objs.stat(sha) : objs.read(sha)))) await objs.write(sha, data);
     return sha;
   }
 
@@ -531,11 +540,12 @@ export class Vault {
   /** Badge facts for a file (FR-PDM-016). */
   private sameMemo = new Map<string, boolean>();
   /** A working copy packed again without changes counts as its latest version (see `sameDoc`), remembered by both hashes. */
-  private async sameAs(f: FileRec, data: Uint8Array, sha: string) {
+  private async sameAs(f: FileRec, data: Uint8Array | (() => Promise<Uint8Array | null>), sha: string) {
     const key = `${sha}|${this.latest(f).sha}`;
     let v = this.sameMemo.get(key);
     if (v === undefined) {
-      v = await sameDoc(f.path, data, await this.object(this.latest(f).sha)).catch(() => false);
+      const mine = typeof data === "function" ? await data() : data;
+      v = !!mine && await sameDoc(f.path, mine, await this.object(this.latest(f).sha)).catch(() => false);
       if (this.sameMemo.size > 500) this.sameMemo.clear();
       this.sameMemo.set(key, v);
     }
@@ -543,13 +553,16 @@ export class Vault {
   }
 
   async status(f: FileRec) {
-    const w = await this.working(f.path);
-    const sha = w ? await sha256(w) : null;
+    // A cloud vault knows its files' hashes: a list of files is not downloaded to see what changed.
+    const { dir, name } = await this.folderOf(f.path, false);
+    const known = dir?.stat ? await dir.stat(name) : undefined;
+    const w = known === undefined ? await this.working(f.path) : null;
+    const sha = known ? known.sha : w ? await sha256(w) : null;
     return {
       mine: f.checkout?.user === this.user && f.checkout.computer === this.computer,
       by: f.checkout?.user ?? null,
-      modified: !!sha && sha !== this.latest(f).sha && !await this.sameAs(f, w!, sha),
-      missing: !w,
+      modified: !!sha && sha !== this.latest(f).sha && !await this.sameAs(f, w ?? (() => this.working(f.path)), sha),
+      missing: !sha,
     };
   }
 
@@ -569,7 +582,7 @@ export class Vault {
     const sha = await this.putObject(data);
     const refs = await this.indexRefs(path, data);
     // Taken just before the record is written: when two computers add the same path, the earlier record keeps it.
-    const stamp = performance.timeOrigin + performance.now();
+    const stamp = this.root.clock?.() ?? performance.timeOrigin + performance.now();
     const at = new Date(Math.floor(stamp)).toISOString();
     const f: FileRec = { id: newId(), path, kind: kindOf(path), created: at, stamp, state, card, versions: [{ n: 1, sha, size: data.length, at, user: this.user, comment, state, refs, card: { ...card } }] };
     if (extra) Object.assign(f, extra);
@@ -602,7 +615,7 @@ export class Vault {
     if (have.checkout) throw new VaultError("Checked out by {user}.", { user: have.checkout.user });
     const sha = await this.putObject(data);
     const n = this.latest(have).n + 1;
-    have.versions.push({ n, sha, size: data.length, at: new Date().toISOString(), user: this.user, comment, state: src.state, refs: [], card: { ...(have.card ?? {}) } });
+    have.versions.push({ n, sha, size: data.length, at: this.now(), user: this.user, comment, state: src.state, refs: [], card: { ...(have.card ?? {}) } });
     Object.assign(have, { outputOf, state: src.state }, src.revision ? { revision: src.revision } : {});
     await this.writeWorking(have.path, data);
     await this.saveRec(have);
@@ -655,7 +668,7 @@ export class Vault {
       await this.writeLock(id, { kind: "free", retract: true });
       throw new VaultError("Checked out by {user}.", { user: now.checkout!.user });
     }
-    now.checkout = { user: this.user, at: new Date().toISOString(), computer: this.computer, base };
+    now.checkout = { user: this.user, at: this.now(), computer: this.computer, base };
     await this.saveRec(now);
     await this.log("check out", { file: id, path: f.path, version: base });
     return now;
@@ -690,7 +703,7 @@ export class Vault {
       n = this.latest(f).n + 1;
       // Properties edited in the document come back into the data card (both ways, FR-PDM-040).
       f.card = this.cardFromProps(f.kind, await readProps(f.path, data), f.card ?? {});
-      f.versions.push({ n, sha, size: data.length, at: new Date().toISOString(), user: this.user, comment: comment.trim(), state: f.state, refs: await this.indexRefs(f.path, data), card: { ...f.card } });
+      f.versions.push({ n, sha, size: data.length, at: this.now(), user: this.user, comment: comment.trim(), state: f.state, refs: await this.indexRefs(f.path, data), card: { ...f.card } });
     }
     if (!keep) { delete f.checkout; await this.writeLock(id, { kind: "free" }); }
     else if (n && f.checkout) { f.checkout.base = n; await this.writeLock(id, { kind: "free" }); await this.writeLock(id, { kind: "lock", base: n }); }
@@ -900,7 +913,7 @@ export class Vault {
     if (!v) throw new VaultError("Version {n} does not exist.", { n });
     if (v.purged) throw new VaultError("This version was purged: only its history entry is kept.");
     const m = this.latest(f).n + 1;
-    f.versions.push({ n: m, sha: v.sha, size: v.size, at: new Date().toISOString(), user: this.user, comment: `Rolled back to version ${n}`, state: f.state, rolledBackFrom: n, refs: v.refs, card: v.card });
+    f.versions.push({ n: m, sha: v.sha, size: v.size, at: this.now(), user: this.user, comment: `Rolled back to version ${n}`, state: f.state, rolledBackFrom: n, refs: v.refs, card: v.card });
     await this.writeWorking(f.path, await this.object(v.sha));
     await this.saveRec(f);
     await this.log("roll back", { file: id, path: f.path, version: m, details: `from version ${n}` });
@@ -1002,7 +1015,7 @@ export class Vault {
     const n = max + 1;
     const value = formatNumber(this.numbering.pattern, n, card);
     // Its own record, named by the counter: concurrent writers never overwrite each other (FR-PDM-071).
-    await dir.write(`${String(n).padStart(8, "0")}-${newId()}.json`, json({ n, value, at: new Date().toISOString(), user: this.user }));
+    await dir.write(`${String(n).padStart(8, "0")}-${newId()}.json`, json({ n, value, at: this.now(), user: this.user }));
     await this.log("issue number", { details: value });
     return value;
   }
@@ -1257,7 +1270,7 @@ export class Vault {
     const bad = chk.find(c => c.problems.length);
     if (bad) throw new VaultError("{path}: {problem}", { path: bad.path, problem: fmtMsg(bad.problems[0]) });
     const out: Record<string, string | undefined> = {};
-    const at = new Date().toISOString();
+    const at = this.now();
     for (const id of ids) {
       const f = await this.file(id);
       const tr = this.transitionsOf(f).find(x => x.name === name)!;
@@ -1297,7 +1310,7 @@ export class Vault {
     }
     // Files released together are recorded as a release package (FR-PDM-054).
     const tgt = this.workflow.transitions.find(x => x.name === name);
-    if (ids.length > 1 && tgt && this.stateOf(tgt.to).released && !comment.startsWith("ECO-")) await this.makeBaseline(`${name} ${new Date().toISOString().slice(0, 10)}`, ids);
+    if (ids.length > 1 && tgt && this.stateOf(tgt.to).released && !comment.startsWith("ECO-")) await this.makeBaseline(`${name} ${this.now().slice(0, 10)}`, ids);
     return out;
   }
 
@@ -1349,7 +1362,7 @@ export class Vault {
     if (mine) { await this.writeWorking(f.path, nb); return; }
     const sha = await this.putObject(nb);
     const n = this.latest(f).n + 1;
-    f.versions.push({ n, sha, size: nb.length, at: new Date().toISOString(), user: this.user, comment, state: f.state, refs: await this.indexRefs(f.path, nb), card: { ...(f.card ?? {}) } });
+    f.versions.push({ n, sha, size: nb.length, at: this.now(), user: this.user, comment, state: f.state, refs: await this.indexRefs(f.path, nb), card: { ...(f.card ?? {}) } });
     if (!(await this.status({ ...f, versions: f.versions.slice(0, -1) })).modified) await this.writeWorking(f.path, nb);
     await this.saveRec(f);
     await this.log("check in", { file: f.id, path: f.path, version: n, details: comment });
@@ -1357,7 +1370,7 @@ export class Vault {
 
   private async removeWorking(path: string) {
     const { dir, name } = await this.folderOf(path, false);
-    if (dir && await dir.read(name)) await dir.remove(name);
+    if (dir && await (dir.stat ? dir.stat(name) : dir.read(name))) await dir.remove(name);
   }
 
   /** Files whose versions (any) reference this one: they block a delete (FR-PDM-025). */
@@ -1372,7 +1385,7 @@ export class Vault {
     if (f.checkout) throw new VaultError("Checked out by {user}.", { user: f.checkout.user });
     const users = await this.usersOf(id);
     if (users.length) throw new VaultError("Used by {list}: it cannot be deleted.", { list: users.map(u => u.path).join(", ") });
-    f.deleted = { at: new Date().toISOString(), user: this.user };
+    f.deleted = { at: this.now(), user: this.user };
     await this.removeWorking(f.path);
     await this.saveRec(f);
     await this.log("delete", { file: id, path: f.path, version: this.latest(f).n });
@@ -1566,7 +1579,7 @@ export class Vault {
     if (!title.trim()) throw new VaultError("A change request needs a title.");
     if (!files.length) throw new VaultError("Pick the files the change affects.");
     const n = (await this.changes()).reduce((m, c) => Math.max(m, parseInt(c.number.replace(/\D/g, ""), 10) || 0), 0) + 1;
-    const at = new Date().toISOString();
+    const at = this.now();
     const c: ChangeOrder = { id: newId(), number: `ECO-${String(n).padStart(4, "0")}`, title: title.trim(), reason: reason.trim(), files: [...new Set(files)], requester: this.user, at, state: "Requested", events: [{ at, user: this.user, action: "requested" }] };
     await this.putJson("changes", `${c.id}.json`, c);
     await this.log("change request", { details: `${c.number}: ${c.title}`, to: to || "Approver" });
@@ -1584,7 +1597,7 @@ export class Vault {
       if (tr) await this.transition([f.id], tr.name, `${c.number}: ${c.title}`);
     }
     c.state = "Approved";
-    c.events.push({ at: new Date().toISOString(), user: this.user, action: "approved", comment: comment.trim() || undefined });
+    c.events.push({ at: this.now(), user: this.user, action: "approved", comment: comment.trim() || undefined });
     await this.putJson("changes", `${c.id}.json`, c);
     await this.log("change approved", { details: `${c.number}: ${c.title}`, to: c.requester });
     return c;
@@ -1596,7 +1609,7 @@ export class Vault {
     const c = await this.change(id);
     if (c.state !== "Requested") throw new VaultError("{n} is {state}.", { n: c.number, state: c.state });
     c.state = "Rejected";
-    c.events.push({ at: new Date().toISOString(), user: this.user, action: "rejected", comment: comment.trim() });
+    c.events.push({ at: this.now(), user: this.user, action: "rejected", comment: comment.trim() });
     await this.putJson("changes", `${c.id}.json`, c);
     await this.log("change rejected", { details: `${c.number}: ${comment.trim()}`, to: c.requester });
   }
@@ -1634,7 +1647,7 @@ export class Vault {
     const b = await this.makeBaseline(`${c.number} ${c.title}`, c.files, c.number);
     c.state = "Closed";
     c.baseline = b.id;
-    c.events.push({ at: new Date().toISOString(), user: this.user, action: "closed", comment: comment.trim() || undefined });
+    c.events.push({ at: this.now(), user: this.user, action: "closed", comment: comment.trim() || undefined });
     await this.putJson("changes", `${c.id}.json`, c);
     await this.log("change closed", { details: note, to: c.requester });
     return c;
@@ -1648,7 +1661,7 @@ export class Vault {
       const v = this.released(f) ?? this.latest(f);
       files.push({ id: f.id, path: f.path, version: v.n, rev: v.rev });
     }
-    const b: Baseline = { id: newId(), name: name.trim() || "Release", at: new Date().toISOString(), user: this.user, eco, files };
+    const b: Baseline = { id: newId(), name: name.trim() || "Release", at: this.now(), user: this.user, eco, files };
     await this.putJson("baselines", `${b.id}.json`, b);
     await this.log("baseline", { details: `${b.name}: ${files.length} files` });
     return b;
@@ -1741,7 +1754,7 @@ export class Vault {
     let freed = 0;
     for (const e of await objs.list()) {
       if (e.kind !== "file" || used.has(e.name)) continue;
-      freed += (await objs.read(e.name))?.length ?? 0;
+      freed += (objs.stat ? (await objs.stat(e.name))?.size : (await objs.read(e.name))?.length) ?? 0;
       await objs.remove(e.name);
     }
     await this.log("purge", { details: `kept the last ${keep} versions, freed ${freed} bytes` });

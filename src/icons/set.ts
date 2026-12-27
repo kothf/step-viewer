@@ -250,6 +250,7 @@ export const ICONS3D = {
   weld: pic([box("S", 0, 0, 0, 4, 4, 0.8), box("S", 0, 0, 0.8, 1, 4, 2.8), prism("A", "y", 0, 4, [[1, 0.8], [2.6, 0.8], ...arc(1.1, 0.9, 1.5, 0, 90), [1, 2.4]])]),
   cutlist: flat(page(), ...[9.6, 13.2, 16.8].flatMap((y, i) => [patch(i ? "C" : "A", rect(6.2, y - 1, 2.2, 2.2), "left", 1, false), ink("D", [[10, y], [16.6, y]], 1.4, undefined, "right")])),
   vault: flat(tube("S", [[5, 21.4], [5, 22.4]], { w: 2 }), tube("S", [[17.5, 21.4], [17.5, 22.4]], { w: 2 }), plate("S", rect(1.8, 2.5, 19, 18), 0.8), patch("D", rect(4.4, 5.1, 13.8, 12.8), "left"), patch("A", arc(11.3, 11.5, 4.2), "left"), ink("A", [[11.3, 6], [11.3, 17]], 1.3), ink("A", [[5.8, 11.5], [16.8, 11.5]], 1.3), patch("A", arc(11.3, 11.5, 1.6), "top")),
+  cloudVault: flat(plate("C", [...arc(6.6, 13.6, 4.6, 90, 250), ...arc(11, 8.8, 5.6, 200, 330), ...arc(17.6, 13.4, 4.8, 270, 450)].map(([x, y]) => [x, y] as [number, number]), 0.8, "left"), tube("A", [[11.6, 22], [11.6, 14]], { w: 2 }), arrow("A", [11.6, 18], [11.6, 10.6], { w: 2.2, head: 5 })),
   lock: flat(...padlock(11.4, 10.5, 1.4)),
   checkOut: flat(...padlock(9.6, 11.5, 1.2, true), arrow("C", [14, 5.5], [22.6, 5.5], { w: 2.2, head: 4.8 })),
   checkIn: flat(...padlock(9.6, 11.5, 1.2), tick(18, 18, 4.2)),

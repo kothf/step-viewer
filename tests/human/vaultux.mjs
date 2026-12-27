@@ -2,7 +2,7 @@
 // packaged app, window.__sv only read, a screenshot per step. ONLY=<letters> runs some sections (M N P E D A K L);
 // the sections build on each other, so later ones make what they need when run alone.
 import { writeFileSync } from "node:fs";
-import { open, snap, check, makeBlock, results, OUT } from "./lib.mjs";
+import { open, snap, check, makeBlock, results, OUT, VNAME } from "./lib.mjs";
 import { axeOf, activeOf, dialogCheck, stutterOf } from "./appuxlib.mjs";
 const ONLY = process.env.ONLY ?? "";
 const on = k => !ONLY || ONLY.includes(k);
@@ -59,14 +59,14 @@ if (on("M")) {
 if (on("N")) {
   await step("N1", async () => {
     await vmenu("new-ws");
-    const f = await pg.evaluate(() => ({ focus: document.activeElement?.id, label: document.querySelector('label[for="v-name"]')?.textContent.trim() }));
-    check("N1", f.focus === "v-name" && !!f.label, "the name field has a visible label and takes focus", f, await snap(pg, "N1-name"));
+    const f = await pg.evaluate(id => ({ focus: document.activeElement?.id, label: document.querySelector(`label[for="${id}"]`)?.textContent.trim() }), VNAME);
+    check("N1", f.focus === VNAME && !!f.label, "the name field has a visible label and takes focus", f, await snap(pg, "N1-name"));
   });
   await step("N2", async () => {
     await pg.fill("#v-name", "");
     await pg.click('#vault-panel [data-a="new-ws"]'); await pg.waitForTimeout(500);
-    const r = await pg.evaluate(() => ({ open: document.querySelector("#vault-btn").classList.contains("on"), err: document.querySelector("#v-name-err")?.hidden ? "" : document.querySelector("#v-name-err")?.textContent, inv: document.querySelector("#v-name")?.getAttribute("aria-invalid"), focus: document.activeElement?.id }));
-    check("N2", !r.open && /Type a name/.test(r.err) && r.inv === "true" && r.focus === "v-name", "an empty name is refused at the field, nothing is made", r, await snap(pg, "N2-empty"));
+    const r = await pg.evaluate(id => ({ open: document.querySelector("#vault-btn").classList.contains("on"), err: document.querySelector(`#${id}-err`)?.hidden ? "" : document.querySelector(`#${id}-err`)?.textContent, inv: document.querySelector(`#${id}`)?.getAttribute("aria-invalid"), focus: document.activeElement?.id }), VNAME);
+    check("N2", !r.open && /Type a name/.test(r.err) && r.inv === "true" && r.focus === VNAME, "an empty name is refused at the field, nothing is made", r, await snap(pg, "N2-empty"));
   });
   await step("N3", async () => {
     await pg.keyboard.type("Shop"); await pg.click('#vault-panel [data-a="new-ws"]');
@@ -277,7 +277,9 @@ if (on("L")) {
   });
   await step("L3", async () => {
     await pg.setViewportSize({ width: 375, height: 760 }); await pg.waitForTimeout(500);
-    await pg.click("#vault-btn"); await pg.waitForTimeout(300);
+    // Under 640 px the Vault button is in the File menu only (1.1046.0).
+    if (await pg.isVisible("#vault-btn")) await pg.click("#vault-btn"); else { await pg.click("#file-btn"); await pg.click('#file-menu [data-f="vault"]'); }
+    await pg.waitForTimeout(300);
     const r = await pg.evaluate(() => { const b = document.querySelector("#vault-menu").getBoundingClientRect(); return { l: b.left, r: b.right, w: innerWidth }; });
     const img = await snap(pg, "L3-menu");
     await pg.keyboard.press("Escape");

@@ -4,6 +4,7 @@
 import { MI, iconSlot, menuIcon } from "../menuIcons";
 import { tApp } from "../desktop";
 import { t } from "../i18n";
+import { cloud, cloudSize } from "./cloud";
 import { vaultFolders } from "./folders";
 import type { VaultPanel } from "./panel";
 
@@ -25,7 +26,7 @@ export type VaultEntry = VaultItem | "-" | { head: string; name?: string };
 
 /** A Vault menu row's icon: remembered folders and vaults kept in the app by what they are, commands by their label. */
 export const vaultIcon = (it: VaultItem) =>
-  it.id.startsWith("folder:") ? MI.folder : it.id.startsWith("ws:") ? MI.vault : menuIcon(it.label);
+  it.id.startsWith("folder:") ? MI.folder : /^(ws|cloud):/.test(it.id) ? MI.vault : menuIcon(it.label);
 
 export class VaultMenu {
   readonly el: HTMLElement;
@@ -80,6 +81,10 @@ export class VaultMenu {
   async entries(fresh = true): Promise<VaultEntry[]> {
     const p = this.host.panel, v = p.vault;
     const { folders, names } = await this.known(fresh);
+    // Cloud vaults as the server listed them last; asked again behind the menu.
+    const c = cloud(), signed = c.state === "ok" || c.state === "offline", online = c.me?.vaults ?? [];
+    if (signed) c.touch();
+    const room = c.me ? t("{used} of {limit} used", { used: cloudSize(c.me.used), limit: cloudSize(c.me.limit) }) : undefined;
     if (!v) {
       const fsa = p.foldersOk, why = fsa ? undefined : t("A vault in a folder needs Chrome or Edge on a computer. In this browser, use a browser vault and Export ZIP for backups.");
       return [
@@ -93,6 +98,13 @@ export class VaultMenu {
         { id: "new-ws", label: tApp("New browser vault…", "New vault in the app…"), title: tApp("Kept in this browser's own storage; Export ZIP makes a backup", "Kept in the app's own folder on this computer; Export ZIP makes a backup") },
         { id: "import", label: t("Import vault ZIP…"), title: tApp("A vault backup (Export ZIP) becomes a vault in this browser", "A vault backup (Export ZIP) becomes a vault in the app") },
         "-",
+        { head: t("In the cloud") },
+        ...(signed ? [
+          ...online.map((x): Item => ({ id: `cloud:${x.name}`, label: x.name, name: true, title: t("A vault on your own server") })),
+          { id: "new-cloud", label: t("New cloud vault…") },
+          { id: "cloud", label: t("Manage cloud vaults…"), note: room, title: t("Room left, deleted vaults, signed-in devices and signing out") },
+        ] : [{ id: "connect-cloud", label: c.state === "signedout" ? t("Sign in to the cloud vault…") : t("Connect a cloud vault…"), title: t("On your own server, so every computer you sign in on sees the same files.") }]),
+        "-",
         { id: "panel", label: t("Vault panel") },
         { id: "explorer", label: t("Vault explorer"), title: t("The vault as a file manager in a tab of its own: folders, columns, preview, history") },
       ];
@@ -102,7 +114,9 @@ export class VaultMenu {
     const others: Item[] = [
       ...folders.filter(f => !(p.where === "folder" && f.name === v.root.name)).map((f): Item => ({ id: `folder:${f.key}`, label: f.name, name: true, title: t("Open the vault in this folder") })),
       ...names.filter(n => !(p.where === "browser" && n === v.root.name)).map((n): Item => ({ id: `ws:${n}`, label: n, name: true, note: tApp("in this browser", "in the app"), title: tApp("A vault in this browser", "A vault in the app") })),
+      ...(signed ? online : []).filter(x => x.name !== p.openCloudName()).map((x): Item => ({ id: `cloud:${x.name}`, label: x.name, name: true, note: t("in the cloud"), title: t("A vault on your own server") })),
     ];
+    const inCloud = p.where === "cloud";
     return [
       { head: t("Vault"), name: v.info.name },
       { id: "save", label: t("Save to vault"), on: !!doc && !st, title: t("The open part, assembly or drawing becomes a vault file, checked out to you") },
@@ -113,12 +127,13 @@ export class VaultMenu {
       { id: "hist", label: t("History…"), on: !!st, title: t("Every version: open an older one, compare or roll back") },
       "-",
       { id: "add", label: t("Add files…") },
-      { id: "addfolder", label: t("Add files in this folder…"), title: t("Files already in the vault folder go in where they are, subfolders and all") },
+      ...(inCloud ? [] : [{ id: "addfolder", label: t("Add files in this folder…"), title: t("Files already in the vault folder go in where they are, subfolders and all") }]),
       { id: "search", label: t("Search the vault…") },
       { id: "explorer", label: t("Vault explorer"), title: t("The vault as a file manager in a tab of its own: folders, columns, preview, history") },
       { id: "panel", label: t("Vault files"), title: t("The quick list in the side panel") },
       { id: "settings", label: t("Vault settings") },
-      { id: "users", label: t("Users…"), title: t("User accounts with passwords: the vault asks who is working when it opens") },
+      ...(inCloud ? [{ id: "cloud", label: t("Manage cloud vaults…"), note: room, title: t("Room left, deleted vaults, signed-in devices and signing out") }] : [{ id: "tocloud", label: t("Copy vault to the cloud…"), title: t("A copy with all versions and the history, on your own server") }]),
+      ...(inCloud && !v.secured ? [] : [{ id: "users", label: t("Users…"), title: t("User accounts with passwords: the vault asks who is working when it opens") }]),
       ...(v.secured ? [{ id: "logout", label: t("Log out"), note: v.user, title: t("Another user can log in on this computer") }] : []),
       "-",
       ...(others.length ? [{ head: t("Switch to") }, ...others, "-" as const] : []),
@@ -171,7 +186,12 @@ export class VaultMenu {
     this.stale();
     if (id.startsWith("folder:")) { await p.openFolder(id.slice(7)); if (p.vault) this.host.showPanel(); return; }
     if (id.startsWith("ws:")) { await p.openInBrowser(id.slice(3)); if (p.vault) this.host.showPanel(); return; }
+    if (id.startsWith("cloud:")) { await p.openCloud(id.slice(6)); if (p.vault) this.host.showPanel(); return; }
     switch (id) {
+      case "connect-cloud": await p.connectCloud(); if (p.vault) this.host.showPanel(); break;
+      case "new-cloud": await p.newCloudVault(); if (p.vault) this.host.showPanel(); break;
+      case "cloud": await p.cloudDlg(); break;
+      case "tocloud": await p.copyToCloud(); break;
       case "new-dir": case "open-dir": await p.pickFolder(id === "new-dir"); if (p.vault) this.host.showPanel(); break;
       case "new-ws": this.host.showPanel(true); await p.render(); p.focusName(); break;
       case "import": this.host.showPanel(true); await p.render(); p.pickZip(); break;

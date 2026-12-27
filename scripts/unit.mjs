@@ -1,7 +1,7 @@
 // Unit tests (FRS NFR-QA-001): bundles tests/unit/*.test.ts with esbuild and runs them with node --test.
 // The kernel tests load the full OpenCASCADE build from node_modules (slow to start, ~10 s).
 import { build } from "esbuild";
-import { readdirSync, mkdirSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, mkdirSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -30,6 +30,8 @@ await build({
   plugins: [{
     name: "url",
     setup(b) {
+      // UNIT_CLOUD=1: the vault tests keep their vaults on a cloud vault server instead of in memory.
+      if (process.env.UNIT_CLOUD) b.onLoad({ filter: /tests\/unit\/(vault|scriptVault).*\.test\.ts$/ }, a => ({ contents: `import { cloudMem } from "./cloudRig";\n${readFileSync(a.path, "utf8").replace(/\bmemDir\(/g, "cloudMem(")}`, loader: "ts" }));
       b.onResolve({ filter: /\?url$/ }, a => ({ path: a.path.slice(0, -4), namespace: "url", pluginData: a.resolveDir }));
       b.onLoad({ filter: /.*/, namespace: "url" }, async a => {
         const { createRequire } = await import("node:module");

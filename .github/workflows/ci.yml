@@ -42,6 +42,10 @@ jobs:
         env:
           UNIT_SHARD: ${{ matrix.shard }}/3
 
+      - name: Cloud vault server, and the vault tests on it
+        if: matrix.shard == 1
+        run: (cd server/vault && npm test) && UNIT_CLOUD=1 npm run test:unit -- vault. vault- scriptVault
+
   # The browser smoke test in 7 parallel shards (SMOKE_SHARD, see tests/smoke.mjs), about 5 minutes each
   # instead of 9 minutes in one job. Each job packages the build itself: that takes ~15 s, less than
   # passing it between jobs as an artifact would.

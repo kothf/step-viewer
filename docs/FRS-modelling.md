@@ -862,6 +862,7 @@ Reference: the PDM systems that come with commercial CAD apps. They keep CAD fil
 - **FR-PDM-006** (P2, M) **Integrity check**: verifies hashes, missing objects, broken references, orphan objects; reports and repairs what can be repaired (re-index, drop orphans after confirmation).
 - **FR-PDM-007** (P2, M) **Export vault** to a ZIP (all versions and metadata, or latest only) and **import** a vault ZIP, for backup and moving between computers.
 - **FR-PDM-008** (P2, S) **Storage report**: size by file and version, with **Purge old versions** (keep released revisions, keep the last *n* versions) after confirmation.
+- **FR-PDM-009** (P5, M) **Cloud vault**: a vault on the user's own server (`server/vault`), opened from the same menu, panel and explorer as the others. The person signs in with Cloudflare Access in the browser and allows the device after comparing a code; the server checks Cloudflare's token itself. The server holds a size limit (5 GB) in which equal contents count once, says how full it is, and keeps a deleted vault for 30 days. A check-out goes with the person, not the computer. Without a connection the last list stays on screen, saves are refused with the change kept, and the connection is tried again by itself. Any vault can be copied up with its versions and history.
 
 #### 12.5.2 Check-out, check-in and versions
 
