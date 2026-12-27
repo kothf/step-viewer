@@ -1,6 +1,8 @@
 // The Vault tab (FR-PDM-002, 080): create or open a vault, list its files with their state, version and lock,
 // and the commands Check out, Check in, Undo check-out, Get latest, History (open a version, roll back),
 // Add files, Save the open part to the vault, the audit trail and the integrity check.
+import { extOf, sameType, viewKind, type ViewKind } from "./fileKinds";
+import { showFile, VIEW_HTML } from "./fileView";
 import { resultsOf } from "../sim/resultsFile";
 import { chev, icon } from "../icons";
 import { askFile } from "../pickFile";
@@ -648,6 +650,21 @@ export class VaultPanel {
     if (!v) return;
     const dir = folder ? `${folder.replace(/\/+$/, "")}/` : "";
     const items = await Promise.all(list.map(async f => ({ name: dir + f.name, data: new Uint8Array(await f.arrayBuffer()) })));
+    // A file of a name the vault has already goes in as its next version, if the person says so.
+    const again: { id: string; name: string; data: Uint8Array }[] = [];
+    let comment = "";
+    for (const it of [...items]) {
+      const f = this.files.find(x => !x.deleted && x.path.toLowerCase() === it.name.toLowerCase());
+      if (f) { again.push({ id: f.id, name: f.path, data: it.data }); items.splice(items.indexOf(it), 1); }
+    }
+    if (again.length) {
+      const d = this.dialog(t("Already in the vault"), `<p>${esc(t("The vault has a file of this name. Add yours as its new version?|The vault has files of these names. Add yours as their new versions?", { n: again.length }))}</p><ul class="v-log" translate="no">${again.map(x => `<li>${esc(x.name)}</li>`).join("")}</ul>${this.commentField(v)}`,
+        [[t("Cancel"), "cancel"], ...(items.length ? [[t("Add only the new files"), "skip"] as [string, string]] : []), [t("Add new version|Add new versions", { n: again.length }), "ok"]]);
+      d.el.querySelector('button[value="skip"]')?.setAttribute("formnovalidate", "");
+      const a = await d.done;
+      if (a === "skip") again.length = 0; else if (a !== "ok") return;
+      comment = d.el.querySelector<HTMLTextAreaElement>('[name="comment"]')?.value ?? "";
+    }
     const chosen = await this.embeddedOffer(items.map(it => ({ path: it.name, data: it.data })), items.map(it => it.name), withParts);
     if (!chosen) return;
     if (items.length + chosen.length > 3) toast(t("Adding {n} files to the vault…", { n: items.length + chosen.length }));
@@ -655,8 +672,78 @@ export class VaultPanel {
       for (const p of chosen) await v.add(p.path, await packPart(p.doc as unknown as PartDoc, "MöbiusCAD vault", undefined, null, await resultsOf(p.doc as unknown as PartDoc)), "Added from an assembly");
       for (const it of items) await v.add(it.name, it.data);
       const n = items.length + chosen.length;
-      toast(t("Added {n} file to the vault|Added {n} files to the vault", { n }), "success");
+      if (n) toast(t("Added {n} file to the vault|Added {n} files to the vault", { n }), "success");
     });
+    if (again.length) await this.putVersions(again, comment);
+  }
+
+  // ---------- ordinary files: view, download, new version (FR-PDM-004) ----------
+
+  private async putVersions(list: { id: string; name: string; data: Uint8Array }[], comment: string) {
+    const v = this.vault!, bad: string[] = [];
+    let n = 0, same = 0, last = 0;
+    for (const x of list) {
+      const why = this.versionWhy(x.id);
+      try { if (why) throw new VaultError(why); const k = await v.putVersion(x.id, x.data, comment); if (k) { n++; last = k; } else same++; } catch (e) { bad.push(`${x.name}: ${why || errText(e)}`); }
+    }
+    await this.refresh();
+    if (n === 1 && list.length === 1) toast(t("{name}: version {n}", { name: list[0].name, n: last }), "success");
+    else if (n) toast(t("Added a new version of {n} file|Added new versions of {n} files", { n }), "success");
+    if (same) toast(same === list.length ? t("No changes: no new version") : t("{n} file is the same as in the vault: no new version|{n} files are the same as in the vault: no new versions", { n: same }));
+    for (const b of bad) toast(b, true);
+  }
+
+  /** Why a file from the disk cannot become a version of this one now ("" = it can). */
+  versionWhy(id: string): string {
+    const f = this.rec(id), mine = this.isMine(id);
+    if (f.checkout && !mine) return t("Checked out by {user}.", { user: f.checkout.user });
+    if (!f.checkout && !this.canCheckOut(id)) return t("Read-only in this state");
+    // A part, assembly or drawing on screen or being edited here is saved and checked in instead.
+    if (["part", "assembly", "drawing"].includes(f.kind) && (mine || this.openId === id)) return t("This document is open or checked out here: save it and check it in instead.");
+    return "";
+  }
+
+  /** Asks for a file and puts it in as the next version. */
+  newVersion(id: string) {
+    const f = this.rec(id), why = this.versionWhy(id);
+    if (why) { toast(why, true); return; }
+    const name = f.path.split("/").pop()!, ext = extOf(name);
+    askFile(ext ? `.${ext}${ext === "jpg" ? ",.jpeg" : ext === "jpeg" ? ",.jpg" : ext === "step" ? ",.stp" : ext === "stp" ? ",.step" : ""}` : "", file => void (async () => {
+      const v = this.vault;
+      if (!v) return;
+      if (!sameType(name, file.name)) { toast(t("{file} is another kind of file. A new version of {name} must be a .{ext} file.", { file: file.name, name, ext }), true); return; }
+      const over = this.state.get(id)?.mine && this.state.get(id)?.modified;
+      const r = await this.form(t("New version of {name}", { name }), `<p><span translate="no">${esc(file.name)}</span> · ${fmtSize(file.size)}</p>${over ? `<p class="v-warn">${esc(t("Your checked-out copy has changes that are not checked in. This file replaces them."))}</p>` : ""}${this.commentField(v)}`, t("Add version"));
+      if (r) await this.putVersions([{ id, name: f.path, data: new Uint8Array(await file.arrayBuffer()) }], r.comment as string);
+    })());
+  }
+
+  /** Saves files to the disk: one as it is, several in a ZIP with their folders. A file checked out here is its working copy. */
+  async downloadFiles(ids: string[], version?: number) {
+    const v = this.vault;
+    if (!v || !ids.length) return;
+    try {
+      if (ids.length === 1) {
+        const f = this.rec(ids[0]), name = f.path.split("/").pop()!;
+        const data = version ? await v.versionBytes(f.id, version) : await this.bytesOf(f);
+        download(version ? name.replace(/(\.[^.]+)?$/, ` (v${version})$1`) : name, data as BlobPart, "application/octet-stream");
+      } else {
+        const files: { name: string; data: Uint8Array }[] = [];
+        for (const id of ids) { const f = this.rec(id); files.push({ name: f.path, data: await this.bytesOf(f) }); }
+        download(`${v.info.name.replace(/[\\/:*?"<>|]/g, "_")}.zip`, (await zip(files)) as BlobPart, "application/zip");
+      }
+    } catch (e) { toast(errText(e), true); }
+  }
+
+  /** A PDF, a picture or a text in a window of the vault. */
+  private async viewFile(f: FileRec, kind: ViewKind, data: Uint8Array, version?: number) {
+    const name = f.path.split("/").pop()!, put = !version && !this.versionWhy(f.id);
+    const d = this.dialog(version ? `${name} (v${version})` : name, VIEW_HTML(), [[t("Download"), "dl"], ...(put ? [[t("New version…"), "new"] as [string, string]] : []), [t("Close"), "cancel"]]);
+    d.el.classList.add("v-view");
+    d.el.querySelector('button[value="dl"]')!.addEventListener("click", e => { e.preventDefault(); void this.downloadFiles([f.id], version); });
+    const free = showFile(d.el.querySelector<HTMLElement>(".fv")!, f.path, kind, data);
+    void d.done.then(a => { void free.then(x => x()); if (a === "new") this.newVersion(f.id); });
+    await free;
   }
 
   /**
@@ -806,7 +893,8 @@ export class VaultPanel {
   /** The version of each vault file that its open document shows (a tab may hold an older one). */
   private shown = new Map<string, number>();
 
-  async openFile(id: string, version?: number, resolveAs?: Resolve, replace = false) {
+  /** Opens a file; true when it is shown in a window of the vault instead of the app. */
+  async openFile(id: string, version?: number, resolveAs?: Resolve, replace = false): Promise<boolean | void> {
     const v = this.vault;
     if (!v) return;
     const f = this.rec(id);
@@ -819,6 +907,8 @@ export class VaultPanel {
     try {
       let data = version ? await v.versionBytes(id, version) : await v.working(f.path) ?? await v.versionBytes(id, v.latest(f).n);
       const name = f.path.split("/").pop()!;
+      const view = viewKind(f.path, data);
+      if (view) { await this.viewFile(f, view, data, version); return true; }
       // FR-PDM-022: an assembly whose parts are vault files opens as checked in, or with the latest (released) parts.
       const ver = version ? f.versions.find(x => x.n === version) : v.latest(f);
       if (f.kind === "assembly" && ver?.refs?.some(r => r.id) && (version || !f.checkout)) {
@@ -1118,13 +1208,14 @@ export class VaultPanel {
     if (!v) return;
     const f = await v.file(id);
     const log = await v.auditTrail(id);
-    const rows = [...f.versions].reverse().map(x => `<tr><td>v${x.n}</td><td>${esc(fmtDate(x.at))}</td><td translate="no">${esc(x.user)}</td><td translate="no">${esc(x.comment)}</td><td>${fmtSize(x.size)}</td><td translate="no">${esc(x.rev ?? "")}</td><td>${esc(tn(x.state))}</td><td class="v-acts">${x.purged ? `<span class="muted">${esc(t("purged"))}</span>` : `<button class="btn small" data-open="${x.n}">${esc(t("Open"))}</button>${x.n !== v.latest(f).n ? `<button class="btn small" data-rb="${x.n}">${esc(t("Roll back"))}</button>` : ""}`}</td></tr>`).join("");
+    const rows = [...f.versions].reverse().map(x => `<tr><td>v${x.n}</td><td>${esc(fmtDate(x.at))}</td><td translate="no">${esc(x.user)}</td><td translate="no">${esc(x.comment)}</td><td>${fmtSize(x.size)}</td><td translate="no">${esc(x.rev ?? "")}</td><td>${esc(tn(x.state))}</td><td class="v-acts">${x.purged ? `<span class="muted">${esc(t("purged"))}</span>` : `<button class="btn small" data-open="${x.n}">${esc(t("Open"))}</button><button class="btn small" data-dl="${x.n}">${esc(t("Download"))}</button>${x.n !== v.latest(f).n ? `<button class="btn small" data-rb="${x.n}">${esc(t("Roll back"))}</button>` : ""}`}</td></tr>`).join("");
     const events = log.map(e => `<li>${esc(fmtDate(e.at))} · <span translate="no">${esc(e.user)}</span> · ${esc(eventText(e.action, e.version))}${e.action === "transition" && e.details ? ` · <span translate="no">${esc(e.details)}</span>` : ""}</li>`).join("");
     const vs = f.versions.filter(x => !x.purged).map(x => `<option value="${x.n}">v${x.n}${x.rev ? ` (${esc(x.rev)})` : ""}</option>`).join("");
     const cmp = f.versions.filter(x => !x.purged).length > 1 ? `<div class="row v-cmp"><span>${esc(t("Compare"))}</span><select name="ca" aria-label="${esc(t("First version"))}">${vs}</select><select name="cb" aria-label="${esc(t("Second version"))}">${vs.replace(`value="${v.latest(f).n}"`, `value="${v.latest(f).n}" selected`)}</select><button class="btn small" data-cmp>${esc(t("Compare"))}</button></div>` : "";
     const d = this.dialog(t("History of {name}", { name: f.path }), `${cmp}<div class="v-scroll"><table class="v-table"><thead><tr><th>${esc(t("Version"))}</th><th>${esc(t("Date"))}</th><th>${esc(t("User"))}</th><th>${esc(t("Comment"))}</th><th>${esc(t("Size"))}</th><th>${esc(t("Revision"))}</th><th>${esc(t("State"))}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><h4>${esc(t("Events"))}</h4><ul class="v-log">${events}</ul>`, [[t("Close"), "cancel"]]);
     d.el.querySelectorAll<HTMLElement>("[data-open]").forEach(b => b.addEventListener("click", () => { d.el.close(); void this.openFile(id, +b.dataset.open!); }));
     d.el.querySelectorAll<HTMLElement>("[data-rb]").forEach(b => b.addEventListener("click", () => { d.el.close(); void this.rollBack(id, +b.dataset.rb!); }));
+    d.el.querySelectorAll<HTMLElement>("[data-dl]").forEach(b => b.addEventListener("click", e => { e.preventDefault(); void this.downloadFiles([id], +b.dataset.dl!); }));
     d.el.querySelector<HTMLElement>("[data-cmp]")?.addEventListener("click", e => {
       e.preventDefault();
       const a = +d.el.querySelector<HTMLSelectElement>('[name="ca"]')!.value, b = +d.el.querySelector<HTMLSelectElement>('[name="cb"]')!.value;
@@ -2057,6 +2148,7 @@ export class VaultPanel {
         ids.some(id => this.isMine(id)) ? [t("Check in…"), () => void this.checkInMany(ids)] : null,
         ids.some(id => this.isMine(id)) ? [t("Undo check-out"), () => void this.undoMany(ids)] : null,
         [t("Get latest"), () => void this.latestMany(ids)],
+        [t("Download"), () => void this.downloadFiles(ids)],
         null, ...trs, null,
         [t("Request change…"), () => void this.newChange(ids)],
         [t("Delete"), () => void this.deleteMany(ids)],
@@ -2073,6 +2165,8 @@ export class VaultPanel {
       st?.mine ? [t("Check in…"), () => void this.checkIn(id)] : null,
       st?.mine ? [t("Undo check-out"), () => void this.undoCheckOut(id)] : null,
       [t("Get latest"), () => void this.getLatest(id)],
+      [t("Download"), () => void this.downloadFiles([id])],
+      this.versionWhy(id) ? null : [t("New version…"), () => this.newVersion(id)],
       this.behindList.some(b => b.id === id) && !this.updateBlock(id) ? [t("Update to the latest parts / model"), () => void this.updateFromVault(id)] : null,
       null, ...trs, null,
       [t("History"), () => void this.history(id)],
@@ -2521,6 +2615,8 @@ export class VaultPanel {
         ${st?.mine ? `<button class="btn small" data-a="ci">${esc(t("Check in"))}</button><button class="btn small" data-a="undo">${esc(t("Undo check-out"))}</button>` : ""}
         <button class="btn small" data-a="latest">${esc(t("Get latest"))}</button>
         <button class="btn small" data-a="hist">${esc(t("History"))}</button>
+        <button class="btn small" data-a="dl">${esc(t("Download"))}</button>
+        ${this.versionWhy(sel.id) ? "" : `<button class="btn small" data-a="newver">${esc(t("New version…"))}</button>`}
         ${sel.kind === "drawing" ? `<button class="btn small" data-a="pdf">${esc(t("PDF"))}</button>` : ""}
         </div>
         ${trs.length ? `<div class="row v-trs"><span class="muted">${esc(t("Change state"))}:</span>${trs.map(x => `<button class="btn small" data-tr="${esc(x.name)}">${esc(tn(x.name))}</button>`).join("")}</div>` : trsLater ? `<p class="muted v-trs-later">${esc(t("Check it in to change its state."))}</p>` : ""}
@@ -2726,6 +2822,8 @@ export class VaultPanel {
         case "undo": if (id) void this.undoCheckOut(id); break;
         case "latest": if (id) void this.getLatest(id); break;
         case "hist": if (id) void this.history(id); break;
+        case "dl": if (id) void this.downloadFiles([id]); break;
+        case "newver": if (id) this.newVersion(id); break;
         case "card": if (id) void this.dataCard(id); break;
         case "pdf": if (id) void this.pdfOf(id); break;
         case "contains": if (id) void this.containsDlg(id); break;

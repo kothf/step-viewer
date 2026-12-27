@@ -865,7 +865,7 @@ async function openDrawingOf() {
         if (f.deleted || !isDrawingName(f.path)) continue;
         const bytes = await v.working(f.path) ?? await v.versionBytes(f.id, v.latest(f).n);
         const d = await peekDrawing(bytes.slice().buffer as ArrayBuffer);
-        if (d && drawingOf(d.source, key)) found.push({ id: d.id, label: f.path, where: "vault", open: () => vaultPanel.openFile(f.id) });
+        if (d && drawingOf(d.source, key)) found.push({ id: d.id, label: f.path, where: "vault", open: async () => { await vaultPanel.openFile(f.id); } });
       }
     } catch { /* the vault folder went away: the other places still count */ }
   }

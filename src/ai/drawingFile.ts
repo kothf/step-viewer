@@ -1,5 +1,6 @@
 // Drawing files for Part from a drawing (docs/FRS-ai.md FR-AI-020): a PDF's pages, a PNG or JPG, or a DXF drawn here,
 // each as a picture to send to the model and a small thumbnail to pick from. PDF.js loads only when a PDF is opened.
+import { loadPdfjs } from "../pdfjs";
 import { readDxf } from "../sketch/dxf";
 import { dxfTexts } from "./drawingIn";
 import { dxfVector, vectorOfPage, type PageVector } from "./pdfVector";
@@ -72,9 +73,7 @@ function dxfPicture(text: string, px: number): string {
 }
 
 async function pdfPages(data: ArrayBuffer): Promise<DrawingPage[]> {
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const worker = (await import("pdfjs-dist/legacy/build/pdf.worker.mjs?url")).default;
-  pdfjs.GlobalWorkerOptions.workerSrc = worker;
+  const pdfjs = await loadPdfjs();
   const doc = await pdfjs.getDocument({ data: new Uint8Array(data) }).promise;
   const render = async (n: number, px: number, type?: string) => {
     const page = await doc.getPage(n);

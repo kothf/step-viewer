@@ -713,6 +713,26 @@ export class Vault {
   }
 
   /**
+   * A new version from a file picked by the user (FR-PDM-004), for files edited in other programs: checked out for as
+   * long as it takes, or into the check-out held here already, which stays. Null: the content is the same.
+   */
+  async putVersion(id: string, data: Uint8Array, comment: string): Promise<number | null> {
+    if (this.info.commentRequired && !comment.trim()) throw new VaultError("A check-in needs a comment.");
+    const f = await this.file(id), had = !!f.checkout;
+    if (had) {
+      this.mineOrThrow(f);
+      if (f.checkout?.base !== undefined && f.checkout.base !== this.latest(f).n) throw new VaultError(MOVED_ON, { n: this.latest(f).n });
+    } else await this.checkOut(id);
+    try {
+      await this.saveWorking(id, data);
+      return await this.checkIn(id, comment, had);
+    } catch (e) {
+      if (!had) await this.undoCheckOut(id).catch(() => {});
+      throw e;
+    }
+  }
+
+  /**
    * Referenced files that could be checked in with `id` (FR-PDM-011): the ones it uses, at any depth, that this
    * user has checked out here, deepest first so each goes in before the files that use it. `modified` marks the
    * ones whose working copy differs from their latest version.

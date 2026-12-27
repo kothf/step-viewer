@@ -18,6 +18,8 @@ ${tryIt("file:vault", "Show the menu")}
 <h3>Everyday commands</h3>
 <ul>
 <li><b>Add files…</b> brings in files from your computer; <b>Add files in this folder…</b> puts them in the selected folder.</li>
+<li>Any file can go in, such as a datasheet, a photo or a spreadsheet. <b>Open</b> shows PDFs, pictures and texts in a window; <b>Download</b> saves any file to your disk.</li>
+<li>To update a file you edit in another program, choose <b>New version…</b> and pick the changed file, or add a file of the same name again. The older versions stay in <b>History</b>.</li>
 <li><b>Get latest</b> loads the newest version into your copy; <b>Undo check-out</b> drops your changes and frees the file.</li>
 <li><b>History…</b> opens old versions and rolls back to one (as a new version).</li>
 <li>The <b>⋯</b> menu holds the rest: <b>Export ZIP</b> backs the vault up (Import vault ZIP restores it, in any browser), <b>Storage</b> shows the space used and purges old versions, the <b>Audit trail</b> lists every action and the <b>Integrity check</b> verifies the stored versions.</li>
@@ -46,6 +48,8 @@ ${tryIt("file:vault", "Показать меню")}
 <h3>Повседневные команды</h3>
 <ul>
 <li><b>Добавить файлы…</b> добавляет файлы с компьютера; <b>Добавить файлы в эту папку…</b> кладёт их в выбранную папку.</li>
+<li>Добавить можно любой файл: документацию, фото, таблицу. <b>Открыть</b> показывает PDF, изображения и тексты в окне, а <b>Скачать</b> сохраняет любой файл на диск.</li>
+<li>Чтобы обновить файл, который вы правите в другой программе, выберите <b>Новая версия…</b> и укажите изменённый файл или просто добавьте файл с тем же именем ещё раз. Прежние версии остаются в <b>Истории</b>.</li>
 <li><b>Получить последнюю</b> загружает новейшую версию в вашу копию; <b>Отменить извлечение</b> отбрасывает изменения и освобождает файл.</li>
 <li><b>История…</b> открывает старые версии и откатывает к одной из них (новой версией).</li>
 <li>В меню <b>⋯</b> остальное: <b>Экспорт архива</b> делает резервную копию («Импорт хранилища из архива» восстанавливает её в любом браузере), <b>Место</b> показывает занятый объём и очищает старые версии, <b>журнал аудита</b> показывает все действия, а <b>проверка целостности</b> проверяет сохранённые версии.</li>

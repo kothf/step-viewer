@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1052.0] - 2026-12-27
+
+### Added
+
+- Vault: Open shows PDFs, pictures and texts in a window, with zoom and page numbers. For files MöbiusCAD cannot show, such as Word or DWG, the window says so and offers the download.
+- Vault: Download saves any file, or an older version of it, to your disk. Several files come as one ZIP with their folders.
+- Vault: New version… puts a file you changed in another program in as the next version. Adding a file of a name the vault has already offers the same, instead of refusing it.
+
 ## [1.1051.0] - 2026-12-27
 
 ### Added
@@ -7756,7 +7764,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1051.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1052.0...HEAD
+[1.1052.0]: https://github.com/kothf/step-viewer/compare/v1.1051.0...v1.1052.0
 [1.1051.0]: https://github.com/kothf/step-viewer/compare/v1.1050.0...v1.1051.0
 [1.1050.0]: https://github.com/kothf/step-viewer/compare/v1.1049.0...v1.1050.0
 [1.1049.0]: https://github.com/kothf/step-viewer/compare/v1.1048.0...v1.1049.0
