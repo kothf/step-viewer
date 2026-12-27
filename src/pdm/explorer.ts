@@ -613,6 +613,8 @@ export class VaultExplorer {
         <button class="btn small primary" data-x="open">${esc(t("Open"))}</button>
         ${this.panel.canCheckOut(f.id) ? `<button class="btn small" data-x="co">${esc(t("Check out"))}</button>` : ""}
         ${st?.mine ? `<button class="btn small" data-x="ci">${esc(t("Check in…"))}</button>` : ""}
+        <button class="btn small" data-x="dl">${esc(t("Download"))}</button>
+        ${this.panel.versionWhy(f.id) ? "" : `<button class="btn small" data-x="newver">${esc(t("New version…"))}</button>`}
         ${trs.length ? `<button class="btn small" data-x="state" aria-haspopup="menu">${esc(t("Change state"))} ${chev("down")}</button>` : ""}
       </div>
       <dl class="vx-kv">
@@ -714,7 +716,7 @@ export class VaultExplorer {
     const live = f.versions.filter(x => !x.purged);
     const vs = live.map(x => `<option value="${x.n}">v${x.n}${x.rev ? ` (${esc(x.rev)})` : ""}</option>`).join("");
     const cmp = live.length > 1 ? `<div class="vx-dbar"><span>${esc(t("Compare"))}</span><select data-x="ca" aria-label="${esc(t("First version"))}">${vs.replace(`value="${live[Math.max(0, live.length - 2)].n}"`, `value="${live[Math.max(0, live.length - 2)].n}" selected`)}</select><select data-x="cb" aria-label="${esc(t("Second version"))}">${vs.replace(`value="${latest}"`, `value="${latest}" selected`)}</select><button class="btn small" data-x="compare">${esc(t("Compare"))}</button><button class="btn small ghost" data-x="history">${esc(t("Full history…"))}</button></div>` : `<div class="vx-dbar"><button class="btn small ghost" data-x="history">${esc(t("Full history…"))}</button></div>`;
-    return `${cmp}<table class="vx-tbl"><thead><tr><th>${esc(t("Version"))}</th><th>${esc(t("Revision"))}</th><th>${esc(t("State"))}</th><th>${esc(t("Date"))}</th><th>${esc(t("User"))}</th><th>${esc(t("Comment"))}</th><th class="num">${esc(t("Size"))}</th><th></th></tr></thead><tbody>${[...f.versions].reverse().map(x => `<tr${x.n === latest ? ' class="vx-cur"' : ""}><td>v${x.n}</td><td translate="no">${esc(x.rev ?? "")}</td><td>${esc(tn(x.state))}</td><td>${esc(fmtDate(x.at))}</td><td translate="no">${esc(x.user)}</td><td translate="no">${esc(x.comment)}</td><td class="num">${esc(fmtSize(x.size))}</td><td class="vx-acts">${x.purged ? `<span class="muted">${esc(t("purged"))}</span>` : `<button class="btn small" data-ver="${x.n}">${esc(t("Open"))}</button>${x.n !== latest ? `<button class="btn small" data-rb="${x.n}">${esc(t("Roll back"))}</button>` : ""}`}</td></tr>`).join("")}</tbody></table>`;
+    return `${cmp}<table class="vx-tbl"><thead><tr><th>${esc(t("Version"))}</th><th>${esc(t("Revision"))}</th><th>${esc(t("State"))}</th><th>${esc(t("Date"))}</th><th>${esc(t("User"))}</th><th>${esc(t("Comment"))}</th><th class="num">${esc(t("Size"))}</th><th></th></tr></thead><tbody>${[...f.versions].reverse().map(x => `<tr${x.n === latest ? ' class="vx-cur"' : ""}><td>v${x.n}</td><td translate="no">${esc(x.rev ?? "")}</td><td>${esc(tn(x.state))}</td><td>${esc(fmtDate(x.at))}</td><td translate="no">${esc(x.user)}</td><td translate="no">${esc(x.comment)}</td><td class="num">${esc(fmtSize(x.size))}</td><td class="vx-acts">${x.purged ? `<span class="muted">${esc(t("purged"))}</span>` : `<button class="btn small" data-ver="${x.n}">${esc(t("Open"))}</button><button class="btn small" data-vdl="${x.n}">${esc(t("Download"))}</button>${x.n !== latest ? `<button class="btn small" data-rb="${x.n}">${esc(t("Roll back"))}</button>` : ""}`}</td></tr>`).join("")}</tbody></table>`;
   }
 
   // ---------- selection ----------
@@ -786,7 +788,8 @@ export class VaultExplorer {
   // ---------- commands ----------
 
   private async openFile(id: string, version?: number) {
-    await this.panel.openFile(id, version);
+    // A PDF or a picture is shown in a window over the explorer.
+    if (await this.panel.openFile(id, version)) return;
     // Opened (or shown in its tab): the document is on screen, so the explorer steps aside.
     if (version || this.panel.openId === id) this.hide();
   }
@@ -913,6 +916,8 @@ export class VaultExplorer {
       case "refresh": void this.panel.refresh(); break;
       case "up": if (this.folder && this.folder !== MINE) this.goFolder(dirOf(this.folder)); break;
       case "open": if (id) void this.openFile(id); break;
+      case "dl": void this.panel.downloadFiles(ids); break;
+      case "newver": if (id) this.panel.newVersion(id); break;
       case "opendir": if (this.dirSel != null) this.goFolder(this.dirSel); break;
       case "history": if (id) void this.panel.history(id); break;
       case "compare": {
@@ -980,6 +985,8 @@ export class VaultExplorer {
       if (go) { this.reveal(go.dataset.goto!); return; }
       const ver = tg.closest<HTMLElement>("[data-ver]");
       if (ver) { const id = this.selection[0]; if (id) void this.openFile(id, +ver.dataset.ver!); return; }
+      const vdl = tg.closest<HTMLElement>("[data-vdl]");
+      if (vdl) { const id = this.selection[0]; if (id) void this.panel.downloadFiles([id], +vdl.dataset.vdl!); return; }
       const rb = tg.closest<HTMLElement>("[data-rb]");
       if (rb) { const id = this.selection[0]; if (id) void this.panel.rollBack(id, +rb.dataset.rb!); return; }
       const tab = tg.closest<HTMLElement>("[data-tab]");

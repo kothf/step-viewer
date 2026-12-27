@@ -17782,6 +17782,18 @@ try {
     const back = await line();
     check(/^(19|20)\d KB of 5 GB used$/.test(room) && kept === 200_000 && /No connection/.test(off) && rows === 1 && /5 GB used/.test(back),
       `cloud vault: sign in, a file kept on the server, the room used, no connection said and gone again (${room} | ${kept} | ${off} | ${rows} | ${back})`);
+    // 1.1051.0: ordinary files: a window for a text, the same name again = the next version, a download
+    const say = sel => pg.$eval(sel, x => x.textContent.trim()).catch(() => "");
+    await pg.setInputFiles("#v-files", [{ name: "read.txt", mimeType: "text/plain", buffer: Buffer.from("Torque 9 N·m") }]);
+    await pg.waitForSelector('#vault-panel .v-row:has-text("read.txt")');
+    await pg.dblclick('#vault-panel .v-row:has-text("read.txt")'); await pg.waitForSelector("#vault-dlg[open] .fv pre");
+    const seen = await say("#vault-dlg .fv pre"); await pg.keyboard.press("Escape");
+    await pg.setInputFiles("#v-files", [{ name: "read.txt", mimeType: "text/plain", buffer: Buffer.from("Torque 12 N·m") }]);
+    await pg.waitForSelector("#vault-dlg[open] [name=comment]"); await pg.keyboard.type("New torque"); await pg.click('#vault-dlg[open] button[value="ok"]');
+    const v2 = await pg.waitForFunction(() => { const f = window.__sv.vault.files.find(x => x.path === "read.txt"); return f?.versions.length === 2 && !f.checkout; }, null, { timeout: 15000 }).then(() => true, () => false);
+    await pg.click('#vault-panel .v-row:has-text("note.txt")'); await pg.click('#vault-panel .v-row:has-text("read.txt")'); await pg.waitForSelector('#vault-panel [data-a="dl"]');
+    const [dl] = await Promise.all([pg.waitForEvent("download"), pg.click('#vault-panel [data-a="dl"]')]), body = await readFile(await dl.path(), "utf8");
+    check(seen === "Torque 9 N·m" && v2 && body === "Torque 12 N·m", `vault files 1.1051: a text opens in a window, the same name again is version 2, Download gives it (${seen} | ${v2} | ${body})`);
     await ctx.close();
   }
 
