@@ -3,6 +3,8 @@
 // goes into a settings file (src/settingsFile.ts lists what it exports) and is read only to send a request.
 import { KEYS_KEY, type ProviderId } from "./config";
 
+/** Whose key: a model provider's, or this device's key to the user's cloud vault (src/pdm/cloud.ts). */
+export type KeyId = ProviderId | "cloud";
 /** Where the ciphertext lives (localStorage in the app, a map in tests). */
 export interface TextStore { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
 /** Gives the AES key (made once, kept non-extractable). */
@@ -43,7 +45,7 @@ function readAll(store: TextStore): Record<string, { iv: string; ct: string }> {
   try { const d = JSON.parse(store.getItem(KEYS_KEY) ?? "{}"); return d && typeof d === "object" ? d : {}; } catch { return {}; }
 }
 
-export async function setKey(id: ProviderId, key: string, store: TextStore = localStorage, mk: MasterKey = browserMaster) {
+export async function setKey(id: KeyId, key: string, store: TextStore = localStorage, mk: MasterKey = browserMaster) {
   const all = readAll(store);
   const text = key.trim();
   if (!text) { delete all[id]; }
@@ -56,7 +58,7 @@ export async function setKey(id: ProviderId, key: string, store: TextStore = loc
 }
 
 /** The provider's key, or "" when none is stored or it cannot be read (the browser's data was cleared). */
-export async function getKey(id: ProviderId, store: TextStore = localStorage, mk: MasterKey = browserMaster): Promise<string> {
+export async function getKey(id: KeyId, store: TextStore = localStorage, mk: MasterKey = browserMaster): Promise<string> {
   const e = readAll(store)[id];
   if (!e) return "";
   try {
@@ -65,4 +67,4 @@ export async function getKey(id: ProviderId, store: TextStore = localStorage, mk
   } catch { return ""; }
 }
 
-export const clearKey = (id: ProviderId, store: TextStore = localStorage) => setKey(id, "", store);
+export const clearKey = (id: KeyId, store: TextStore = localStorage) => setKey(id, "", store);

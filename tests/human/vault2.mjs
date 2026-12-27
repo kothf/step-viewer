@@ -1,7 +1,7 @@
 // The vault by hand, part 2: a part saved with its open drawing, check-in with references, the drawing behind
 // the part, data card, search, rename, delete and restore, several files at once, the close reminder, closing
 // and opening the vault again, a page reload. Ids follow /mnt/project-files/tests/vault-tests.md.
-import { open, snap, check, finish, makeBlock, idle } from "./lib.mjs";
+import { open, snap, check, finish, makeBlock, idle, changePart, WS } from "./lib.mjs";
 const { browser, pg } = await open("vault2");
 const dlg = "#vault-dlg[open]";
 const okDlg = () => pg.click(`${dlg} button[value="ok"]`);
@@ -64,7 +64,7 @@ await step("E1", "Save to vault with the part's drawing open: both go in, the dr
 
 // E4 The part changed and checked in; its drawing checked in.
 await step("E4", "the part changed and checked in; the drawing still checked out lists in its own check-in", async () => {
-  await pg.mouse.click(700, 450); await pg.keyboard.press("Control+z"); await idle(pg); await pg.keyboard.press("Control+y"); await idle(pg);
+  await changePart(pg);
   await pg.keyboard.press("Control+s"); await pg.waitForTimeout(1200);
   await vmenu("ci");
   await pg.waitForSelector(dlg);
@@ -90,7 +90,7 @@ await step("E5", "the drawing uses an older version of the part: the panel shows
     await pg.waitForTimeout(2500);
     const stale2 = await pg.$eval("#vault-panel .v-stale", e => e.textContent).catch(() => "");
     const said = (await toasts()).join(" ");
-    check("E5b", !stale2 || /working copy/.test(said), "Update brings the drawing up to date, or says the working copy has it already and needs a check-in", { stale2, said }, await snap(pg, "updated"));
+    check("E5b", !stale2 || /working copy|Check it in to keep it/.test(said), "Update brings the drawing up to date, or says the working copy has it already and needs a check-in", { stale2, said }, await snap(pg, "updated"));
   }
 });
 
@@ -182,7 +182,7 @@ await step("F6", "delete the drawing: it goes to the recycle bin and comes back"
 await step("C8", "closing a part checked out with changes reminds me to check in", async () => {
   await vmenu("co");
   await pg.waitForTimeout(1200);
-  await pg.mouse.click(700, 450); await pg.keyboard.press("Control+z"); await idle(pg); await pg.keyboard.press("Control+y"); await idle(pg);
+  await changePart(pg);
   await pg.keyboard.press("Control+s"); await pg.waitForTimeout(1200);
   const x = await pg.$$("#doc-tabs [data-dtx]");
   const ids = await pg.$$eval("#doc-tabs [data-dtx]", b => b.map(x => x.dataset.dtx + ":" + x.closest("[data-dt]")?.textContent.trim()));
@@ -225,7 +225,7 @@ await step("A4", "after a reload the start card offers the vault used last, and 
   await pg.keyboard.press("Escape");
   const img = await snap(pg, "reload");
   if (card) { await pg.click("#empty-vault"); await pg.waitForTimeout(1500); }
-  check("A4", card.includes(vname) && items.includes(`ws:${vname}`) && !!(await vinfo()), "after a reload the start card offers the vault used last, and the menu lists it", { card, items }, img);
+  check("A4", card.includes(vname) && items.includes(`${WS}${vname}`) && !!(await vinfo()), "after a reload the start card offers the vault used last, and the menu lists it", { card, items }, img);
 });
 
 // E6 File ▸ Open drawing of the part opened from the vault finds the drawing.

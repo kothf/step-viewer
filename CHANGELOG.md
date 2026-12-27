@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1050.0] - 2026-12-27
+
+### Added
+
+- Cloud vault: a vault on your own server, beside the ones in a folder or in the browser. Vault ▸ Connect a cloud vault… asks for the server's address; you sign in with Cloudflare in the browser, compare a code and allow the device. The desktop app signs in the same way.
+- Every device you sign in on sees the same files, and a part checked out on one computer goes on where you left it on another. Two people can work in one cloud vault, with the usual check-outs and roles.
+- The vault panel and the Vault explorer show the room used, a file on its way, and a lost connection. Without a connection a save is refused and your change stays open; the app connects again by itself.
+- Vault ▸ Copy vault to the cloud… takes a vault along with all its versions and history. Vault ▸ Manage cloud vaults… deletes a vault (it can be put back for 30 days) and signs out other devices.
+- The server program is in `server/vault`: one small Node program that keeps plain folders and holds the size limit (5 GB unless you change it). Equal contents count once.
+
+### Fixed
+
+- Flow studies: a field changed right after another keeps the keyboard. It could be lost while the study was drawn again.
+
 ## [1.1049.0] - 2026-12-26
 
 ### Added
@@ -7720,7 +7734,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1045.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1050.0...HEAD
+[1.1050.0]: https://github.com/kothf/step-viewer/compare/v1.1049.0...v1.1050.0
 [1.1049.0]: https://github.com/kothf/step-viewer/compare/v1.1048.0...v1.1049.0
 [1.1048.0]: https://github.com/kothf/step-viewer/compare/v1.1047.0...v1.1048.0
 [1.1047.0]: https://github.com/kothf/step-viewer/compare/v1.1046.0...v1.1047.0

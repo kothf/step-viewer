@@ -4,7 +4,8 @@
 // The two names are given per window by wrapping localStorage reads of mc:vaultUser / mc:computer (the only
 // set-up not done through the interface, since one browser profile has one localStorage).
 import { writeFileSync, mkdirSync } from "node:fs";
-import { launch, BASE, OUT as BASE_OUT, results, check, idle, makeBlock } from "./lib.mjs";
+import { cloudRig, onCloud, signIn } from "./cloudrig.mjs";
+import { WS, launch, BASE, OUT as BASE_OUT, results, check, idle, makeBlock } from "./lib.mjs";
 
 const OUT = process.env.HT_OUT ? BASE_OUT : "/mnt/project-files/tests/vault-shared-run1";
 mkdirSync(OUT, { recursive: true });
@@ -13,8 +14,10 @@ const snap = async (pg, label) => { const f = `${OUT}/${pg.name}-${String(++shot
 
 const browser = await launch();
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+// HT_CLOUD=1: two people on a cloud vault, each in a browser profile of their own, signed in with their own address.
+const rig = process.env.HT_CLOUD ? await cloudRig() : null;
 const page = async (name, user, computer) => {
-  const pg = await ctx.newPage();
+  const pg = await (rig ? await browser.newContext({ viewport: { width: 1440, height: 900 } }) : ctx).newPage();
   pg.name = name;
   pg.errors = [];
   pg.on("pageerror", e => pg.errors.push(e.message));
@@ -26,6 +29,7 @@ const page = async (name, user, computer) => {
   }, [user, computer]);
   await pg.goto(`${BASE}/index.html?debug`);
   await pg.waitForFunction(() => window.__sv);
+  if (rig) { await signIn(pg, rig, `${user.toLowerCase()}@example.com`); await pg.keyboard.press("Escape"); await pg.waitForTimeout(300); onCloud(pg); }
   return pg;
 };
 const vmenu = async (pg, id) => {
@@ -81,7 +85,8 @@ check("VS-2", files.length === 1 && files[0].n === 1 && !files[0].co, "Save to v
 
 // VS-3 (A2 in a shared store): Olga opens the same vault in her window and sees Andrey's file.
 const B = await page("olga", "Olga", "PC-Olga");
-await vmenu(B, `ws:${name}`);
+// (a cloud with one vault opens it right after signing in)
+if (!await B.waitForFunction(() => document.querySelector("#vault-btn").classList.contains("on"), null, { timeout: rig ? 5000 : 1 }).catch(() => null)) await vmenu(B, `${WS}${name}`);
 await B.waitForFunction(() => document.querySelector("#vault-btn").classList.contains("on"));
 await B.waitForTimeout(600);
 const rowB = await rowOf(B, part);

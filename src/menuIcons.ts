@@ -25,7 +25,7 @@ export const MI = iconSet({
   reset: "reset", undo: "undo", redo: "redo", history: "history", buy: "buy", print: "print", settings: "settings",
   help: "help", info: "info", search: "search", body: "body", face: "face", edge: "edge", vertex: "vertex",
   fillet: "fillet", chamfer: "chamfer", radius: "radius", csys: "csys", ai: "ai", snap: "snap", pipe: "pipe",
-  cable: "cable", weld: "weld", cutlist: "cutlist", vault: "vault", checkOut: "checkOut", checkIn: "checkIn",
+  cable: "cable", weld: "weld", cutlist: "cutlist", vault: "vault", cloud: "cloudVault", checkOut: "checkOut", checkIn: "checkIn",
   latest: "latest", user: "user", lock: "lock", new: "new", part: "part", assembly: "assembly", drawing: "drawing",
   linkage: "linkage", stop: "stop", play: "play", key: "key", time: "time", cutH: "cutH", cutV: "cutV",
   cut2p: "cut2p", cutOff: "cutOff", cutHalf: "cutHalf", cutAligned: "cutAligned", detailCircle: "detailCircle",
@@ -48,6 +48,7 @@ const RULES: [RegExp, MenuIconName][] = [
   [/^float$/, "floating"],
   [/^change transparency/, "fade"],
   [/assistant/, "ai"],
+  [/cloud/, "cloud"],
   // the desktop app's own menu bar
   [/^(light|dark) theme/, "theme"],
   [/full screen/, "fullscreen"],

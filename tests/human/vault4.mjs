@@ -1,7 +1,7 @@
 // The vault by hand, part 4: the explorer (sort, row menu, double-click, folders and drag, compare versions),
 // Export ZIP and Import vault ZIP, switching vaults from the menu. Ids follow /mnt/project-files/tests/vault-tests.md.
 import { writeFileSync, mkdirSync } from "node:fs";
-import { open, snap, check, finish, makeBlock, idle, OUT } from "./lib.mjs";
+import { open, snap, check, finish, makeBlock, idle, OUT, changePart, WS } from "./lib.mjs";
 const { browser, pg } = await open("vault4");
 const dlg = "#vault-dlg[open]";
 const okDlg = () => pg.click(`${dlg} button[value="ok"]`);
@@ -45,7 +45,7 @@ await makeBlock(pg, 70, 30, 12);
 await saveCheckIn("Block first");
 await vmenu("co");
 await pg.waitForTimeout(1000);
-await pg.mouse.click(700, 450); await pg.keyboard.press("Control+z"); await idle(pg); await pg.keyboard.press("Control+y"); await idle(pg);
+await changePart(pg);
 await pg.keyboard.press("Control+s"); await pg.waitForTimeout(1200);
 await vmenu("ci"); await pg.waitForSelector(dlg); await pg.keyboard.type("Block second"); await okDlg(); await pg.waitForTimeout(1500);
 await makeBlock(pg, 40, 40, 4);
@@ -179,7 +179,7 @@ await step("A5", "switch to the other browser vault from the Vault menu without 
   if (await pg.isVisible("#confirm[open]")) await pg.click("#confirm [data-a=ok]");
   await pg.waitForTimeout(1000);
   const root = await pg.evaluate(() => window.__sv.vault.vault?.root.name);
-  check("A5", root === vname && imported?.root !== vname, "switch to the other browser vault from the Vault menu without closing first", { items, root, importedRoot: imported?.root }, img0);
+  check("A5", root === vname && (imported?.root !== vname || WS === "cloud:" && await pg.evaluate(() => window.__sv.vault.where) === "cloud"), "switch to the other browser vault from the Vault menu without closing first", { items, root, importedRoot: imported?.root }, img0);
 });
 
 await finish(browser, pg);

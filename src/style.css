@@ -2567,3 +2567,31 @@ dl.pm-kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
 
 /* the view bar over the model is narrow beside the view cube */
 #hud svg.i3, .hud-pop svg.i3 { width: 18px; height: 18px; flex: none; }
+/* Cloud vault: the line under the panel's top and the explorer's bar, the connect dialog and the list of vaults */
+.v-cloud, .vx-cloud { padding: 0 10px 8px; font-size: var(--fs-caption); }
+.vx-cloud { padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.v-cloud:empty, .vx-cloud:empty { display: none; }
+.cl-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cl-line > svg { flex: none; }
+.cl-t { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.cl-line.bad, .cl-line.low { color: var(--warn-text); }
+.cl-room { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.cl-bar { flex: 0 0 96px; height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.cl-bar i { display: block; height: 100%; min-width: 2px; background: var(--accent); }
+.cl-room.low .cl-bar i { background: var(--amber-65); }
+.cl-startroom { margin: 6px 0; font-size: var(--fs-caption); }
+.cl-dlg { width: min(520px, calc(100vw - 24px)); }
+.cl-url { width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); color: var(--text); font: inherit; }
+.cl-steps { margin: 0; padding-left: 24px; }
+.cl-steps li { margin-bottom: 12px; }
+.cl-open { margin-top: 8px; text-decoration: none; }
+.cl-code { margin: 4px 0 0; font-family: var(--mono, monospace); font-size: var(--fs-title); font-weight: 600; letter-spacing: 0.08em; }
+.cl-who { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin: 0; overflow-wrap: anywhere; }
+.cl-list { list-style: none; margin: 8px 0; padding: 0; }
+.cl-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.cl-n { display: flex; flex: 1 1 180px; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.cl-n .muted { font-size: var(--fs-caption); }
+.cl-dev { margin-top: 12px; }
+.cl-dev summary { cursor: pointer; font-weight: 600; }
+.cl-foot { margin-top: 12px; }
+.cl-prog { width: 100%; accent-color: var(--accent); }

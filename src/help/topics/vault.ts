@@ -4,7 +4,7 @@ import { fig, tryIt, steps, tip, also } from "../h";
 
 export const TOPICS: Topic[] = [
   {
-    id: "vault", group: "vault", title: ["Vault basics", "Работа с хранилищем"], keys: "pdm version check in check out backup версия извлечь зарегистрировать архив",
+    id: "vault", group: "vault", title: ["Vault basics", "Работа с хранилищем"], keys: "cloud server cloudflare облако сервер pdm version check in check out backup версия извлечь зарегистрировать архив",
     en: `
 <p>Every version of your parts, assemblies and drawings is kept here, so you can go back to any of them. Everything starts from the button in the header (also in the File menu).</p>
 ${fig("vault-panel", "A part saved to a vault: (1) the Vault button, (2) the file in the Vault tab with its actions below, (3) the version and state beside the document name")}
@@ -22,6 +22,14 @@ ${tryIt("file:vault", "Show the menu")}
 <li><b>History…</b> opens old versions and rolls back to one (as a new version).</li>
 <li>The <b>⋯</b> menu holds the rest: <b>Export ZIP</b> backs the vault up (Import vault ZIP restores it, in any browser), <b>Storage</b> shows the space used and purges old versions, the <b>Audit trail</b> lists every action and the <b>Integrity check</b> verifies the stored versions.</li>
 </ul>
+<h3>A vault on your own server</h3>
+<p>A cloud vault is kept on a server of yours, so every computer you sign in on sees the same files, also the ones you have checked out. The server program and how to set it up are in the <a href="https://github.com/kothf/step-viewer/tree/main/server/vault" target="_blank" rel="noopener">source code</a>.</p>
+${steps([
+  "Choose <b>Vault ▸ Connect a cloud vault…</b> and type the server's address.",
+  "Click <b>Open sign-in page</b>, sign in with Cloudflare, check that the page shows the same code, and click <b>Allow this device</b>.",
+  "Name the vault. To bring a vault you have already, open it and choose <b>Copy vault to the cloud…</b>.",
+])}
+<p>The line under the vault's name shows the room used and says when there is no connection. <b>Manage cloud vaults…</b> deletes a vault (it can be put back for 30 days) and signs out devices you no longer use.</p>
 ${tip("A browser vault lives in the browser's storage, which the browser may clear when the disk runs short. Export a ZIP now and then, or use a folder on disk.")}
 ${also("See also", [["vault-life", "Lifecycle and teamwork"], ["vault-explorer", "Vault explorer"], ["files", "Opening files"]])}
 `,
@@ -42,6 +50,14 @@ ${tryIt("file:vault", "Показать меню")}
 <li><b>История…</b> открывает старые версии и откатывает к одной из них (новой версией).</li>
 <li>В меню <b>⋯</b> остальное: <b>Экспорт архива</b> делает резервную копию («Импорт хранилища из архива» восстанавливает её в любом браузере), <b>Место</b> показывает занятый объём и очищает старые версии, <b>журнал аудита</b> показывает все действия, а <b>проверка целостности</b> проверяет сохранённые версии.</li>
 </ul>
+<h3>Хранилище на вашем сервере</h3>
+<p>Облачное хранилище находится на вашем собственном сервере: на каждом компьютере, где вы вошли, видны одни и те же файлы, в том числе извлечённые вами. Программа сервера и инструкция лежат в <a href="https://github.com/kothf/step-viewer/tree/main/server/vault" target="_blank" rel="noopener">исходном коде</a>.</p>
+${steps([
+  "Выберите <b>Хранилище ▸ Подключить облачное хранилище…</b> и введите адрес сервера.",
+  "Нажмите <b>Открыть страницу входа</b>, войдите через Cloudflare, проверьте, что код совпадает, и нажмите <b>Разрешить устройству</b>.",
+  "Назовите хранилище. Чтобы перенести уже имеющееся, откройте его и выберите <b>Копировать хранилище в облако…</b>.",
+])}
+<p>Строка под названием хранилища показывает занятое место и сообщает, если нет связи. <b>Управление облачными хранилищами…</b> удаляет хранилище (его можно вернуть в течение 30 дней) и отключает устройства, которыми вы больше не пользуетесь.</p>
 ${tip("Хранилище в браузере лежит в хранилище браузера, которое браузер может очистить, когда кончается место на диске. Время от времени делайте экспорт архива или держите хранилище в папке на диске.")}
 ${also("См. также", [["vault-life", "Жизненный цикл и совместная работа"], ["vault-explorer", "Проводник хранилища"], ["files", "Открытие файлов"]])}
 `,
