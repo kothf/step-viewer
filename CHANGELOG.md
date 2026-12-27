@@ -9,7 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
-- The new app icon now shows in the browser tab, the installed web app and the header at once. Browsers and the site's cache kept an icon for up to a week at the same address, so some still showed the old one. Each icon's address now changes whenever the icon does.
+- The new app icon now shows in the browser tab, the installed web app and the header at once. Browsers and the site's cache kept an icon for up to a week at the same address, so some still showed the old one. Each icon's address now changes whenever the icon does, and the app's offline copy no longer picks up an old file from the site's cache.
 
 ## [1.1052.0] - 2026-12-27
 
