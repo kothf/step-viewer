@@ -23,12 +23,15 @@ const MAIN_WHAT: Record<string, [string, string]> = {
   "fflate": ["reading .zip PCB sets", "чтение .zip с платами"],
 };
 
+// The header's logo carries the build's version mark (?v=…), so About shows the same, fresh file.
+const logoSrc = () => (typeof document !== "undefined" && document.querySelector(".brand-logo")?.getAttribute("src")) || "icons/logo-mark.png";
+
 export function aboutHtml(l: Lang) {
   const ru = l === "ru";
   const blog = ru ? "https://aerocat.tech/ru/posts/mobiuscad/" : "https://aerocat.tech/posts/mobiuscad/";
   return `
 <div class="about-head">
-  <img src="icons/logo-mark.png" width="56" height="56" alt="" />
+  <img src="${logoSrc()}" width="56" height="56" alt="" />
   <div><div class="about-name" translate="no">MöbiusCAD <span>v${__APP_VERSION__}</span></div>
   <div class="about-by">${ru ? "Автор" : "Made by"} <span translate="no">Andrey Dumchin</span> · ${ext("https://aerocat.tech/", "<span translate=\"no\">aerocat.tech</span>")}</div>
   <div class="about-links">${ext(blog, ru ? "Статья в блоге" : "Blog post")} · ${ext(REPO, ru ? "Исходный код на <span translate=\"no\">GitHub</span>" : "Source on GitHub")} · ${ext(`${REPO}/blob/main/CHANGELOG.md`, ru ? "Что нового" : "What's new")}</div></div>

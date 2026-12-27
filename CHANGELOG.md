@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1053.0] - 2026-12-27
+
+### Fixed
+
+- The new app icon now shows in the browser tab, the installed web app and the header at once. Browsers and the site's cache kept an icon for up to a week at the same address, so some still showed the old one. Each icon's address now changes whenever the icon does, and the app's offline copy no longer picks up an old file from the site's cache.
+
 ## [1.1052.0] - 2026-12-27
 
 ### Added
@@ -7764,7 +7770,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1052.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1053.0...HEAD
+[1.1053.0]: https://github.com/kothf/step-viewer/compare/v1.1052.0...v1.1053.0
 [1.1052.0]: https://github.com/kothf/step-viewer/compare/v1.1051.0...v1.1052.0
 [1.1051.0]: https://github.com/kothf/step-viewer/compare/v1.1050.0...v1.1051.0
 [1.1050.0]: https://github.com/kothf/step-viewer/compare/v1.1049.0...v1.1050.0

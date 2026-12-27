@@ -7997,6 +7997,13 @@ try {
     await pg.goto(`${origin}/index.html?sw`);
     await pg.evaluate(async () => { for (let i = 0; i < 240; i++) { const r = await navigator.serviceWorker.getRegistration(); if (r?.active?.state === "activated" && navigator.serviceWorker.controller) return; await new Promise(f => setTimeout(f, 250)); } });
     const swState = await pg.evaluate(async () => { const ks = (await caches.keys()).filter(k => k.startsWith("mobiuscad-")); const c = ks.length ? await caches.open(ks[0]) : null; const urls = c ? (await c.keys()).map(r => new URL(r.url).pathname) : []; const reg = await navigator.serviceWorker.getRegistration(); return { script: new URL(reg.active.scriptURL).search, caches: ks.length, n: urls.length, index: urls.includes("/index.html"), occt: urls.some(u => u.endsWith("occt-import-js.wasm")), full: urls.some(u => u.endsWith("opencascade.full.wasm")), ctl: !!navigator.serviceWorker.controller }; });
+    // 1.1053: a file without a hash in its name is asked for as ?v=<hash of its content> (a CDN may hold an older one at the plain address) and kept by path
+    const marks = await pg.evaluate(async () => {
+      const src = document.querySelector(".brand-logo").getAttribute("src"), sw = await (await fetch("sw.js", { cache: "reload" })).text(), man = await (await fetch("manifest.webmanifest")).json();
+      const m = JSON.parse(sw.match(/^const MARKS = (.*);$/m)[1]), c = await caches.open((await caches.keys()).find(k => k.startsWith("mobiuscad-")));
+      return { src, want: `icons/logo-mark.png?v=${m["icons/logo-mark.png"]}`, man: man.icons.every(i => i.src === `${i.src.split("?")[0]}?v=${m[i.src.split("?")[0]]}`), asked: /at\(u\) \+ \(MARKS\[u\]/.test(sw), plain: (await c.keys()).every(r => !new URL(r.url).search) };
+    });
+    check(marks.src === marks.want && marks.man && marks.asked && marks.plain, `1.1053: icons and the offline copy ask for files by their content (${JSON.stringify(marks)})`);
     await ctx.setOffline(true);
     let offVer = "";
     try { await pg.reload({ timeout: 20000 }); await pg.waitForFunction(() => /^v\d+\.\d+\.\d+/.test(document.querySelector("#app-version")?.textContent ?? ""), null, { timeout: 20000 }); offVer = await pg.evaluate(() => document.querySelector("#app-version").textContent); } catch (e) { offVer = String(e).slice(0, 80); }

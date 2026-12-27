@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import credits from "./scripts/credits-plugin.mjs";
 import sw from "./scripts/sw-plugin.mjs";
@@ -16,13 +18,32 @@ const icons: Plugin = {
   }) },
 };
 
+// Icons get "?v=<hash of the file>" in the page and the web app manifest. Browsers, Cloudflare and an installed web app
+// keep an icon for days at the same address (max-age 7 days); a new address makes them take a changed icon at once,
+// and an unchanged icon keeps its address and its cache. The service worker keys its cache by path, so it ignores ?v.
+const ICONS = /((?:href|src)=")((?:favicon\.ico|icons\/[\w@.-]+\.png))(")/g;
+const iconMark = (f: string) => createHash("sha256").update(readFileSync(new URL(`./public/${f}`, import.meta.url))).digest("hex").slice(0, 8);
+let outDir = "dist";
+const iconUrls: Plugin = {
+  name: "icon-urls",
+  apply: "build",
+  configResolved(c) { outDir = resolve(c.root, c.build.outDir); },
+  transformIndexHtml: { order: "post", handler: html => html.replace(ICONS, (_, a: string, f: string, b: string) => `${a}${f}?v=${iconMark(f)}${b}`) },
+  closeBundle() {
+    const out = resolve(outDir, "manifest.webmanifest");
+    const m = JSON.parse(readFileSync(out, "utf8")) as { icons: { src: string }[] };
+    for (const i of m.icons) i.src = `${i.src.split("?")[0]}?v=${iconMark(i.src.split("?")[0])}`;
+    writeFileSync(out, JSON.stringify(m, null, 2) + "\n");
+  },
+};
+
 // Relative base so the build works from any sub-path (e.g. aerocat.tech/tools/step-viewer/).
 export default defineConfig({
   base: "./",
   define: { __APP_VERSION__: JSON.stringify(version), __BUILD_IDS__: JSON.stringify(buildIds()) },
   worker: { format: "es" },
   // credits.json + THIRD-PARTY-LICENSES.txt for the About page; occt-import-js is loaded from occt/ at runtime
-  plugins: [icons, sw({ version }), credits({
+  plugins: [icons, iconUrls, sw({ version }), credits({
     extra: [
       { dir: "node_modules/@fontsource-variable/inter", entry: { name: "Inter", author: "The Inter Project Authors", url: "https://rsms.me/inter/" },
         files: ["node_modules/@fontsource-variable/inter/LICENSE"], note: "The interface font (Latin, Cyrillic and Greek letters), unmodified." },
