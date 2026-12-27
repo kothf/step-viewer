@@ -4,6 +4,7 @@
 import { cellAt, type FlowMesh } from "./mesh";
 import { PointGrid } from "../thermal/nearest";
 import { gradient, type PlotPre } from "./solve";
+import { gradientFromLinks } from "./save";
 
 /** The fields of a finished solve on their grid (SI units). */
 export interface FlowSolution { mesh: FlowMesh; /** Turbulent viscosity and turbulence energy, when the flow is turbulent. */ mut?: Float64Array; k?: Float64Array; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; /** Viscosity, Pa·s, and the viscosity that gives each cut cell's wall its shear (turbulent flow): for the wall shear plot. */ mu?: number; muW?: Float64Array; /** Density, kg/m³: for y⁺. */ rho?: number; /** Per cell, the boundary layer at its wall under free transition (transition.ts `BL_…`: 0 turbulent, 1 laminar, 2 separated laminar, 3 where it turns). */ bl?: Uint8Array; /** Temperature per cell (heat in the flow). */ t?: Float64Array; /** Per cell, at its wall: heat into the fluid W/m² and the wall's temperature °C (NaN = none), and the inlet temperature: for films (FR-FCPL-001). */ wq?: Float64Array; wt?: Float64Array; t0?: number; /** The model was turned to solve it (a wind tunnel at an angle): solver point = c + r · (model point − c), r row-major 3 × 3, c in m. Every sample here takes and gives model axes. */ turn?: FlowTurn; /** Gradients and limits made by the desktop app (a grid it holds: no faces here). */ plots?: PlotPre; /** A run stepped in time: the flow at these times, s (Float32 per cell). */ frames?: { t: number[]; u: Float32Array[]; v: Float32Array[]; w: Float32Array[]; p: Float32Array[] } }
@@ -56,6 +57,8 @@ export function fieldOf(s: FlowSolution): FlowField {
   if (pre) g = pre.g;
   else {
     const G = [0, 1, 2, 3].map(() => new Float64Array(3 * m.nc));
+    // a flow read back from the model's file has no faces either, but its cells' neighbours
+    if (!faces && m.adj.length) [s.u, s.v, s.w, s.p].forEach((a, k) => gradientFromLinks(m, a, k < 3, G[k]));
     if (faces) { gradient(m, s.u, null, 0, G[0]); gradient(m, s.v, null, 0, G[1]); gradient(m, s.w, null, 0, G[2]); gradient(m, s.p, null, undefined, G[3]); }
     g = G as FlowField["g"];
   }

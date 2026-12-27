@@ -4,15 +4,15 @@
 // date when the model, the material or the study changes.
 import { chev, iconSet } from "../icons";
 import { askFiles } from "../pickFile";
-import { getPref, studyDefaults } from "../prefs";
+import { getPref, onPrefs, studyDefaults } from "../prefs";
 import { airBalance, type AirBalance } from "./airBalance";
 import * as THREE from "three";
 import { cmTab, onCmTab, selectCmTab } from "../commandBar";
 import fontUrl from "dejavu-fonts-ttf/ttf/DejaVuSans.ttf?url";
 import { tAs, lang, layerLabel, onLangChange, t, withLang } from "../i18n";
 import { pickMaterial } from "../materialPicker";
-import { cacheGet, cacheKey, cachePut } from "../buildCache";
-import { keyHash, packResults, stableJson, setResultsHub, unpackResults, type SavedStudy } from "./resultsFile";
+import { cacheDelete, cacheGet, cacheKey, cachePut } from "../buildCache";
+import { keyHash, packResults, pressStudy, stableJson, setResultsHub, studySize, unpackResults, type ResultsDoc, type SavedStudy } from "./resultsFile";
 import type { ExprError } from "../model/expr";
 import { evalVars } from "../model/params";
 import type { FaceRef, Num, PartDoc } from "../model/types";
@@ -123,6 +123,10 @@ export interface SimHost {
   building?(): boolean;
   /** Draws the part's planes, sketches and marks again. */
   redraw(): void;
+  /** The model has something new to save though its document did not change (analysis results). */
+  markUnsaved?(): void;
+  /** Settings, on the Analysis page. */
+  openSettings?(): void;
   /** Shows the Study side tab. */
   showTab(): void;
   /** Faces picked in the view before a study command (pre-selection), as face indices of `model()`. */
@@ -520,7 +524,19 @@ export class SimController {
   private anim: { raf: number; base: Float32Array; u: Float32Array; scale: number; t0: number; frames: number } | null = null;
 
   constructor(private host: SimHost) {
-    setResultsHub({ pack: doc => this.packFor(doc as SimDoc), take: (id, bytes) => this.takeFile(id, bytes) });
+    setResultsHub({
+      pack: async (doc, parts) => {
+        if (!getPref("simSaveResults")) return null;
+        try { return await this.packFor(doc as SimDoc, parts); }
+        catch (e) { toast(t("The analysis results could not be saved with the model: {err}", { err: t(e instanceof Error ? e.message : String(e)) }), "warn"); return null; }
+      },
+      take: async (id, bytes) => {
+        try { return await this.takeFile(id, bytes); }
+        catch (e) { toast(t("The analysis results kept with the model could not be read: {err}", { err: t(e instanceof Error ? e.message : String(e)) }), "warn"); return 0; }
+      },
+      lost: () => toast(t("The analysis results kept in this file are damaged. The model is whole: solve its studies again."), "warn"),
+    });
+    onPrefs((_p, keys) => { if (keys.includes("simSaveResults") && this.host.doc()) this.renderAll(); });
     host.section.capSource = () => (this.overlay && this.plot.deformed && !this.anim && !this.pose.moved ? this.overlay.geometry : null);
     host.section.onCaps = caps => this.capsChanged(caps);
     this.marks.name = "sim-marks";
@@ -533,6 +549,7 @@ export class SimController {
       progress: (text, done) => { if (this.flowProg) { this.flowProg = { text, done }; this.renderStatus(); } },
       thermalSurface: id => this.thermalSurface(id),
       heated: id => this.heatedComps(id),
+      kept: (st, key, at, data) => this.keepOther("flow", st, key, at, data),
       solveWith: async id => { this.openStudy(id); await this.solve(); },
       openStudy: id => this.openStudy(id),
       radiate: id => { this.openStudy(id); if (this.study()?.id === id) this.command("radx"); },
@@ -546,6 +563,7 @@ export class SimController {
       render: () => this.renderAll(), legend: () => this.renderLegend(),
       keyOf: st => { const doc = this.host.doc(); return doc ? this.keyOf(doc, st) : ""; },
       docId: () => this.host.doc()?.id ?? "",
+      kept: (st, key, at, data) => this.keepOther("topo", st, key, at, data),
       shapeShown: () => this.host.redraw(),
       makePart: (tris, st) => (this.host.asm() || !this.host.makePart ? Promise.resolve(false) : this.host.makePart(tris, st).then(ok => this.madePart(ok))),
       makeMilled: (mill, st) => (this.host.asm() || !this.host.makeMilled ? Promise.resolve(false) : this.host.makeMilled(mill, st).then(ok => this.madePart(ok))),
@@ -1097,13 +1115,14 @@ export class SimController {
   /** Results of the last finished solve of this very study state, from the disk cache (FR-SOL-030) or the model's results file. */
   private async restore() {
     const doc = this.host.doc(), st = this.study();
+    if (doc && st && (st.kind === "flow" || st.kind === "topology")) { await this.restoreOther(doc, st); return; }
     // another study picked: its own last results, not the one shown before
     if (doc && st && this.res && this.res.study !== st.id && !this.running) { this.clearPlot(); this.res = null; this.solved = null; this.asked = ""; }
     if (!doc || !st || this.res || this.running || this.edit) return;
     const key = this.keyOf(doc, st), tag = `${doc.id}|${st.id}|${key}`;
     if (tag === this.asked) return;
     this.asked = tag;
-    const hash = keyHash(key), saved = this.files.get(doc.id)?.get(st.id);
+    const hash = keyHash(key), saved = this.entry(doc.id, st);
     let kept: Kept | null = saved?.key === hash ? saved.data as Kept : null, fromFile = !!kept;
     if (!kept) kept = (await cacheGet<Kept>(await cacheKey("sim", key))) ?? null;
     // results kept with the model for an earlier state of it: shown, marked out of date
@@ -1130,6 +1149,28 @@ export class SimController {
     this.syncProbes();
     this.syncPath();
     this.renderAll();
+  }
+
+  /** A flow or topology study with no results in this session: those of its last solve, from the disk cache. */
+  private async restoreOther(doc: SimDoc, st: Study) {
+    if (this.entry(doc.id, st) || this.running) return;
+    const flow = st.kind === "flow", key = this.keyFor(doc, st), tag = `${doc.id}|${st.id}|${key}`;
+    if (tag === this.asked) return;
+    this.asked = tag;
+    const got = await cacheGet<{ at: string; data: object }>(await cacheKey(flow ? "flow" : "topo", key));
+    if (!got || this.host.doc()?.id !== doc.id || this.running || this.entry(doc.id, st)) return;
+    if ((flow ? this.flow : this.topo).take(doc.id, st.id, keyHash(key), got.at, got.data)) { void this.pressSoon(got.data); this.renderAll(); }
+  }
+
+  /** The state a study's results belong to, whatever its kind. */
+  private keyFor(doc: SimDoc, st: Study) { return st.kind === "flow" && st.flow ? this.flow.keyFor(st.flow) : this.keyOf(doc, st); }
+
+  /** What this session holds of a study's results, to be saved with the model. Results of another kind of study under the same id do not count. */
+  private entry(docId: string, st: { id: string; name: string; kind?: StudyKind }): SavedStudy | null {
+    const kind = st.kind ?? "static";
+    if (kind === "flow" || kind === "topology") { const g = (kind === "flow" ? this.flow : this.topo).savedOf(docId, st.id); return g ? { id: st.id, name: st.name, kind, ...g } : null; }
+    const e = this.files.get(docId)?.get(st.id);
+    return e && e.kind === kind ? e : null;
   }
 
   /** Results as kept (disk cache, results file) made into shown results. */
@@ -1162,6 +1203,24 @@ export class SimController {
     kept.at = new Date().toISOString();
     void cacheKey("sim", key).then(k => cachePut(k, kept));
     this.remember(doc.id, st, keyHash(key), kept);
+    this.solvedNow(kept);
+  }
+  /** The same for a flow or topology study, which holds its own results. */
+  private keepOther(kind: "flow" | "topo", st: Study, key: string, at: string, data: object) {
+    void cacheKey(kind, key).then(k => cachePut(k, { at, data }));
+    void st;
+    this.solvedNow(data);
+  }
+  /** New results: the model has something to save, and they are compressed while nobody waits for them. */
+  private solvedNow(data: object) {
+    if (getPref("simSaveResults")) this.host.markUnsaved?.();
+    void this.pressSoon(data);
+  }
+  private async pressSoon(data: object) {
+    await new Promise(r => setTimeout(r, 300));
+    try { await pressStudy(data); } catch { return; }
+    const p = document.querySelector<HTMLElement>("#sim-tree [data-v=storesize]"), st = this.study(), doc = this.host.doc();
+    if (p && st && doc) p.textContent = this.storeText(doc, st);
   }
 
   private remember(docId: string, st: Study, key: string, kept: Kept) {
@@ -1174,31 +1233,42 @@ export class SimController {
    * The results file of a document: every study's last results this session knows (solved, restored or read with the
    * file). For the document on screen, studies not looked at yet are filled from the disk cache first.
    */
-  private async packFor(doc: SimDoc): Promise<Uint8Array | null> {
+  private async packFor(doc: SimDoc, withParts = false): Promise<Uint8Array | null> {
     const studies = doc.studies ?? [];
-    if (!studies.length) return null;
+    // an assembly saved as one file: its embedded parts have no file of their own to keep their results in
+    const parts: { doc: string; bytes: Uint8Array }[] = [];
+    if (withParts) for (const e of Object.values((doc as ResultsDoc).parts ?? {})) {
+      const d = e.asm ?? e.doc;
+      if (!d || (e as { link?: unknown }).link || parts.some(p => p.doc === d.id)) continue;
+      const bytes = await this.packFor(d as SimDoc, true);
+      if (bytes) parts.push({ doc: d.id, bytes });
+    }
+    if (!studies.length && !parts.length) return null;
     if (this.host.doc()?.id === doc.id && this.host.doc() === doc) {
       for (const st of studies) {
-        const key = this.keyOf(doc, st), hash = keyHash(key), have = this.files.get(doc.id)?.get(st.id);
-        if (have?.key === hash) continue;
+        const key = this.keyFor(doc, st), hash = keyHash(key);
+        if (this.entry(doc.id, st)?.key === hash) continue;
+        if (st.kind === "flow" || st.kind === "topology") {
+          const got = await cacheGet<{ at: string; data: object }>(await cacheKey(st.kind === "flow" ? "flow" : "topo", key));
+          if (got) (st.kind === "flow" ? this.flow : this.topo).take(doc.id, st.id, hash, got.at, got.data);
+          continue;
+        }
         const kept = await cacheGet<Kept>(await cacheKey("sim", key));
         if (kept?.passes?.length && kept.mesh) this.remember(doc.id, st, hash, kept);
       }
     }
-    const m = this.files.get(doc.id);
-    if (!m) return null;
     const list: SavedStudy[] = [], pkgs = new Map<string, { name: string; data: Uint8Array | string }[]>();
     const live = this.host.doc() === doc;
     for (const st of studies) {
-      const e = m.get(st.id);
+      const e = this.entry(doc.id, st);
       if (!e) continue;
-      list.push({ ...e, name: st.name, kind: st.kind ?? "static" });
+      list.push({ ...e, name: st.name });
       // a thermal study that fits the model on screen also goes in as a thermal package
-      if (live && e.key === keyHash(this.keyOf(doc, st))) { const p = await this.packageOf(doc, st, e.data as Kept).catch(() => null); if (p) pkgs.set(st.id, p); }
+      if (live && st.kind === "thermal" && e.key === keyHash(this.keyOf(doc, st))) { const p = await this.packageOf(doc, st, e.data as Kept).catch(() => null); if (p) pkgs.set(st.id, p); }
     }
-    if (!list.length) return null;
+    if (!list.length && !parts.length) return null;
     const active = live ? this.study()?.id : undefined;
-    return packResults({ doc: doc.id, model: doc.name, saved: new Date().toISOString(), studies: list, ...(active ? { active } : {}) }, `MöbiusCAD ${__APP_VERSION__}`, pkgs);
+    return packResults({ doc: doc.id, model: doc.name, saved: new Date().toISOString(), studies: list, ...(parts.length ? { parts } : {}), ...(active ? { active } : {}) }, `MöbiusCAD ${__APP_VERSION__}`, pkgs);
   }
 
   /** A results file read with a document (FR-SOL-030): its studies come back when that document is shown. */
@@ -1207,14 +1277,21 @@ export class SimController {
     if (r.doc && r.doc !== docId) return 0;
     let m = this.files.get(docId);
     if (!m) this.files.set(docId, m = new Map());
-    for (const s of r.studies) if ((s.data as Kept)?.passes?.length) { m.set(s.id, s); this.opened.add(s); }
+    for (const s of r.studies) {
+      if (s.kind === "flow") this.flow.take(docId, s.id, s.key, s.at, s.data);
+      else if (s.kind === "topology") this.topo.take(docId, s.id, s.key, s.at, s.data);
+      else if ((s.data as Kept)?.passes?.length) { m.set(s.id, s); this.opened.add(s); }
+      void this.pressSoon(s.data as object);
+    }
+    for (const p of r.parts ?? []) await this.takeFile(p.doc, p.bytes);
+    if (r.lost?.length) toast(t("These analysis results are damaged and were left out: {names}. Solve those studies again.", { names: r.lost.join(", ") }), "warn");
     // the study that was open when it was saved opens first (FR-STU-003)
     if (r.active) {
       try { localStorage.setItem(`mc:simStudy:${docId}`, r.active); } catch { /* no storage */ }
       if (this.host.doc()?.id === docId && !this.edit && !this.running && this.host.doc()?.studies?.some(x => x.id === r.active)) { this.activeId = r.active; this.res = null; this.clearPlot(); }
     }
     this.filesRead++;
-    if (this.host.doc()?.id === docId) { this.asked = ""; void this.restore(); }
+    if (this.host.doc()?.id === docId) { this.asked = ""; void this.restore(); const st = this.study(); if (st?.kind === "flow" || st?.kind === "topology") { this.flow.changed(); this.topo.sync(); this.renderAll(); this.renderLegend(); } }
     return r.studies.length;
   }
 
@@ -1564,10 +1641,16 @@ export class SimController {
     else this.newStudy(thermal ? "thermal" : "static");
   }
 
+  /** A new study under an id no results of this session belong to: a deleted study's results are kept for Undo. */
+  private blankStudy(doc: SimDoc, kind: StudyKind): Study {
+    const used = new Set([...(this.files.get(doc.id)?.keys() ?? []), ...this.flow.storedIds(doc.id), ...this.topo.storedIds(doc.id)]), list = doc.studies ?? [];
+    return newStudy([...list, ...[...used].filter(id => !list.some(x => x.id === id)).map(id => ({ id, name: "" }) as Study)], kind);
+  }
+
   private newStudy(kind: StudyKind = "static", tunnel = false) {
     const doc = this.host.doc();
     if (!doc) return;
-    const st = newStudy(doc.studies ?? [], kind);
+    const st = this.blankStudy(doc, kind);
     if (kind === "flow" && tunnel) {
       // a wind tunnel study: air around the model, named by what it is
       st.flow = newTunnelSetup();
@@ -1601,7 +1684,7 @@ export class SimController {
     const ths = (doc.studies ?? []).filter(s => s.kind === "thermal");
     const cur = this.study(), th = cur?.kind === "thermal" ? cur : ths.find(s => s.id === this.modeFor) ?? ths[ths.length - 1];
     if (!th) { toast(t("Make a thermal study of the part first: its heat sources and cooling go with the flow study."), "warn"); return; }
-    const st = withDefaults(newStudy(doc.studies ?? [], "flow")), fl = st.flow!;
+    const st = withDefaults(this.blankStudy(doc, "flow")), fl = st.flow!;
     const names = new Set((doc.studies ?? []).map(s => s.name)), base = t("Air of {name}", { name: th.name });
     st.name = base;
     for (let k = 2; names.has(st.name); k++) st.name = `${base} (${k})`;
@@ -1627,7 +1710,7 @@ export class SimController {
   boardStudy(spec: { ambient?: number; emissivity?: number; enclosure?: "open" | "vented" | "closed"; down?: [number, number, number]; heat: PackageHeat[]; board?: { comp: string; t: number; stack?: Partial<BoardStack> }; split?: boolean; /** The package the study was made from: its results are compared with it (FR-TRES-030). */ map?: { pkg: ThermalPackage; name: string; shift: [number, number, number] } }): string | null {
     const doc = this.host.doc();
     if (!doc) return null;
-    const st = withDefaults(newStudy(doc.studies ?? [], "thermal"));
+    const st = withDefaults(this.blankStudy(doc, "thermal"));
     if (thermalAutoDefault()) st.auto = true;
     if (spec.enclosure) st.settings.enclosure = spec.enclosure;
     // the package's ambient wins over the enclosure preset's
@@ -2357,7 +2440,11 @@ export class SimController {
   thermalSurface(id: string): { pos: Float32Array; t: Float32Array } | null {
     const r = this.res, lp = r?.passes.at(-1);
     if (r && r.study === id && lp?.thermal && lp.vm?.length && !r.cases) return { pos: r.mesh.pos, t: Float32Array.from(lp.vm) };
-    return this.surfaces.get(id) ?? null;
+    const got = this.surfaces.get(id);
+    if (got) return got;
+    // solved before the model was opened: from the results kept with it
+    const doc = this.host.doc(), st = doc?.studies?.find(x => x.id === id), k = doc && st ? this.entry(doc.id, st)?.data as Kept | undefined : undefined, l = k?.passes?.at(-1);
+    return k && l?.thermal && l.vm?.length && !k.cases?.length ? { pos: k.mesh.pos, t: Float32Array.from(l.transient ? l.transient.frames.at(-1) ?? l.vm : l.vm) } : null;
   }
   /** Flow studies solved together with thermal study `st`: their walls take its temperatures and its convection takes their films. */
   private togetherWith(st: Study): string[] {
@@ -5971,7 +6058,7 @@ export class SimController {
         : `<b translate="no">${esc(st.name)}</b>`)
       + (() => { const kind = st.kind === "flow" ? t(st.flow?.type === "tunnel" ? "Wind tunnel" : "Flow") : st.kind === "buckling" ? t("Buckling") : st.kind === "topology" ? t("Topology") : st.kind === "modal" ? t("Modal") : thermal ? t(st.settings.transient ? "Transient thermal" : "Thermal") : t("Static"), said = list.length < 2 && !this.renaming && st.name.toLowerCase().includes(kind.toLowerCase()); return `<span class="muted" data-v="kind"${said ? " hidden" : ""}>${esc(kind)}</span>`; })() + `<button class="sim-ib" data-a="renstudy" aria-pressed="${this.renaming}" title="${esc(t("Rename study"))}" aria-label="${esc(t("Rename study"))}">✎</button><button class="sim-ib" data-a="dupstudy" title="${esc(t("Duplicate study"))}" aria-label="${esc(t("Duplicate study"))}">⧉</button><button class="sim-ib" data-a="delstudy" title="${esc(t("Delete study"))}" aria-label="${esc(t("Delete study"))}">×</button></div>`;
     html += this.stepsHtml(st);
-    if (st.kind === "flow") { el.innerHTML = html + this.flow.treeHtml(st); this.foldSections(el, "flow"); this.flow.treeShown(); return; }
+    if (st.kind === "flow") { el.innerHTML = html + this.flow.treeHtml(st) + this.storeHtml(doc, st); this.foldSections(el, "flow"); this.flow.treeShown(); return; }
     if (this.host.asm() && thermal) html += this.compsHtml(st) + this.thermalLinksHtml(st);
     else if (this.host.asm()) html += this.compsHtml(st) + this.boltsHtml(st)
       + (st.welds?.length ? `<div class="sim-sec sim-welds"><h4>${esc(t("Welds"))}</h4><p class="sim-note muted">${esc(t(WELD_NOTE))}</p><ul class="sim-list">${st.welds.map(w => row(w, false)).join("")}</ul></div>` : "")
@@ -5986,7 +6073,7 @@ export class SimController {
       html += `<div class="sim-sec sim-sup"><h4>${esc(t("Supports"))}</h4><ul class="sim-list">${st.supports.map(s => row(s, false)).join("") || none(this.addFromBar([...TOPO_SUPPORTS]))}</ul></div>`
         + `<div class="sim-sec sim-loads"><h4>${esc(t("Loads"))}</h4><ul class="sim-list">${st.loads.map(l => row(l, true)).join("") || none(this.addFromBar([...TOPO_LOADS]))}</ul></div>`
         + `<div class="sim-sec sim-keep"><h4>${esc(t(KEEP_SOLID))}</h4><ul class="sim-list">${(st.refine ?? []).map(r => row(r, false)).join("") || none(t("Faces with a support or a load stay anyway. To keep others, such as mounting faces: Keep solid on the bar."))}</ul></div>`
-        + this.topo.treeHtml(st);
+        + this.topo.treeHtml(st) + this.storeHtml(doc, st);
       el.innerHTML = html;
       this.foldSections(el, "structural");
       return;
@@ -6051,7 +6138,7 @@ export class SimController {
       + `<label class="chk sim-large" title="${esc(t(LARGE_NOTE))}"><input type="checkbox" data-k="large"${st.settings.large ? " checked" : ""} />${esc(t("Large deflection"))}</label>` + (st.settings.large ? `<p class="sim-note muted" data-v="largenote">${esc(t(LARGE_NOTE))}</p>` : "")
       + this.plasticHtml(st)
       + `<label class="chk sim-auto" title="${esc(t("After every change to the model or to the study, the study is solved again by itself"))}"><input type="checkbox" data-k="auto"${st.auto ? " checked" : ""} />${esc(t("Solve on change"))}</label>` + `</div>`;
-    html += `<div class="sim-sec sim-res" aria-live="polite"><h4>${esc(t("Results"))}</h4>${this.resultsHtml()}</div>`;
+    html += `<div class="sim-sec sim-res" aria-live="polite"><h4>${esc(t("Results"))}</h4>${this.resultsHtml()}</div>` + this.storeHtml(doc, st);
     el.innerHTML = html;
     this.foldSections(el, thermal ? "thermal" : "structural");
   }
@@ -6259,9 +6346,54 @@ export class SimController {
 
   /** Where results that came back are from: the disk cache, or the results kept with the model file and when solved. */
   private keptNote(r: Results): string {
-    const when = r.at ? new Date(r.at) : null, date = when && !Number.isNaN(+when) ? when.toLocaleString(lang() === "ru" ? "ru-RU" : "en-GB", { dateStyle: "medium", timeStyle: "short" }) : "";
-    const text = r.fromFile ? (date ? t("Results kept with the model file, solved {date}.", { date }) : t("Results kept with the model file.")) : t("From the last solve of this model and study.");
-    return `<p class="sim-note muted sim-kept${r.fromFile ? " sim-fromfile" : ""}">${esc(text)}</p>`;
+    // when it was solved stands in the Saved results section
+    return `<p class="sim-note muted sim-kept${r.fromFile ? " sim-fromfile" : ""}">${esc(r.fromFile && getPref("simSaveResults") ? t("Results kept with the model file.") : t("From the last solve of this model and study."))}</p>`;
+  }
+
+  // ---------- Saved results: what the model's file keeps of the study ----------
+
+  /** The study's kept results: when they were solved, what they take in the file, and a way to let them go. */
+  private storeHtml(doc: SimDoc, st: Study): string {
+    const e = this.running ? null : this.entry(doc.id, st);
+    if (!e) return "";
+    const when = new Date(e.at), date = Number.isNaN(+when) ? "" : when.toLocaleString(lang() === "ru" ? "ru-RU" : "en-GB", { dateStyle: "medium", timeStyle: "short" });
+    return `<div class="sim-sec sim-store"><h4>${esc(t("Saved results"))}</h4>`
+      + (date ? `<p class="sim-note muted" data-v="storedate">${esc(t("Solved {date}.", { date }))}</p>` : "")
+      + `<p class="sim-note muted" data-v="storesize">${esc(this.storeText(doc, st))}</p>`
+      + (getPref("simSaveResults") ? "" : `<button class="btn small" data-a="storeset">${esc(t("Open Settings"))}</button> `)
+      + `<button class="btn small" data-a="delresults">${esc(t("Delete results"))}</button></div>`;
+  }
+  private storeText(doc: SimDoc, st: Study): string {
+    if (!getPref("simSaveResults")) return t("Not saved with the model: that is turned off in Settings ▸ Analysis. They last until the app is closed.");
+    const size = (n: number) => (n < 1e5 ? t("{n} KB", { n: Math.max(1, Math.round(n / 1024)) }) : t("{n} MB", { n: (n / 1048576).toFixed(n < 1e7 ? 1 : 0) }));
+    const own = studySize(this.entry(doc.id, st)?.data);
+    if (own === null) return t("Saved with the model.");
+    const all = (doc.studies ?? []).map(x => studySize(this.entry(doc.id, x)?.data) ?? 0), n = all.filter(x => x > 0).length, sum = all.reduce((a, b) => a + b, 0);
+    return n > 1 ? t("They take {a} in the model file, and {b} with the other studies.", { a: size(own), b: size(sum) }) : t("They take {a} in the model file.", { a: size(own) });
+  }
+  /** Lets a study's results go; the toast's Undo brings them back. */
+  private deleteResults(st: Study) {
+    const doc = this.host.doc(), e = doc ? this.entry(doc.id, st) : null;
+    if (!doc || !e || this.running) return;
+    const key = this.keyFor(doc, st), kind = st.kind === "flow" ? "flow" : st.kind === "topology" ? "topo" : "sim", docId = doc.id;
+    if (kind === "flow") this.flow.forget(st.id); else if (kind === "topo") this.topo.forget(st.id); else this.files.get(docId)?.delete(st.id);
+    if (this.res?.study === st.id) { this.clearPlot(); this.res = null; this.solved = null; }
+    void cacheKey(kind, key).then(k => cacheDelete(k));
+    // not looked for again in the disk cache while the study stays as it is
+    this.asked = `${docId}|${st.id}|${key}`;
+    if (getPref("simSaveResults")) this.host.markUnsaved?.();
+    this.renderAll();
+    this.renderLegend();
+    // the keyboard goes on from the results section, which now offers Solve
+    const res = document.querySelector<HTMLElement>("#sim-tree .sim-flowres button:not(:disabled), #sim-tree .sim-topores button:not(:disabled)") ?? document.querySelector<HTMLElement>('#sim-tools [data-s="solve"]:not(:disabled)');
+    res?.focus();
+    toast(t("Results of {name} deleted.", { name: st.name }), "success", { label: t("Undo"), run: () => {
+      if (kind === "flow") this.flow.take(docId, st.id, e.key, e.at, e.data); else if (kind === "topo") this.topo.take(docId, st.id, e.key, e.at, e.data);
+      else { let m = this.files.get(docId); if (!m) this.files.set(docId, m = new Map()); m.set(st.id, e); }
+      this.asked = "";
+      this.host.markUnsaved?.();
+      void this.restore().then(() => { this.renderAll(); this.renderLegend(); });
+    } });
   }
 
   /** One line per local pass: where the accuracy was raised. */
@@ -7058,7 +7190,7 @@ export class SimController {
     else if (a === "stl") { this.exportStl(); return; }
     else if (a === "tpkg") { void this.exportPackage(); return; }
     else if (a === "dupstudy" && st) {
-      const list = this.host.doc()?.studies ?? [], blank = newStudy(list, st.kind === "modal" ? "modal" : st.kind === "buckling" ? "buckling" : "static");
+      const list = this.host.doc()?.studies ?? [], blank = this.blankStudy(this.host.doc()!, st.kind === "modal" ? "modal" : st.kind === "buckling" ? "buckling" : "static");
       let k = 2;
       while (list.some(x => x.name === `${st.name} (${k})`)) k++;
       const copy: Study = { ...(JSON.parse(JSON.stringify(st)) as Study), id: blank.id, name: `${st.name} (${k})` };
@@ -7072,8 +7204,12 @@ export class SimController {
       if (keep) this.res = { ...keep, study: copy.id };
       this.host.change(t("Duplicate study"), d => { (d.studies ??= []).push(copy); });
       if (keep && docId && had) this.remember(docId, copy, had.key, had.data as Kept);
+      if (st.kind === "flow") { this.flow.copyResults(st.id, copy.id); this.flow.changed(); this.renderAll(); }
+      if (st.kind === "topology") { this.topo.copyResults(st.id, copy.id); this.topo.sync(); this.renderAll(); }
       if (keep && this.res) { this.plot.on = plotOn; if (plotOn) this.showPlot(); this.renderAll(); }
-    } else if (a === "delstudy" && st) {
+    } else if (a === "delresults" && st) { this.deleteResults(st); return; }
+    else if (a === "storeset") { this.host.openSettings?.(); return; }
+    else if (a === "delstudy" && st) {
       this.client.cancel();
       this.edit = null; this.res = null; this.error = null; this.probes = []; this.probeKey = ""; this.probing = false;
       this.clearPlot();

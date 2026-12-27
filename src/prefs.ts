@@ -11,7 +11,7 @@ export type PrefKey =
   | "tangentEdges" | "autoColors" | "groundShadow" | "statusNumbers" | "projection" | "animateView" | "navCube" | "lasso" | "pickRadius"
   | "diskCache" | "cacheLimit" | "spareKernel" | "kernelWorkers" | "simThreads" | "drawHelper" | "nativeSolver" | "flowGpu"
   | "drwSize" | "drwPortrait" | "drwFormat" | "drwProjection" | "drwText" | "drwArrow" | "drwLines" | "drwLin" | "drwAng" | "drwAuthor" | "drwCompany"
-  | "asmCollide" | "toolboxAuto" | "asmFillHoles" | "asmBom" | "asmLightFrom" | "simPasses" | "simAmbient" | "simAuto" | "flowLevel" | "tunnelLevel" | "windSpeed";
+  | "asmCollide" | "toolboxAuto" | "asmFillHoles" | "asmBom" | "asmLightFrom" | "simPasses" | "simAmbient" | "simAuto" | "simSaveResults" | "flowLevel" | "tunnelLevel" | "windSpeed";
 
 export interface Prefs {
   /** Turn the view normal to the sketch plane when a sketch opens. */
@@ -113,6 +113,8 @@ export interface Prefs {
   simAmbient: number;
   /** Analysis: new thermal studies solve again after each change. */
   simAuto: boolean;
+  /** Analysis: results are saved in the model's file. */
+  simSaveResults: boolean;
   /** Analysis: grid level of a new internal flow study (1..7). */
   flowLevel: number;
   /** Analysis: grid level of a new wind tunnel study (1..7). */
@@ -139,7 +141,7 @@ export const DEFAULT_PREFS: Prefs = {
   drwSize: "A3", drwPortrait: false, drwFormat: "iso", drwProjection: "first", drwText: 3.5, drwArrow: "filled", drwLines: 0.35, drwLin: -1, drwAng: -1,
   drwAuthor: "", drwCompany: "",
   asmCollide: false, toolboxAuto: true, asmFillHoles: true, asmBom: "top", asmLightFrom: 300,
-  simPasses: 3, simAmbient: 25, simAuto: true, flowLevel: 4, tunnelLevel: 2, windSpeed: 10,
+  simPasses: 3, simAmbient: 25, simAuto: true, simSaveResults: true, flowLevel: 4, tunnelLevel: 2, windSpeed: 10,
 };
 
 /** What a new analysis study starts with (Settings ▸ Analysis). */
@@ -192,7 +194,7 @@ export const PREF_STORE: Record<PrefKey, string> = {
   drwArrow: "mc:drwArrow", drwLines: "mc:drwLines", drwLin: "mc:drwLin", drwAng: "mc:drwAng", drwAuthor: "mc:drwAuthor", drwCompany: "mc:drwCompany",
   // the assembly bar, the Toolbox panel and the BOM dialog write the first three themselves
   asmCollide: "mc:asmCollide", toolboxAuto: "mc:toolboxAuto", asmFillHoles: "mc:asmFillHoles", asmBom: "mc:asmBom", asmLightFrom: "mc:asmLightFrom",
-  simPasses: "mc:simPasses", simAmbient: "mc:simAmbient", simAuto: "mc:simAuto", flowLevel: "mc:flowLevel", tunnelLevel: "mc:tunnelLevel", windSpeed: "mc:windSpeed",
+  simPasses: "mc:simPasses", simAmbient: "mc:simAmbient", simAuto: "mc:simAuto", simSaveResults: "mc:simSaveResults", flowLevel: "mc:flowLevel", tunnelLevel: "mc:tunnelLevel", windSpeed: "mc:windSpeed",
 };
 
 /** Seconds offered for the recovery journal (0 = off). */

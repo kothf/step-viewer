@@ -60,7 +60,7 @@ import { asmFolder, folderAccess, foldersOk, pickFolder, rememberAsmFolder } fro
 import { folderOf } from "../desktop";
 import { docRowHtml, docRows, type DocRow, type OpenDoc } from "../openDocs";
 import { askFile, askFiles } from "../pickFile";
-import { resultsName, resultsOf, stableJson, takeResults } from "../sim/resultsFile";
+import { packResults, resultsHead, resultsName, resultsOf, stableJson, takeResults } from "../sim/resultsFile";
 import { MCMASTER, mcmasterPart, tagVendor, vendorOf } from "./vendor";
 import { pickMaterial } from "../materialPicker";
 import { isLongPress } from "../longPress";
@@ -400,6 +400,8 @@ export class AsmController {
         this.renderBar();
         this.simHook?.changed();
       },
+      /** New analysis results: there is something to save, though the document did not change. */
+      markUnsaved: () => { if (!this.doc || this.vault?.readOnly) return; this.savedAt = ""; this.host.setDoc(this.label()); },
       /** The shown components, in the view's part order, with their face names. */
       shown: () => this.shownIds.map((id, idx) => ({ idx, id, faces: this.faceNames[idx] ?? [] })),
       idle: () => !this.picking && !this.moving,
@@ -595,7 +597,7 @@ export class AsmController {
     catch (err) { toast(t("Could not open {name}: {err}", { name: file.name, err: t((err as Error).message) }), true); return; }
     if (light) this.filePreview = opened.preview; else this.showPreview(opened.preview);
     // simulation results saved inside the file; results beside it in its folder come in with the folder
-    void takeResults(opened.doc.id, opened.results);
+    void takeResults(opened.doc.id, opened.results, opened.lost);
     // the desktop app knows the folder the file came from: its part files are read from there without asking
     const dir = folderOf(handle);
     if (dir) await rememberAsmFolder(opened.doc.id, dir);
@@ -5496,13 +5498,16 @@ export class AsmController {
       const pre = await resolveRefs(doc, dir, this.refBase);
       if (pre.updated.length) toast(t("Updated from their files: {names}", { names: pre.updated.join(", ") }), "success");
       if (pre.conflicts.length) toast(t("Changed both here and in their files: {names}. This assembly's version was saved.", { names: pre.conflicts.join(", ") }), "warn");
-      const w = await writeRefs(pre.doc, dir, this.refBase, app, "", name);
+      const w = await writeRefs(pre.doc, dir, this.refBase, app, "", name, resultsOf);
       // simulation results go beside the assembly file (an assembly with no part files keeps them inside, since it
       // is opened without its folder)
-      const results = await resultsOf(doc), inside = !hasRefs(w.doc);
+      const inside = !hasRefs(w.doc), results = await resultsOf(doc, inside);
       bytes = await packAsm(w.doc, app, this.previewBytes(), inside ? results : null, this.placedFor(w.doc));
       await dir.write(name, bytes);
-      if (results && !inside) await dir.write(resultsName(name), results);
+      const beside = resultsName(name);
+      if (results && !inside) await dir.write(beside, results);
+      // none any more (deleted, or turned off): an older file beside must not bring them back
+      else if (!inside && (await resultsHead((await dir.read(beside)) ?? new Uint8Array(0)))?.doc === doc.id) await dir.write(beside, await packResults({ doc: doc.id, model: doc.name, saved: new Date().toISOString(), studies: [] }, app));
       written = w.written;
       for (const r of w.renamed.filter(x => x.to && x.from.toLowerCase() !== x.to.toLowerCase())) toast(t("{name} was saved as {file}: {taken} is another part's file.", { name: r.name, file: r.to, taken: r.from }), "warn");
       if (this.doc !== doc) return false;
@@ -5547,7 +5552,7 @@ export class AsmController {
     if (!this.doc) return;
     // The file or folder is asked for first and packed after: packing analysis results takes seconds, and the
     // save dialog must open at once (and while the key press still counts as the user's action).
-    const pack = async () => packAsm(this.doc!, `MöbiusCAD ${this.host.appVersion}`, this.previewBytes(), await resultsOf(this.doc!), this.placedFor(this.doc));
+    const pack = async () => packAsm(this.doc!, `MöbiusCAD ${this.host.appVersion}`, this.previewBytes(), await resultsOf(this.doc!, true), this.placedFor(this.doc));
     if (this.vault && !as) {
       // A vaulted assembly saves into the vault's working copy, and only while checked out here (FR-PDM-081).
       if (this.vault.readOnly) { readOnlySaveToast(this.vault); return; }
@@ -5598,7 +5603,7 @@ export class AsmController {
   get title() { return this.doc ? this.fileName || `${this.doc.name}${ASM_EXT}` : ""; }
 
   /** The bytes of the open assembly, as saved; `results` false leaves its simulation results out (Pack and Go puts them beside). */
-  async bytes(results = true) { return this.doc ? packAsm(this.doc, `MöbiusCAD ${this.host.appVersion}`, this.previewBytes(), results ? await resultsOf(this.doc) : null, this.placedFor(this.doc)) : null; }
+  async bytes(results = true) { return this.doc ? packAsm(this.doc, `MöbiusCAD ${this.host.appVersion}`, this.previewBytes(), results ? await resultsOf(this.doc, true) : null, this.placedFor(this.doc)) : null; }
 
   // ---------- view dragging (FR-MATE-001) ----------
 

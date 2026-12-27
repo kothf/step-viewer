@@ -5,13 +5,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1051.0] - 2026-12-27
+## [1.1052.0] - 2026-12-27
 
 ### Added
 
 - Vault: Open shows PDFs, pictures and texts in a window, with zoom and page numbers. For files MöbiusCAD cannot show, such as Word or DWG, the window says so and offers the download.
 - Vault: Download saves any file, or an older version of it, to your disk. Several files come as one ZIP with their folders.
 - Vault: New version… puts a file you changed in another program in as the next version. Adding a file of a name the vault has already offers the same, instead of refusing it.
+
+## [1.1051.0] - 2026-12-27
+
+### Added
+
+- Results of flow, wind tunnel and topology studies are saved with the part or assembly, as those of the other studies were: opened again, they show their numbers and plots without solving. A thermal study cooled by a flow stays up to date too.
+- Saved results at the end of the Study tab: when the study was solved, how much of the model file its results take, and Delete results with Undo.
+- Settings ▸ Analysis ▸ Save results with the model. Turned off, files hold the studies without their results.
+
+### Changed
+
+- Saved results take about half the room: values nothing shows again are left out, and equal ones are stored once.
+- A model with new results counts as unsaved, so closing it asks first.
+- The last results found on this computer survive an update of the app unless the solver itself changed.
+
+### Fixed
+
+- Each of several solved flow studies keeps its results and plots. Solving a second one used to drop the first.
+- Saving an assembly wrote changed part files without the results of the parts' own studies. They are kept now, also for parts inside a single assembly file.
+- Vault: saving a model again with the same results no longer counts as a change, so no needless version is made.
+- A new study made after deleting a solved one could show the deleted study's results as out of date.
+- A file whose saved results are damaged opens without them and says so. It could not be opened at all before.
 
 ## [1.1050.0] - 2026-12-27
 
@@ -7742,7 +7764,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1051.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1052.0...HEAD
+[1.1052.0]: https://github.com/kothf/step-viewer/compare/v1.1051.0...v1.1052.0
 [1.1051.0]: https://github.com/kothf/step-viewer/compare/v1.1050.0...v1.1051.0
 [1.1050.0]: https://github.com/kothf/step-viewer/compare/v1.1049.0...v1.1050.0
 [1.1049.0]: https://github.com/kothf/step-viewer/compare/v1.1048.0...v1.1049.0

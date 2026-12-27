@@ -17782,7 +17782,7 @@ try {
     const back = await line();
     check(/^(19|20)\d KB of 5 GB used$/.test(room) && kept === 200_000 && /No connection/.test(off) && rows === 1 && /5 GB used/.test(back),
       `cloud vault: sign in, a file kept on the server, the room used, no connection said and gone again (${room} | ${kept} | ${off} | ${rows} | ${back})`);
-    // 1.1051.0: ordinary files: a window for a text, the same name again = the next version, a download
+    // 1.1052.0: ordinary files: a window for a text, the same name again = the next version, a download
     const say = sel => pg.$eval(sel, x => x.textContent.trim()).catch(() => "");
     await pg.setInputFiles("#v-files", [{ name: "read.txt", mimeType: "text/plain", buffer: Buffer.from("Torque 9 N·m") }]);
     await pg.waitForSelector('#vault-panel .v-row:has-text("read.txt")');
@@ -17793,7 +17793,7 @@ try {
     const v2 = await pg.waitForFunction(() => { const f = window.__sv.vault.files.find(x => x.path === "read.txt"); return f?.versions.length === 2 && !f.checkout; }, null, { timeout: 15000 }).then(() => true, () => false);
     await pg.click('#vault-panel .v-row:has-text("note.txt")'); await pg.click('#vault-panel .v-row:has-text("read.txt")'); await pg.waitForSelector('#vault-panel [data-a="dl"]');
     const [dl] = await Promise.all([pg.waitForEvent("download"), pg.click('#vault-panel [data-a="dl"]')]), body = await readFile(await dl.path(), "utf8");
-    check(seen === "Torque 9 N·m" && v2 && body === "Torque 12 N·m", `vault files 1.1051: a text opens in a window, the same name again is version 2, Download gives it (${seen} | ${v2} | ${body})`);
+    check(seen === "Torque 9 N·m" && v2 && body === "Torque 12 N·m", `vault files 1.1052: a text opens in a window, the same name again is version 2, Download gives it (${seen} | ${v2} | ${body})`);
     await ctx.close();
   }
 
@@ -23172,6 +23172,22 @@ return res.maxDisplacement;`);
     await fp.waitForFunction(() => window.__sv.sim.state().flow.plot.shown.length === 2, null, { timeout: 30000 });
     const back = await plotOf();
     check(hid.inScene === 0 && !hid.legend && back.inScene === 2 && back.legend, `flow 1.817: × hides the plots and Results on the bar brings them back (${JSON.stringify({ hid: hid.shown, back: back.shown })})`);
+    // results 1.1051: a solved flow makes the part unsaved, goes into its file, and comes back with its plots without solving.
+    {
+      const saved = await fp.evaluate(async () => { const m = window.__sv.modeller; const f = await m.partBytes(); return { dirty: m.dirty, bytes: Array.from(f), store: document.querySelector('#sim-tree [data-v="storesize"]')?.textContent ?? "" }; });
+      const c2 = await browser.newContext({ viewport: { width: 1440, height: 900 } }), rp = await c2.newPage();
+      rp.on("pageerror", e => errors.push(e.message));
+      await rp.goto(`${origin}/index.html?debug&nocache`);
+      await rp.waitForFunction(() => window.__sv);
+      await rp.setInputFiles("#file-input", [{ name: "Tube.mcadprt", mimeType: "application/octet-stream", buffer: Buffer.from(saved.bytes) }]);
+      await rp.waitForFunction(() => window.__sv.model?.store?.doc.features.length && document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+      await rp.click("#cm-t-simulation");
+      await rp.waitForFunction(() => { const p = window.__sv.sim.state().flow?.plot; return p?.shown.includes("slice") && p.shown.includes("streams"); }, null, { timeout: 30000 }).catch(() => {});
+      const got = await rp.evaluate(() => { const f = window.__sv.sim.state().flow; return { drop: f.result?.drop, q: f.result?.openings.map(o => o.q), stale: f.result?.stale, solves: f.solves, shown: f.plot.shown, lines: f.plot.lines, v: f.plot.range?.v }; });
+      check(saved.dirty && /(KB|MB)/.test(saved.store) && got.stale === false && !got.solves && Math.abs(got.drop - sr.drop) < 1e-9 && Math.abs(got.q[1] - sr.openings[1].q) < 1e-12 && got.lines === pl.lines && Math.abs(got.v / pl.top - 1) < 1e-3,
+        `results 1.1051: a solved flow is saved with the part and comes back with its numbers and plots (${JSON.stringify({ dirty: saved.dirty, store: saved.store, kb: Math.round(saved.bytes.length / 1024), got })})`);
+      await c2.close();
+    }
     // flow 1.829: heat in the flow: walls held at 60 °C warm the water; what the walls give is what the flow carries out.
     await fp.evaluate(() => document.querySelector('#sim-tree [data-k="fheat"]').scrollIntoView({ block: "center" }));
     await fp.check('#sim-tree [data-k="fheat"]');

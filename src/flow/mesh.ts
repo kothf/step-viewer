@@ -133,6 +133,8 @@ export interface FlowMesh {
 }
 
 const M = 16384;
+/** A cell's place in `FlowMesh.index`. */
+export const cellKey = (l: number, i: number, j: number, k: number) => key(l, i, j, k);
 const key = (l: number, i: number, j: number, k: number) => (((l + 1) * M + i) * M + j) * M + k;
 
 /** Builds the grid. */

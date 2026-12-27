@@ -1135,6 +1135,8 @@ export class ModelController {
     return {
       doc: () => this.store?.doc ?? null,
       change: (label: string, fn: (d: PartDoc) => void) => { this.store?.change(label, fn); },
+      /** New analysis results: there is something to save, though the document did not change. */
+      markUnsaved: () => { if (!this.store || this.vault?.readOnly) return; this.store.markUnsavedQuiet(); this.host.setDoc(this.docLabel()); },
       faceNames: () => this.last?.faceNames ?? [],
       simGeo: (lin: number, ang: number) => this.kernel.simGeo(lin, ang),
       bodies: () => (this.last?.bodies ?? []).map(b => ({ key: b.key, name: this.bodyName(b.key) })),
@@ -1463,13 +1465,13 @@ export class ModelController {
 
   async openFile(file: File | { name: string; data: ArrayBuffer }, handle: FileSystemFileHandle | null = null) {
     const buf = file instanceof File ? await file.arrayBuffer() : file.data;
-    let doc: PartDoc, preview: Uint8Array | null, results: Uint8Array | null;
-    try { ({ doc, preview, results } = await unpackPartFile(buf)); }
+    let doc: PartDoc, preview: Uint8Array | null, results: Uint8Array | null, lost: boolean;
+    try { ({ doc, preview, results, lost } = await unpackPartFile(buf)); }
     catch (err) { toast(t("Could not open {name}: {err}", { name: file.name, err: t((err as Error).message) }), true); return; }
     this.load(doc, file.name, handle);
     this.showPreview(preview);
     // the simulation results saved with the part come back with it
-    void takeResults(doc.id, results);
+    void takeResults(doc.id, results, lost);
     // Macros set to run when a part opens (FR-SC-143).
     void this.host.macroEvent?.({ kind: "open", part: doc.name, file: file.name });
   }

@@ -25,8 +25,10 @@ export async function unpackAsm(buf: ArrayBuffer): Promise<AsmDoc> {
 }
 
 /** The document and, when the file keeps them, the parts' display meshes (`preview.bin`). */
-export async function unpackAsmFile(buf: ArrayBuffer): Promise<{ doc: AsmDoc; preview: Uint8Array | null; results: Uint8Array | null }> {
-  const files = await unzipLimited(buf, 512 * 1024 ** 2);
+export async function unpackAsmFile(buf: ArrayBuffer): Promise<{ doc: AsmDoc; preview: Uint8Array | null; results: Uint8Array | null; /** The results kept in it were damaged. */ lost: boolean }> {
+  // the picture and the analysis results can be made again: damaged ones never keep the model from opening
+  const lost: string[] = [];
+  const files = await unzipLimited(buf, 512 * 1024 ** 2, { soft: n => n === PREVIEW_FILE || n === RESULTS_ENTRY, lost });
   const mf = files.get("manifest.json"), dj = files.get("document.json");
   if (!mf || !dj) throw new FileError("Not a MöbiusCAD file: manifest or document missing.");
   const manifest = parseEntry<Manifest>(mf, "Not a MöbiusCAD file.");
@@ -35,7 +37,7 @@ export async function unpackAsmFile(buf: ArrayBuffer): Promise<{ doc: AsmDoc; pr
   if (manifest.schema > SCHEMA) throw new FileError(`This file was made by a newer MöbiusCAD (schema ${manifest.schema}). Update the app to open it.`);
   const doc = parseEntry<AsmDoc>(dj, "The document is damaged.");
   validateAsm(doc);
-  return { doc, preview: files.get(PREVIEW_FILE) ?? null, results: files.get(RESULTS_ENTRY) ?? null };
+  return { doc, preview: files.get(PREVIEW_FILE) ?? null, results: files.get(RESULTS_ENTRY) ?? null, lost: lost.includes(RESULTS_ENTRY) };
 }
 
 /** Checks the shape of an assembly document read from a file or the autosave journal. */
