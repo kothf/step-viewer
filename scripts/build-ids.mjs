@@ -42,6 +42,10 @@ export const KINDS = {
   exact: KERNEL,
   import: ["src/worker/import.worker.ts", "src/meshLoad.ts"],
   drawing: ["src/drawing/drawing.worker.ts", "src/drawing/client.ts", ...KERNEL],
+  // solved studies: keyed by the solvers, so a release that leaves them alone keeps the last results
+  sim: ["src/sim/sim.worker.ts", "src/sim/resultsFile.ts"],
+  flow: ["src/flow/flow.worker.ts", "src/sim/resultsFile.ts"],
+  topo: ["src/topo/topo.worker.ts", "src/sim/resultsFile.ts"],
   view: ["src/drawing/drawing.worker.ts", "src/drawing/client.ts", ...KERNEL],
 };
 

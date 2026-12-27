@@ -40,7 +40,8 @@ ${tryIt("sim:new", "Start a structural study")}
 <li>A peak at a sharp inside corner or a point load that keeps rising with every pass is marked ⚠ as a <b>stress singularity</b>: its value depends on the accuracy, not on the part.</li>
 <li>The safety factor then uses the highest stress away from such points.</li>
 </ul></li>
-<li><b>Out of date</b>: results go out of date when the model, the material or the study changes; Solve again. The last results are kept, so opening the part again shows them without solving.</li>
+<li><b>Out of date</b>: results go out of date when the model, the material or the study changes; Solve again.</li>
+<li><b>Saved results</b> at the end of the Study tab: results of every kind of study, flow and topology too, are saved with the part or assembly, so opening it again shows them without solving. The section says when the study was solved and how much of the file its results take. <b>Delete results</b> lets them go. To save the studies without results, turn off <b>Settings ▸ Analysis ▸ Save results with the model</b>.</li>
 <li><b>Report</b> saves the study, its supports and loads, the results with pictures of the current view and the convergence as a PDF or a web page.</li>
 </ul>
 ${fig("sim-stress", "Von Mises stress of a bar held at one end, with its highest and lowest values")}
@@ -179,7 +180,8 @@ ${tryIt("sim:new", "Начать прочностной расчёт")}
 <li>Пик в остром внутреннем углу или под точечной нагрузкой, который растёт с каждым проходом, помечается ⚠ как <b>сингулярность</b>: его значение зависит от точности, а не от детали.</li>
 <li>Запас прочности тогда считается по наибольшему напряжению вне таких точек.</li>
 </ul></li>
-<li><b>Устаревшие результаты</b>: при изменении модели, материала или исследования рассчитайте заново. Последние результаты сохраняются, и при повторном открытии детали они видны без расчёта.</li>
+<li><b>Устаревшие результаты</b>: при изменении модели, материала или исследования рассчитайте заново.</li>
+<li><b>Сохранённые результаты</b> в конце вкладки исследования: результаты всех видов исследований, в том числе потока и топологии, сохраняются вместе с деталью или сборкой и видны при следующем открытии без расчёта. Там же указано, когда был расчёт и сколько места в файле занимают результаты. <b>Удалить результаты</b> убирает их. Чтобы сохранять исследования без результатов, выключите <b>Настройки ▸ Анализ ▸ Сохранять результаты вместе с моделью</b>.</li>
 <li><b>Отчёт</b> сохраняет исследование, его закрепления и нагрузки, результаты с картинками текущего вида и сходимость в PDF или как веб-страницу.</li>
 </ul>
 ${fig("sim-stress", "Напряжения по Мизесу в балке, закреплённой с одного конца, с наибольшим и наименьшим значением")}

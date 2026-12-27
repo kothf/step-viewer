@@ -9,6 +9,8 @@ import type { PartDoc } from "../model/types";
 import { ASM_EXT, packAsm, unpackAsm } from "./file";
 import { hashBytes } from "./links";
 import type { AsmDoc } from "./types";
+import { unzipLimited } from "../model/zip";
+import { laterResults, RESULTS_ENTRY, sameResults } from "../sim/resultsFile";
 
 /** A folder the references are read from and written to; paths use "/" and are relative to it. */
 export interface RefDir {
@@ -45,6 +47,12 @@ export function liftLinks(asm: AsmDoc, path: string) {
 
 /** Virtual components, and Toolbox fasteners, which are made from a table (like other CAD apps' toolbox parts), stay inside the assembly. */
 export function staysInside(e: Entry): boolean { return !!e.virtual || !e.asm && /^fastener:/.test(e.doc?.id ?? ""); }
+
+/** Gives the analysis results this session holds for a document (`resultsOf`). */
+export type ResultsFor = (doc: PartDoc | AsmDoc) => Promise<Uint8Array | null>;
+async function resultsIn(bytes: Uint8Array): Promise<Uint8Array | null> {
+  try { return (await unzipLimited(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, undefined, { only: n => n === RESULTS_ENTRY })).get(RESULTS_ENTRY) ?? null; } catch { return null; }
+}
 
 /** What reading the references did. Names are the part entries' names; keys are top-level part keys. */
 export interface ResolveResult {
@@ -198,19 +206,19 @@ function fileName(e: Entry): string {
  * file was read (`base`) or its file is gone. Toolbox fasteners stay inside. Returns the document with the new
  * references and hashes; the assembly file itself is the caller's to write.
  */
-export async function writeRefs(doc: AsmDoc, dir: RefDir, base: RefBase, app: string, at = "", asmName = ""): Promise<WriteResult> {
+export async function writeRefs(doc: AsmDoc, dir: RefDir, base: RefBase, app: string, at = "", asmName = "", results?: ResultsFor): Promise<WriteResult> {
   const out: WriteResult = { doc: structuredClone(doc), written: [], renamed: [] };
-  await writeInto(out.doc, dir, base, app, at, out, new Set(asmName ? [keyOf(joinPath(at, asmName))] : []));
+  await writeInto(out.doc, dir, base, app, at, out, new Set(asmName ? [keyOf(joinPath(at, asmName))] : []), results);
   return out;
 }
 
-async function writeInto(doc: AsmDoc, dir: RefDir, base: RefBase, app: string, at: string, out: WriteResult, taken: Set<string>) {
+async function writeInto(doc: AsmDoc, dir: RefDir, base: RefBase, app: string, at: string, out: WriteResult, taken: Set<string>, results?: ResultsFor) {
   // the names this assembly's references already use are kept for them
   for (const e of Object.values(doc.parts)) if (e.link) taken.add(keyOf(joinPath(at, e.link.path)));
   /** The id of the document in a file, or null when it holds none we can read. */
   const idIn = async (bytes: Uint8Array, asm: boolean) => { const got = await readEntry(bytes, asm); return got ? (got.asm ? got.asm.id : got.doc!.id) : null; };
   for (const e of Object.values(doc.parts)) {
-    if (staysInside(e) || (!e.doc && !e.asm)) { if (e.virtual && e.asm) await writeInto(e.asm, dir, base, app, at, out, taken); continue; }
+    if (staysInside(e) || (!e.doc && !e.asm)) { if (e.virtual && e.asm) await writeInto(e.asm, dir, base, app, at, out, taken, results); continue; }
     const own = e.asm?.id ?? e.doc.id;
     let path = "";
     let disk: Uint8Array | null = null;
@@ -240,13 +248,15 @@ async function writeInto(doc: AsmDoc, dir: RefDir, base: RefBase, app: string, a
       else if (got.toLowerCase() !== want.toLowerCase()) out.renamed.push({ name: e.name, from: want, to: got });
     }
     const k = keyOf(path);
-    if (e.asm) await writeInto(e.asm, dir, base, app, dirOf(path), out, new Set([k]));
+    if (e.asm) await writeInto(e.asm, dir, base, app, dirOf(path), out, new Set([k]), results);
     const now = jsonOf(e);
+    // analysis results of the document's own studies: those in the file are kept, newer ones of this session go in
+    const had = disk && (e.asm ?? e.doc).studies?.length ? await resultsIn(disk) : null, res = results ? await laterResults(await results(e.asm ?? e.doc), had) : had;
     if (e.link) {
       if (disk && !base.has(k) && await hashBytes(disk) === e.link.hash) base.set(k, now);
-      if (disk && base.get(k) === now) continue;
+      if (disk && base.get(k) === now && (res === had || await sameResults(res, had))) continue;
     }
-    const bytes = e.asm ? await packAsm(e.asm, app) : await packPart(e.doc, app);
+    const bytes = e.asm ? await packAsm(e.asm, app, null, res) : await packPart(e.doc, app, undefined, null, res);
     await dir.write(path, bytes);
     out.written.push(path);
     const rel = at && path.startsWith(`${at}/`) ? path.slice(at.length + 1) : path;

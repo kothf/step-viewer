@@ -3,6 +3,8 @@
 // this class: the Fluid, Region and Openings sections, the opening panel, lids made by clicking a pipe end
 // (FR-FSTU-014), the region check in a worker with its leak line (FR-FSTU-012/015), and the marks on the model.
 import * as THREE from "three";
+import { keyHash, stableJson } from "../sim/resultsFile";
+import type { FlowSaved } from "./save";
 import { cmTab } from "../commandBar";
 import { t, tAs } from "../i18n";
 import { toast } from "../ui";
@@ -61,12 +63,28 @@ export interface FlowHost {
   progress(text: string, done: number): void;
   /** The surface temperatures (points in mm, °C) thermal study `id` found last; null = none yet (FR-FCPL-002). */
   thermalSurface(id: string): { pos: Float32Array; t: Float32Array } | null;
+  /** A finished solve's results, to be kept with the model. */
+  kept(st: Study, key: string, at: string, data: object): void;
   /** Opens thermal study `id` and runs its Solve (solved together with the flow studies it takes films from). */
   solveWith(id: string): Promise<void>;
   /** Opens study `id` on the Simulation tab. */
   openStudy(id: string): void;
   /** Opens thermal study `id` and starts its Radiation between faces item (FR-FHT-004). */
   radiate(id: string): void;
+}
+
+/** The results of a solved flow study as its file keeps them. */
+interface TunnelRun { r: TunnelResult; setup: TunnelStudy; lo: number[]; hi: number[]; sweep?: { what: SweepWhat; rows: SweepRow[] } }
+interface FlowKept { r: FlowRunResult | null; tun: TunnelRun | null; threads: number; lids: LidLoop[]; /** The fields for the plots; null = too large to keep. */ saved: FlowSaved | null }
+interface FlowResult extends Omit<FlowKept, "saved"> {
+  /** The state it was solved for (`runKey`); "" for one read from a file until it is known to fit, `hash` its fingerprint. */
+  key: string; hash: string; tried?: string;
+  study: string; card?: CardNote | null;
+  /** The solve the worker held last for it. */
+  sol: Solved | null; saved: FlowSaved | null;
+  /** When it was solved (ISO time): also what tells one solve from the next. */
+  at: string;
+  data: object;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -142,7 +160,62 @@ export class FlowUi {
   private solver: { key: string; soup: Soup; lo: number[]; hi: number[]; bodies?: { name: string; tris: Float64Array }[]; /** each body of a part of several, by Bodies folder key */ regions?: { key: string; tris: Float64Array }[] } | null = null;
   private raf = 0;
   /** The last solve's numbers, with the state they belong to. */
-  private result: { key: string; study: string; r: FlowRunResult | null; tun: { r: TunnelResult; setup: TunnelStudy; lo: number[]; hi: number[]; sweep?: { what: SweepWhat; rows: SweepRow[] } } | null; threads: number; card?: CardNote | null; lids: LidLoop[]; sol: Solved | null } | null = null;
+private get result(): FlowResult | null { const st = this.host.study(); return st ? this.resOf(st.id) : null; }
+  /** Every solved flow study of this session and of the files opened, by document and study. */
+  private results = new Map<string, FlowResult>();
+  private rid(id: string, doc = this.host.doc()?.id ?? "") { return `${doc}|${id}`; }
+  private resOf(id: string): FlowResult | null { return this.results.get(this.rid(id)) ?? null; }
+  /** Whether a result belongs to the model and the study as they are now. */
+  private isFresh(r: FlowResult, fl: FlowSetup): boolean {
+    const k = this.runKey(fl);
+    if (r.key) return r.key === k;
+    // read from a file: only the key's fingerprint is known until it fits once
+    if (r.tried === k) return false;
+    if (keyHash(k) === r.hash) { r.key = k; return true; }
+    r.tried = k;
+    return false;
+  }
+
+  // ---------- results kept with the model (sim/resultsFile.ts) ----------
+
+  /** A finished solve: kept for this study with what its plots need, and handed on to be saved with the model. */
+  private async store(st: Study, r: Omit<FlowResult, "study" | "at" | "hash" | "saved" | "data">) {
+    const at = new Date().toISOString(), got = await this.client.save().catch(() => null);
+    // a long run in time may keep fewer pictures: the result in the file lists those
+    const thin = <T extends { time?: { frames: number[] } }>(x: T): T => (x.time && got?.frames ? { ...x, time: { ...x.time, frames: got.frames.map(i => x.time!.frames[i]) } } : x.time ? { ...x, time: { ...x.time, frames: [] } } : x);
+    const kept: FlowKept = { r: r.r && thin(r.r), tun: r.tun && { ...r.tun, r: thin(r.tun.r) }, threads: r.threads, lids: r.lids, saved: got?.saved ?? null };
+    const res: FlowResult = { ...r, study: st.id, at, hash: keyHash(r.key), saved: kept.saved, data: { flow: kept } };
+    this.results.set(this.rid(st.id), res);
+    this.host.kept(st, r.key, at, res.data);
+  }
+  /** What the model's file keeps of a study's results. */
+  savedOf(docId: string, id: string): { key: string; at: string; data: object } | null { const r = this.results.get(this.rid(id, docId)); return r ? { key: r.hash, at: r.at, data: r.data } : null; }
+  /** Results read from a file or the disk cache; false when they are no flow's. */
+  take(docId: string, id: string, key: string, at: string, data: unknown): boolean {
+    const k = (data as { flow?: FlowKept } | null)?.flow;
+    if (!k || (!k.r && !k.tun)) return false;
+    this.results.set(this.rid(id, docId), { key: "", hash: key, study: id, r: k.r, tun: k.tun, threads: k.threads, lids: k.lids ?? [], sol: null, saved: k.saved ?? null, at, data: data as object });
+    if (docId === this.host.doc()?.id) { this.plots = null; this.plotSoon(); }
+    return true;
+  }
+  copyResults(from: string, to: string) { const r = this.resOf(from); if (r) this.results.set(this.rid(to), { ...r, study: to }); }
+  forget(id: string) { this.results.delete(this.rid(id)); this.plots = null; this.plotSoon(); }
+  /** Ids of studies with results, of a document. */
+  storedIds(docId: string): string[] { return [...this.results.keys()].filter(k => k.startsWith(`${docId}|`)).map(k => k.slice(docId.length + 1)); }
+
+  private loading: Promise<unknown> | null = null;
+  private holds(r: FlowResult) { return !!r.sol && this.client.solved?.id === r.sol.id; }
+  /** Has the worker hold a result's fields (it keeps one flow at a time); false when they are gone or a solve runs. */
+  private async hold(r: FlowResult): Promise<boolean> {
+    while (this.loading) await this.loading;
+    if (this.holds(r)) return true;
+    if (!r.saved || this.client.solving) return false;
+    let done!: () => void;
+    this.loading = new Promise<void>(res => { done = res; });
+    try { r.sol = await this.client.load(r.saved); return true; }
+    catch { if (!this.client.solving) r.saved = null; return false; }
+    finally { this.loading = null; done(); }
+  }
   /** The view is fitted to the tunnel's box (view only). */
   private zoomed = false;
   private error: { key: string; text: string } | null = null;
@@ -202,7 +275,7 @@ export class FlowUi {
       level: fl?.level ?? null, heat: fl?.heat ?? null, solving: this.solving, progress: this.prog, solves: this.solves, error: this.error?.text ?? null, ready: this.notReady() === "",
       time: { playing: this.playing, recording: this.recording, gifs: this.gifs, gif: this.lastGif, frames: this.timed()?.frames.length ?? 0, shownFrame: this.frameNow(), sliceF: this.plots?.sliceF ?? null },
       plot: { ...this.plot, shown: this.plotG.children.map(o => o.userData.flow as string), lost: !!this.plots?.lost, lines: this.plots?.streams?.counts.length ?? 0, parts: this.partsState(), surf: this.plots?.surface ? { kind: this.surfKind(), n: this.plots.surface.v.n, points: this.plots.surface.mesh.pos.length / 3, range: this.surfRange() } : null, slice: this.plots?.slice ? { axis: this.plots.slice.axis, at: this.plots.slice.at, n: this.plots.slice.n, vmax: this.plots.slice.vmax, pmin: this.plots.slice.pmin, pmax: this.plots.slice.pmax } : null, range: this.result?.sol?.range ?? null, box: this.result?.sol?.box ?? null },
-      result: this.result?.r && this.result.study === this.host.study()?.id ? { ...this.result.r, history: this.result.r.history.length, stale: !fl || this.result.key !== this.runKey(fl), threads: this.result.threads } : null,
+      result: this.result?.r && this.result.study === this.host.study()?.id ? { ...this.result.r, history: this.result.r.history.length, stale: !fl || !this.isFresh(this.result, fl), threads: this.result.threads } : null,
       tunnel: fl?.type === "tunnel" && fl.tunnel ? { ...fl.tunnel, info: this.tunnelInfo(fl), zoomed: this.zoomed, result: this.result?.tun && this.result.study === this.host.study()?.id ? { ...this.result.tun.r, history: this.result.tun.r.history.length, sweep: this.result.tun.sweep ?? null, stale: this.result.key !== this.runKey(fl), threads: this.result.threads } : null } : null,
     };
   }
@@ -1286,10 +1359,11 @@ export class FlowUi {
   // ---------- solve ----------
 
   /** What a solve depends on: the model, the fluid, the openings with their conditions, the grid level. */
+  keyFor(fl: FlowSetup): string { return this.runKey(fl); }
   private runKey(fl: FlowSetup) {
     const tn = fl.type === "tunnel" ? fl.tunnel : null;
     // the shape only: setting a material for a thermal study keeps the flow's results (and films taken from them) fresh
-    return JSON.stringify([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.time?.end ?? 0, this.layerOf(tn) ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [this.opens(fl).map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0, o.fan ?? "", fl.time ? o.pulse ?? 0 : 0]), this.host.fans?.() ?? [], fl.time?.end ?? 0, this.heatInput(fl, true) ?? 0, this.host.heated?.(this.host.doc()?.studies?.find(x => x.flow === fl)?.id ?? this.host.study()?.id ?? "") ?? 0, fl.heat?.on ? (fl.heat.items ?? []).map(w => [w.faces, w.kind, w.value]) : 0, this.opens(fl).length ? 0 : fl.inside ?? 0, (fl.porous ?? []).map(q => [q.body, q.thick, q.p1, q.p2 ?? 0]), (fl.rotors ?? []).map(q => [q.body, q.axis, q.rpm])]]);
+    return stableJson([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.time?.end ?? 0, this.layerOf(tn) ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [this.opens(fl).map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0, o.fan ?? "", fl.time ? o.pulse ?? 0 : 0]), this.host.fans?.() ?? [], fl.time?.end ?? 0, this.heatInput(fl, true) ?? 0, this.host.heated?.(this.host.doc()?.studies?.find(x => x.flow === fl)?.id ?? this.host.study()?.id ?? "") ?? 0, fl.heat?.on ? (fl.heat.items ?? []).map(w => [w.faces, w.kind, w.value]) : 0, this.opens(fl).length ? 0 : fl.inside ?? 0, (fl.porous ?? []).map(q => [q.body, q.thick, q.p1, q.p2 ?? 0]), (fl.rotors ?? []).map(q => [q.body, q.axis, q.rpm])]]);
   }
 
   /** Free transition as the solve takes it: not in a run in time (the march belongs to a steady flow). */
@@ -1317,7 +1391,7 @@ export class FlowUi {
   /** Where the study stands, for the strip of steps. */
   stepState(st: Study): { tunnel: boolean; ready: boolean; solved: boolean } {
     const fl = st.flow;
-    return { tunnel: fl?.type === "tunnel", ready: this.notReady() === "", solved: !!fl && !this.solving && this.result?.study === st.id && this.result.key === this.runKey(fl) };
+    return { tunnel: fl?.type === "tunnel", ready: this.notReady() === "", solved: !!fl && !this.solving && !!this.resOf(st.id) && this.isFresh(this.resOf(st.id)!, fl) };
   }
 
   private notReady(): string {
@@ -1379,7 +1453,7 @@ export class FlowUi {
     const st = this.host.study(), fl = st?.flow;
     if (!st || !fl || this.solving || this.host.busy()) return;
     if (this.edit || this.wedit || this.pedit || this.redit) { toast(t("Finish the open command first.")); return; }
-    if (fl.type === "tunnel") { await this.solveTunnel(st.id, fl); return; }
+    if (fl.type === "tunnel") { await this.solveTunnel(st, fl); return; }
     const why = this.notReady(), g = this.solver;
     if (why || !g) { toast(why || t("The fluid region is still being checked"), "warn"); return; }
     // FR-FHT-001: with heat through the part, Solve runs this flow and the part's thermal study in turn
@@ -1478,8 +1552,8 @@ export class FlowUi {
     const g = await this.geometry();
     this.lead = lead;
     try { await this.solveInternal(st, g, false); } finally { this.lead = ""; }
-    const e = this.error;
-    return this.result?.study === id && this.result.key === this.runKey(fl) ? "" : e?.text ?? t("Solve stopped.");
+    const e = this.error, r = this.resOf(id);
+    return r && this.isFresh(r, fl) ? "" : e?.text ?? t("Solve stopped.");
   }
   /** Put before the progress line while a thermal study runs this flow study in turn with itself. */
   private lead = "";
@@ -1500,7 +1574,7 @@ export class FlowUi {
       const r = await this.client.solve(input,
         p => { this.prog = p; this.host.progress(this.lead + this.progressText(p), p.stage === "solve" || p.stage === "time" ? 0.05 + 0.95 * p.done : 0.02); });
       if (!Number.isFinite(r.maxSpeed) || r.openings.some(o => !Number.isFinite(o.q) || !Number.isFinite(o.p))) throw new Error("E-FL-DIVERGED");
-      this.result = { key, study: st.id, r, tun: null, threads: this.client.threads, card: this.client.card, lids, sol: this.client.solved };
+      await this.store(st, { key, r, tun: null, threads: this.client.threads, card: this.client.card, lids, sol: this.client.solved });
       this.stopPlay(); this.plot.frame = -1;
       this.plots = null; this.plot.on = true;
       this.solves++;
@@ -1517,7 +1591,7 @@ export class FlowUi {
   }
 
   /** Blows the wind over the model (FL2). */
-  private async solveTunnel(sid: string, fl: FlowSetup) {
+  private async solveTunnel(st: Study, fl: FlowSetup) {
     const tn = fl.tunnel, why = this.notReady();
     if (!tn || why) { toast(why || t("Start a flow study first"), "warn"); return; }
     const key = this.runKey(fl);
@@ -1540,7 +1614,7 @@ export class FlowUi {
         rows.push({ pm: { f: r.force, m: r.moment, s: windAxes({ wind: x.wind, up: x.up, angle: tunnelAngle(x) }).side, at: r.about, k: 1 / (r.q * r.area * r.length || 1) }, v: runs[i].v, cd: r.cd, cl: r.cl, cs: r.cs, cm: r.cm[2], drag: r.drag, lift: r.lift, side: r.side, re: r.re, converged: r.converged });
         last = x;
       }
-      this.result = { key, study: sid, r: null, tun: { r, setup: JSON.parse(JSON.stringify(last)) as TunnelStudy, lo: [...g.lo], hi: [...g.hi], ...(tn.sweep ? { sweep: { what: tn.sweep.what, rows } } : {}) }, threads: this.client.threads, card: this.client.card, lids: [], sol: this.client.solved };
+      await this.store(st, { key, r: null, tun: { r, setup: JSON.parse(JSON.stringify(last)) as TunnelStudy, lo: [...g.lo], hi: [...g.hi], ...(tn.sweep ? { sweep: { what: tn.sweep.what, rows } } : {}) }, threads: this.client.threads, card: this.client.card, lids: [], sol: this.client.solved });
       // beside a symmetry plane the cut shows the flow just off that plane (the middle of the whole model)
       this.stopPlay(); this.plot.frame = -1;
       this.plots = null; this.plot.on = true; this.plot.axis = -1; this.plot.pos = sym && sym.axis === 3 - tn.wind.axis - tn.up.axis ? 0.01 : 0.5;
@@ -1594,14 +1668,15 @@ export class FlowUi {
    */
   filmStudies(): Study[] { return (this.host.doc()?.studies ?? []).filter(s => s.kind === "flow" && s.flow?.type !== "tunnel"); }
   filmKey(id: string): string {
-    const st = this.filmStudies().find(s => s.id === id), r = this.result;
-    if (!st?.flow || !r?.r || r.study !== id || r.key !== this.runKey(st.flow) || !r.sol || this.client.solved?.id !== r.sol.id) return "";
-    return `${r.key}|${r.sol.id}`;
+    const st = this.filmStudies().find(s => s.id === id), r = this.resOf(id);
+    // the same after the model is saved and opened again, so a thermal study solved with this film stays up to date
+    if (!st?.flow || !r?.r || !(r.saved || this.holds(r)) || !this.isFresh(r, st.flow)) return "";
+    return `${r.hash}|${r.at}`;
   }
   /** Net heat the walls of flow study `id` put into its fluid, W, from its fresh result (null = none fresh, or no heat). */
   wallHeat(id: string): number | null {
     if (!this.filmKey(id)) return null;
-    const w = this.result?.r?.heat?.walls;
+    const w = this.resOf(id)?.r?.heat?.walls;
     return typeof w === "number" && Number.isFinite(w) ? w : null;
   }
   /**
@@ -1616,7 +1691,7 @@ export class FlowUi {
     const h = st.flow.heat;
     if (!h?.on || h.walls === "none") throw new Error(`E-FL-FILMHEAT: ${st.name}`);
     if (!this.filmKey(id)) throw new Error(`E-FL-FILMSTALE: ${st.name}`);
-    try { return await this.client.films(pos, nrm, area, tw); } catch { throw new Error(`E-FL-FILMSTALE: ${st.name}`); }
+    try { if (!await this.hold(this.resOf(id)!)) throw new Error(); return await this.client.films(pos, nrm, area, tw); } catch { throw new Error(`E-FL-FILMSTALE: ${st.name}`); }
   }
 
   /**
@@ -1625,10 +1700,10 @@ export class FlowUi {
    */
   pressureStudies(): Study[] { return (this.host.doc()?.studies ?? []).filter(s => s.kind === "flow" && !!s.flow); }
   pressureKey(id: string): string {
-    const st = this.pressureStudies().find(s => s.id === id), r = this.result;
-    if (!st?.flow || !r?.sol || r.study !== id || r.key !== this.runKey(st.flow) || this.client.solved?.id !== r.sol.id) return "";
+    const st = this.pressureStudies().find(s => s.id === id), r = this.resOf(id);
+    if (!st?.flow || !r || !(r.saved || this.holds(r)) || !this.isFresh(r, st.flow)) return "";
     if (st.flow.type === "tunnel" ? !r.tun : !r.r) return "";
-    return `${r.key}|${r.sol.id}`;
+    return `${r.hash}|${r.at}`;
   }
   /** Wall pressure, Pa, at surface points (mm, outward normals) from flow study `id`; NaN where no fluid touches. Throws a coded error naming the study when it has no fresh result. */
   async pressures(id: string, pos: Float32Array, nrm: Float32Array): Promise<Float32Array> {
@@ -1636,13 +1711,13 @@ export class FlowUi {
     if (!st?.flow) throw new Error(`E-FL-PNONE: ${id}`);
     if (!this.pressureKey(id)) throw new Error(`E-FL-PSTALE: ${st.name}`);
     // internal flow: a face outside the fluid takes nothing; a wind tunnel keeps the ground's mirror image
-    try { return (await this.client.surface(pos, nrm, undefined, st.flow.type === "tunnel")).p; } catch { throw new Error(`E-FL-PSTALE: ${st.name}`); }
+    try { if (!await this.hold(this.resOf(id)!)) throw new Error(); return (await this.client.surface(pos, nrm, undefined, st.flow.type === "tunnel")).p; } catch { throw new Error(`E-FL-PSTALE: ${st.name}`); }
   }
 
   /** The shown study's results when they belong to the model and study as they are now. */
   private fresh() {
     const st = this.host.study(), fl = st?.flow, r = this.result;
-    return st && fl && r && r.study === st.id && r.key === this.runKey(fl) ? r : null;
+    return st && fl && r && this.isFresh(r, fl) ? r : null;
   }
 
   /** The axis the cut plane is square to: the picked one, else the fluid's thinnest direction (the plane then shows the most). */
@@ -1686,7 +1761,10 @@ export class FlowUi {
 
   /** Asks the worker for what the view should show and has not got yet. */
   private plotSoon() {
-    const res = this.fresh(), sol = res?.sol;
+    const res = this.fresh();
+    // the worker keeps one flow: another study's, or one read from the file, is handed to it first
+    if (res?.saved && this.plot.on && !this.solving && !this.holds(res) && cmTab() === "simulation") { void this.hold(res).then(ok => { if (ok || !res.saved) this.plotSoon(); }); }
+    const sol = res && (this.holds(res) || !res.saved) ? res.sol : null;
     if (!res || !sol || !this.plot.on || this.solving) { this.drawPlots(); this.host.legend(); return; }
     if (!this.plots || this.plots.of !== sol.id) this.plots = { of: sol.id, slice: null, streams: null, surface: null, lost: false, sliceF: -1, streamsF: -1, surfF: -1, parts: null, partsKey: "" };
     if (this.client.solved?.id !== sol.id) this.plots.lost = true;
@@ -1934,7 +2012,10 @@ export class FlowUi {
     return (this.playing || this.recording) && this.shownPlay === `${this.playing}|${this.recording}` && !!document.querySelector('#sim-legend [data-a="fplay"]');
   }
   legendHtml(): string | null {
-    const res = this.fresh(), sol = res?.sol;
+    const res = this.fresh();
+    // the worker keeps one flow: another study's, or one read from the file, is handed to it first
+    if (res?.saved && this.plot.on && !this.solving && !this.holds(res) && cmTab() === "simulation") { void this.hold(res).then(ok => { if (ok || !res.saved) this.plotSoon(); }); }
+    const sol = res && (this.holds(res) || !res.saved) ? res.sol : null;
     if (!res || !sol || !this.plot.on || this.solving || cmTab() !== "simulation") return null;
     this.shownPlay = `${this.playing}|${this.recording}`;
     const lost = !!this.plots?.lost, pk = this.plotKind(sol), p = pk === "p", [lo, hi] = this.plotRange(sol), hot = sol.range.tmin !== undefined;
@@ -2148,9 +2229,12 @@ export class FlowUi {
     const res = this.result && this.result.study === st.id && (fl.type === "tunnel" ? !!this.result.tun : !!this.result.r) ? this.result : null;
     if (!res) return html + `<p class="sim-note muted" data-v="flownone">${esc(t("Not solved yet."))}${why ? ` ${esc(why)}${/[.!?]$/.test(why) ? "" : "."}` : ""}</p>${go}</div>`;
     const again = (stale: boolean) => (stale ? "" : go.replace(esc(t("Solve")) + "</button>", esc(t("Solve again")) + "</button>").replace(" primary", "")) + `</div>`;
-    if (res.tun) return html + this.sweepResultsHtml(res.tun.sweep, res.key !== key) + this.tunnelResultsHtml(res.tun.r, res.tun.setup, fl, res.key !== key, go) + again(res.key !== key);
+    const stale = !this.isFresh(res, fl);
+    // the fields of a very large flow are not kept: its numbers are, and Solve brings the plots back
+    if (!stale && !res.saved && !this.holds(res)) html += `<p class="sim-note" data-v="flownofields">${esc(t("Only the numbers of this result are kept. Solve again to see its plots."))}</p>`;
+    if (res.tun) return html + this.sweepResultsHtml(res.tun.sweep, stale) + this.tunnelResultsHtml(res.tun.r, res.tun.setup, fl, stale, go) + again(stale);
     if (!res.r) return html + `</div>`;
-    const r = res.r, stale = res.key !== key;
+    const r = res.r;
     if (stale) html += `<p class="sim-prob" data-v="flowstale">${esc(t("Out of date: the model or the study changed."))} ${go}</p>`;
     if (!r.converged) html += `<p class="sim-note sim-flowwarn" data-v="flowopen">${esc(t("Not settled after {n} iterations: take these numbers as rough. Another grid level may settle it.", { n: r.iterations }))}</p>`;
     const flow = (q: number) => formatOpeningValue(Math.abs(q), "flow"), dd = (k: string, label: string, v: string, title = "") => `<dt>${esc(label)}</dt><dd data-v="${k}"${title ? ` title="${esc(title)}"` : ""}>${esc(v)}</dd>`;

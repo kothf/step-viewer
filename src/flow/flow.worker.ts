@@ -12,6 +12,7 @@ import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } fro
 import { teamStats } from "./team";
 import { particlePaths, type ParticleSpec } from "./particles";
 import { runTunnel, type TunnelInput, type TunnelResult } from "./tunnel";
+import { packFlow, unpackFlow, type FlowSaved } from "./save";
 import { fieldOf, filmValues, modelBox, planeSlice, streamlines, surfaceValues, turnIn, turnOut, type FlowField, type FlowSolution } from "./plots";
 
 /** The fluid region of a model (triangles and box in mm) closed by lids; `h` = root cell size in m. */
@@ -45,6 +46,12 @@ export interface SliceReply { id: number; slice: { axis: number; at: number; lo:
 /** Particle paths (FR-FRES-015): seeds mm, spec SI; `exits` = box faces (patch 0..5) particles leave through, the rest are walls. */
 export interface ParticleRequest { id: number; type: "particles"; of: number; frame?: number; seeds: Float32Array; spec: ParticleSpec; exits?: number[]; within?: { lo: number[]; hi: number[] }; start?: "fluid" | "rest" }
 export interface ParticleReply { id: number; particles: { pts: Float32Array; t: Float32Array; counts: Int32Array; fate: Uint8Array; exit: Int16Array; time: Float32Array; bounces: Int32Array; end: Float32Array; vmax: number; tau: number; stokes: number; lost: number } }
+/** The solve's fields as the model's file keeps them (`save.ts`); null when they are too large. `frames` = the pictures kept. */
+export interface SaveRequest { id: number; type: "save"; of: number }
+export interface SaveReply { id: number; save: { saved: FlowSaved; frames?: number[] } | null }
+/** A flow read from the model's file takes the place of the last solve: its plots are asked for by this id. */
+export interface LoadRequest { id: number; type: "load"; saved: FlowSaved }
+export interface LoadReply { id: number; loaded: { box: SolveReply["box"]; range: SolveReply["range"] } }
 export interface StreamReply { id: number; streams: { pts: Float32Array; counts: Int32Array; vmax: number } }
 
 export type FlowRequest =
@@ -55,6 +62,8 @@ export type FlowRequest =
   | ParticleRequest
   | SurfaceRequest
   | FilmsRequest
+  | SaveRequest
+  | LoadRequest
   | { id: number; type: "threads"; n: number; /** false = never the desktop app's native solver (`?nonative`). */ native?: boolean }
   | { id: number; type: "pipe"; re: number; nr: number; len: number; stretch: number; iterations: number; tol: number; laminar?: boolean; native?: boolean };
 export type FlowReply =
@@ -64,6 +73,8 @@ export type FlowReply =
   | ParticleReply
   | SurfaceReply
   | FilmsReply
+  | SaveReply
+  | LoadReply
   | SolveProgress
   | SolveReply
   | { id: number; grid: { cells: number; faces: number; ms: number } }
@@ -101,6 +112,12 @@ function framesRange(sol: FlowSolution): { v: number; pmin: number; pmax: number
     }
   }
   return { v: Math.sqrt(v), pmin, pmax };
+}
+/** The fluid's box (mm) and the plots' scale of the kept solve. */
+function shape(k: typeof kept): { box: SolveReply["box"]; range: SolveReply["range"] } {
+  if (!k) return { box: { lo: [0, 0, 0], hi: [0, 0, 0] }, range: { v: 0, pmin: 0, pmax: 0 } };
+  const mm = 1e3, fr = framesRange(k.sol), b = modelBox(k.field), f = k.field;
+  return { box: { lo: b.lo.map(v => v * mm), hi: b.hi.map(v => v * mm) }, range: { v: f.top, pmin: f.pmin, pmax: f.pmax, tmin: f.tmin, tmax: f.tmax, ...(fr ? { frames: fr } : {}) } };
 }
 const post = (m: FlowReply) => (self as DedicatedWorkerGlobalScope).postMessage(m);
 
@@ -149,9 +166,20 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
         if (p.stage === "grid" || now - last >= 100) { last = now; post({ id: r.id, progress: p }); }
       }, keep = (sol: FlowSolution) => { kept = { id: r.id, field: fieldOf(sol), sol }; };
       const result = r.type === "tunnel" ? runTunnel(r.input, on, keep) : runFlow(r.input, on, keep);
-      const kb = kept as { id: number; field: FlowField; sol: FlowSolution } | null, mm = 1e3, fr = kb ? framesRange(kb.sol) : undefined;
       const card = takeCard();
-      post({ id: r.id, result, threads: threadStats().helpers + 1, ...(card ? { card } : {}), box: kb && kb.id === r.id ? { lo: modelBox(kb.field).lo.map(v => v * mm), hi: modelBox(kb.field).hi.map(v => v * mm) } : { lo: [0, 0, 0], hi: [0, 0, 0] }, range: kb ? { v: kb.field.top, pmin: kb.field.pmin, pmax: kb.field.pmax, tmin: kb.field.tmin, tmax: kb.field.tmax, ...(fr ? { frames: fr } : {}) } : { v: 0, pmin: 0, pmax: 0 } });
+      post({ id: r.id, result, threads: threadStats().helpers + 1, ...(card ? { card } : {}), ...shape(kept) });
+      return;
+    }
+    if (r.type === "save") {
+      if (!kept || kept.id !== r.of) throw new Error("E-FL-NOSOLUTION");
+      post({ id: r.id, save: packFlow(kept.sol, kept.field) });
+      return;
+    }
+    if (r.type === "load") {
+      shown = null;
+      const sol = unpackFlow(r.saved);
+      kept = { id: r.id, field: fieldOf(sol), sol };
+      post({ id: r.id, loaded: shape(kept) });
       return;
     }
     if (r.type === "slice" || r.type === "streams") {

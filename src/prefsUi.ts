@@ -212,6 +212,8 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
         row("Passes", "Each pass solves with more detail; solving stops early when the answer settles.", sel(`data-p="simPasses"`, [1, 2, 3, 4, 5, 6].map(n => opt(String(n), String(n), String(p.simPasses), true)).join("")))
         + row("Ambient temperature", "The air and surroundings the heat goes to.", id => `<input id="${id}" type="number" min="-100" max="500" step="any" data-p="simAmbient" value="${p.simAmbient}" /> <span class="muted">°C</span>`)
         + chk("simAuto", "Solve thermal studies on change", "Solves again by itself after each change to the model or its set-up."))
+      + group("Results",
+        chk("simSaveResults", "Save results with the model", "They are there when the part or assembly is opened again. Off keeps files small: the studies are saved, their results are not."))
       + group("Flow",
         row("Grid level, internal flow", "1 is coarse and fast, 7 fine and slow.", sel(`data-p="flowLevel"`, [1, 2, 3, 4, 5, 6, 7].map(n => opt(String(n), String(n), String(p.flowLevel), true)).join("")))
         + row("Grid level, wind tunnel", "1 is coarse and fast, 7 fine and slow.", sel(`data-p="tunnelLevel"`, [1, 2, 3, 4, 5, 6, 7].map(n => opt(String(n), String(n), String(p.tunnelLevel), true)).join("")))

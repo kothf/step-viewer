@@ -10,6 +10,7 @@ import type { AsmDoc } from "../asm/types";
 import type { DrawingDoc } from "../drawing/types";
 import { toJson } from "../model/file";
 import { unzipLimited, zip } from "../model/zip";
+import { RESULTS_ENTRY, sameResults } from "../sim/resultsFile";
 
 /** A reference; a linked assembly component (FR-ASM-003) also carries the SHA-256 of the file it was last read from. */
 export interface DocRef { path: string; qty: number; hash?: string; docId?: string }
@@ -188,7 +189,7 @@ export async function docJson(bytes: Uint8Array): Promise<Record<string, unknown
 
 /**
  * Whether two saved documents hold the same content: every entry alike, the manifest apart from the time it
- * was written. A document packed again unchanged differs from its last version only by that time and the ZIP
+ * was written, analysis results by their solves. A document packed again unchanged differs from its last version only by that time and the ZIP
  * entry dates, which must not make a new version.
  */
 export async function sameDoc(path: string, a: Uint8Array, b: Uint8Array): Promise<boolean> {
@@ -199,6 +200,8 @@ export async function sameDoc(path: string, a: Uint8Array, b: Uint8Array): Promi
   for (const [name, d] of ma) {
     const e = mb.get(name);
     if (!e) return false;
+    // analysis results are the same when they are of the same solves, whenever they were packed
+    if (name === RESULTS_ENTRY) { if (!same(d, e) && !await sameResults(d, e)) return false; continue; }
     if (name !== "manifest.json") { if (!same(d, e)) return false; continue; }
     const ja = readJson(ma, name), jb = readJson(mb, name);
     if (!ja || !jb) return false;

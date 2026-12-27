@@ -1,6 +1,7 @@
 // The Vault tab (FR-PDM-002, 080): create or open a vault, list its files with their state, version and lock,
 // and the commands Check out, Check in, Undo check-out, Get latest, History (open a version, roll back),
 // Add files, Save the open part to the vault, the audit trail and the integrity check.
+import { resultsOf } from "../sim/resultsFile";
 import { chev, icon } from "../icons";
 import { askFile } from "../pickFile";
 import { menuIcon } from "../menuIcons";
@@ -518,7 +519,7 @@ export class VaultPanel {
     if (!chosen) return;
     if (items.length + chosen.length > 3) toast(t("Adding {n} files to the vault…", { n: items.length + chosen.length }));
     await this.run(async () => {
-      for (const p of chosen) await v.add(p.path, await packPart(p.doc as unknown as PartDoc, "MöbiusCAD vault"), "Added from an assembly");
+      for (const p of chosen) await v.add(p.path, await packPart(p.doc as unknown as PartDoc, "MöbiusCAD vault", undefined, null, await resultsOf(p.doc as unknown as PartDoc)), "Added from an assembly");
       for (const it of items) await v.add(it.name, it.data);
       const n = items.length + chosen.length;
       toast(t("Added {n} file to the vault|Added {n} files to the vault", { n }), "success");
@@ -569,7 +570,7 @@ export class VaultPanel {
     if (!extra) return;
     if (picked.length + extra.length > 3) toast(t("Adding {n} files to the vault…", { n: picked.length + extra.length }));
     await this.run(async () => {
-      for (const p of extra) await v.add(p.path, await packPart(p.doc as unknown as PartDoc, "MöbiusCAD vault"), "Added from an assembly");
+      for (const p of extra) await v.add(p.path, await packPart(p.doc as unknown as PartDoc, "MöbiusCAD vault", undefined, null, await resultsOf(p.doc as unknown as PartDoc)), "Added from an assembly");
       const added = await v.addInPlace(picked);
       const n = added.length + extra.length;
       toast(t("Added {n} file to the vault|Added {n} files to the vault", { n }), "success");

@@ -1,11 +1,13 @@
 // Simulation results kept with a model (.mcadres): the codec, the file, and the copy inside part and assembly files.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeValue, encodeValue, keyHash, stableJson, packResults, resultsHead, resultsName, unpackResults } from "../../src/sim/resultsFile";
+import { decodeValue, encodeValue, keyHash, laterResults, pressStudy, roundF32, sameResults, slim, stableJson, studySize, packResults, resultsHead, resultsName, unpackResults } from "../../src/sim/resultsFile";
 import { packPart, unpackPartFile } from "../../src/model/file";
 import { packAsm, unpackAsmFile } from "../../src/asm/file";
 import { newPart } from "../../src/model/doc";
 import type { AsmDoc } from "../../src/asm/types";
+import { memDir, writeRefs } from "../../src/asm/refs";
+import { sameDoc } from "../../src/pdm/codec";
 
 const buf = (u: Uint8Array) => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
 
@@ -71,4 +73,80 @@ test("a part and an assembly saved as one file carry their results; old files ha
   const asm = { schema: 1, kind: "assembly", id: "a", name: "A", units: { length: "mm", decimals: 2 }, parts: {}, components: [] } as unknown as AsmDoc;
   assert.deepEqual(Array.from((await unpackAsmFile(buf(await packAsm(asm, "test", null, res)))).results!), Array.from(res));
   assert.equal((await unpackAsmFile(buf(await packAsm(asm, "test")))).results, null);
+});
+
+const study = (id: string, at: string, data: unknown = { passes: [{ vm: Float32Array.from([1, 2, 3]) }] }) => ({ id, name: id, kind: "static", key: keyHash(id), at, data });
+
+test("plot values are kept to five digits, places exactly, equal arrays once", () => {
+  const u = Float32Array.from({ length: 5000 }, (_, i) => Math.sin(i) * 0.123456789), pos = Float32Array.from(u);
+  const r = roundF32(u);
+  for (let i = 0; i < u.length; i++) assert.ok(Math.abs(r[i] - u[i]) <= 1.6e-5 * Math.abs(u[i]));
+  assert.ok(Number.isNaN(roundF32(Float32Array.from([NaN]))[0]) && roundF32(Float32Array.from([Infinity]))[0] === Infinity && Number.isFinite(roundF32(Float32Array.from([3.4028234e38]))[0]));
+  const { json, bin } = encodeValue({ u, again: u.slice(), mesh: { pos } }, true), back = decodeValue(json, bin) as { u: Float32Array; again: Float32Array; mesh: { pos: Float32Array } };
+  assert.equal(bin.length, 2 * 4 * 5000);
+  assert.deepEqual(back.mesh.pos, pos);
+  assert.deepEqual(back.u, r); assert.deepEqual(back.again, r);
+});
+
+test("earlier passes keep their numbers and what the hot spots compare", () => {
+  const f = () => Float32Array.from([1, 2, 3]), p = (n: number, thermal = false) => ({ pass: n, energy: n, u: f(), vm: f(), err: f(), shapes: [f()], ...(thermal ? { thermal: {} } : {}) });
+  const s = slim({ passes: [1, 2, 3, 4].map(n => p(n)), ids: ["a"] }) as { passes: ReturnType<typeof p>[] };
+  assert.deepEqual(s.passes.map(x => x.energy), [1, 2, 3, 4]);
+  assert.deepEqual(s.passes.map(x => x.vm.length), [0, 3, 3, 3]);
+  assert.deepEqual(s.passes.map(x => x.u.length), [0, 0, 0, 3]);
+  assert.deepEqual(s.passes.map(x => x.shapes?.length ?? 0), [0, 0, 0, 1]);
+  const h = slim({ passes: [1, 2, 3].map(n => p(n, true)) }) as { passes: ReturnType<typeof p>[] };
+  assert.deepEqual(h.passes.map(x => x.u.length), [3, 3, 3]);
+  const flow = { flow: { r: {} } };
+  assert.equal(slim(flow), flow);
+});
+
+test("a damaged study is left out, the others come back; the file says how big each is", async () => {
+  const big = () => ({ passes: [{ vm: Float32Array.from({ length: 4000 }, () => Math.random()) }] }), a = study("st1", "2026-01-01", big()), b = study("st2", "2026-01-02", big());
+  const bytes = await packResults({ doc: "d", model: "M", saved: "", studies: [a, b] }, "t");
+  assert.ok(studySize(a.data)! > 5000 && studySize(a.data)! < bytes.length);
+  assert.equal(await pressStudy(a.data), await pressStudy(a.data));
+  const at = Buffer.from(bytes).indexOf("st1.bin") + 2000;
+  for (let i = 0; i < 40; i++) bytes[at + i] ^= 0x5a;
+  const r = await unpackResults(bytes);
+  assert.deepEqual(r.studies.map(s => s.id), ["st2"]);
+  assert.deepEqual(r.lost, ["st1"]);
+  // the same inside a part: the part opens
+  const part = newPart("P"), whole = await packPart(part, "t", undefined, null, bytes), k = Buffer.from(whole).indexOf("results.mcadres") + 1500;
+  for (let i = 0; i < 40; i++) whole[k + i] ^= 0x5a;
+  const o = await unpackPartFile(buf(whole));
+  assert.equal(o.doc.name, "P"); assert.equal(o.results, null); assert.equal(o.lost, true);
+});
+
+test("results packed again count as the same; another solve, another study or another key do not", async () => {
+  const pack = (l: ReturnType<typeof study>[], o: object = {}) => packResults({ doc: "d", model: "M", saved: String(Math.random()), studies: l, ...o }, String(Math.random()));
+  const a = await pack([study("st1", "2026-01-01")]), b = await pack([study("st1", "2026-01-01")], { active: "st1" }), c = await pack([study("st1", "2026-01-03")]);
+  assert.ok(await sameResults(a, b)); assert.ok(!await sameResults(a, c)); assert.ok(!await sameResults(a, null)); assert.ok(await sameResults(null, null));
+  assert.equal(await laterResults(a, c), c); assert.equal(await laterResults(c, a), c); assert.equal(await laterResults(null, a), a);
+  const part = newPart("P");
+  assert.ok(await sameDoc("P.mcadprt", await packPart(part, "t", undefined, null, a), await packPart(part, "t", undefined, null, b)));
+  assert.ok(!await sameDoc("P.mcadprt", await packPart(part, "t", undefined, null, a), await packPart(part, "t", undefined, null, c)));
+});
+
+test("an assembly's embedded parts keep their results, and a part file written by its assembly too", async () => {
+  const inner = await packResults({ doc: "p1", model: "P", saved: "", studies: [study("st1", "2026-01-01")] }, "t");
+  const outer = await unpackResults(await packResults({ doc: "a", model: "A", saved: "", studies: [], parts: [{ doc: "p1", bytes: inner }] }, "t"));
+  assert.deepEqual(outer.parts!.map(p => p.doc), ["p1"]);
+  assert.equal((await unpackResults(outer.parts![0].bytes)).studies[0].id, "st1");
+  const part = { ...newPart("P"), studies: [{ id: "st1", name: "S" }] } as unknown as ReturnType<typeof newPart>;
+  const asm = { schema: 1, kind: "assembly", id: "a", name: "A", units: { length: "mm", decimals: 2 }, parts: { k: { name: "P", file: "P.mcadprt", doc: part } }, components: [] } as unknown as AsmDoc;
+  const dir = memDir(), base = new Map<string, string>(), res = async (b: Uint8Array) => (await unpackPartFile(buf(b))).results;
+  let w = await writeRefs(asm, dir, base, "t", "", "A.mcadasm", async () => inner);
+  assert.ok(await sameResults(await res(dir.files.get("P.mcadprt")!), inner));
+  // the part changed in the assembly while this session holds no results of it: the file's stay
+  (w.doc.parts.k.doc as { name: string }).name = "P changed";
+  w = await writeRefs(w.doc, dir, base, "t", "", "A.mcadasm", async () => null);
+  assert.deepEqual(w.written, ["P.mcadprt"]);
+  assert.ok(await sameResults(await res(dir.files.get("P.mcadprt")!), inner));
+  // solved again with nothing else changed: written; and with the same results: not
+  const newer = await packResults({ doc: "p1", model: "P", saved: "", studies: [study("st1", "2026-02-01")] }, "t");
+  w = await writeRefs(w.doc, dir, base, "t", "", "A.mcadasm", async () => newer);
+  assert.deepEqual(w.written, ["P.mcadprt"]);
+  w = await writeRefs(w.doc, dir, base, "t", "", "A.mcadasm", async () => newer);
+  assert.deepEqual(w.written, []);
 });
