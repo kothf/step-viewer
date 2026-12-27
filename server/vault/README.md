@@ -27,7 +27,17 @@ One small Node program without packages; the files stay plain folders you can co
 3. **Run it**: `docker build -t mobiuscad-vault . && docker run -d --restart unless-stopped --env-file vault.env
    -v /path/to/data:/data -p 127.0.0.1:8080:8080 mobiuscad-vault` (the data folder must be writable by user 1000).
 4. **Web server**: pass `/vault/` to it unchanged, with `X-Real-IP` set to the visitor and a body limit of at least 20 MB.
+   Better still, run it in a closed network, as below.
 5. In MöbiusCAD: **Vault ▸ Connect a cloud vault…**, type your site's address.
+
+## Closed network
+
+The server needs the internet for one thing: Cloudflare's public keys, once an hour. `node keys.mjs` (same image, only
+`ACCESS_TEAM`, port 8081) reads those and nothing else, so the vault itself can live in Docker networks made with
+`--internal`, where a break-in reaches neither the other containers, nor the computer, nor your home network, nor the
+internet. Set `ACCESS_KEYS_URL=http://<keys container>:8081/certs` for the vault, put only the web server in the
+vault's network, run both containers with `--read-only --cap-drop ALL --security-opt no-new-privileges` as a user that
+exists nowhere else, and mount nothing but the data folder.
 
 ## The data folder
 

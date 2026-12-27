@@ -40,7 +40,7 @@ export function loadConfig(env = process.env) {
   if (!people.size) problems.push("VAULT_USERS: the e-mail addresses that may use the vault");
   const gb = Number(env.VAULT_LIMIT_GB ?? 5);
   if (!(gb > 0)) problems.push("VAULT_LIMIT_GB: a number of gigabytes");
-  return { problems, config: { team, aud, people, limit: Math.round(gb * 1024 ** 3), data: env.VAULT_DATA || "/data", port: Number(env.PORT || 8080), base: "/vault" } };
+  return { problems, config: { team, aud, keysUrl: env.ACCESS_KEYS_URL || "", people, limit: Math.round(gb * 1024 ** 3), data: env.VAULT_DATA || "/data", port: Number(env.PORT || 8080), base: "/vault" } };
 }
 
 /** Devices that are signed in; only the hash of a device's key is kept. */

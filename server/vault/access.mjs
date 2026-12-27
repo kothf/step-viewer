@@ -5,10 +5,11 @@ import { createPublicKey, verify } from "node:crypto";
 
 const part = s => JSON.parse(Buffer.from(s, "base64url").toString("utf8"));
 
-/** `team` = https://<team>.cloudflareaccess.com, `aud` = the application's Audience tag. */
-export function accessCheck({ team, aud, fetchKeys, now = () => Date.now() }) {
+/** `team` = https://<team>.cloudflareaccess.com, `aud` = the application's Audience tag, `keysUrl` = where keys.mjs
+ *  answers when this server cannot reach the internet itself. */
+export function accessCheck({ team, aud, keysUrl, fetchKeys, now = () => Date.now() }) {
   const load = fetchKeys ?? (async () => {
-    const r = await fetch(`${team}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(10_000) });
+    const r = await fetch(keysUrl || `${team}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(10_000) });
     if (!r.ok) throw new Error(`Access keys: HTTP ${r.status}`);
     return r.json();
   });
