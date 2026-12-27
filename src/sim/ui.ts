@@ -2,7 +2,6 @@
 // support and load panels with face picking), Solve with progress, and the result plot on the model.
 // The study lives in `PartDoc.studies` (undo steps like any edit); results are view-only and go out of
 // date when the model, the material or the study changes.
-import { keepPlace } from "../keepFocus";
 import { chev, iconSet } from "../icons";
 import { askFiles } from "../pickFile";
 import { getPref, studyDefaults } from "../prefs";
@@ -5972,7 +5971,7 @@ export class SimController {
         : `<b translate="no">${esc(st.name)}</b>`)
       + (() => { const kind = st.kind === "flow" ? t(st.flow?.type === "tunnel" ? "Wind tunnel" : "Flow") : st.kind === "buckling" ? t("Buckling") : st.kind === "topology" ? t("Topology") : st.kind === "modal" ? t("Modal") : thermal ? t(st.settings.transient ? "Transient thermal" : "Thermal") : t("Static"), said = list.length < 2 && !this.renaming && st.name.toLowerCase().includes(kind.toLowerCase()); return `<span class="muted" data-v="kind"${said ? " hidden" : ""}>${esc(kind)}</span>`; })() + `<button class="sim-ib" data-a="renstudy" aria-pressed="${this.renaming}" title="${esc(t("Rename study"))}" aria-label="${esc(t("Rename study"))}">✎</button><button class="sim-ib" data-a="dupstudy" title="${esc(t("Duplicate study"))}" aria-label="${esc(t("Duplicate study"))}">⧉</button><button class="sim-ib" data-a="delstudy" title="${esc(t("Delete study"))}" aria-label="${esc(t("Delete study"))}">×</button></div>`;
     html += this.stepsHtml(st);
-    if (st.kind === "flow") { keepPlace(el, () => { el.innerHTML = html + this.flow.treeHtml(st); this.foldSections(el, "flow"); }); this.flow.treeShown(); return; }
+    if (st.kind === "flow") { el.innerHTML = html + this.flow.treeHtml(st); this.foldSections(el, "flow"); this.flow.treeShown(); return; }
     if (this.host.asm() && thermal) html += this.compsHtml(st) + this.thermalLinksHtml(st);
     else if (this.host.asm()) html += this.compsHtml(st) + this.boltsHtml(st)
       + (st.welds?.length ? `<div class="sim-sec sim-welds"><h4>${esc(t("Welds"))}</h4><p class="sim-note muted">${esc(t(WELD_NOTE))}</p><ul class="sim-list">${st.welds.map(w => row(w, false)).join("")}</ul></div>` : "")
