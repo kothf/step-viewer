@@ -15,6 +15,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Vault ▸ Copy vault to the cloud… takes a vault along with all its versions and history. Vault ▸ Manage cloud vaults… deletes a vault (it can be put back for 30 days) and signs out other devices.
 - The server program is in `server/vault`: one small Node program that keeps plain folders and holds the size limit (5 GB unless you change it). Equal contents count once.
 
+### Fixed
+
+- Flow studies: a field changed right after another keeps the keyboard. It could be lost while the study was drawn again.
+
 ## [1.1049.0] - 2026-12-26
 
 ### Added

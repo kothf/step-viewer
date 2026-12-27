@@ -21,7 +21,7 @@ Human-style tests: `node tests/human/run.mjs [sketch|model|asm]` with `dist/step
 
 The smoke test (`tests/smoke.mjs`) needs Playwright's Chromium (`npx playwright install chromium`). Fixtures come from `node_modules/occt-import-js/test/testfiles`; private models go in the git-ignored `public/samples/` and are never committed. Add a check to the smoke test for every measurement or geometry change.
 
-CI runs the smoke test as 7 parallel jobs (`SMOKE_SHARD=i/7 npm test` runs one; unset runs all). Put a new section in its own `if (inShard(k)) { … }` block that opens its own page or context, with k = the shard whose last CI run was shortest (each prints `shard i/7: … in N s`); unmarked code runs in every shard. The unit tests run as 3 jobs (`UNIT_SHARD=i/3 npm run test:unit` takes every third test file).
+CI runs the smoke test as 7 parallel jobs (`SMOKE_SHARD=i/7 npm test` runs one; unset runs all). Put a new section in its own `if (inShard(k)) { … }` block that opens its own page or context, with k = the shard whose last CI run was shortest (each prints `shard i/7: … in N s`); unmarked code runs in every shard. The unit tests run as 4 jobs (`UNIT_SHARD=i/4 npm run test:unit` takes every fourth test file).
 
 ## Releasing
 

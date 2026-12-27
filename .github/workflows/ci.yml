@@ -18,15 +18,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The unit tests in 3 parallel jobs (UNIT_SHARD, see scripts/unit.mjs): one job had grown to the 10 minute limit.
+  # The unit tests in 4 parallel jobs (UNIT_SHARD, see scripts/unit.mjs): one job had grown to the 10 minute limit.
   unit:
-    name: unit tests ${{ matrix.shard }}/3
+    name: unit tests ${{ matrix.shard }}/4
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
 
@@ -40,7 +40,7 @@ jobs:
       - name: Unit tests (kernel, sketch solver, documents)
         run: npm run test:unit
         env:
-          UNIT_SHARD: ${{ matrix.shard }}/3
+          UNIT_SHARD: ${{ matrix.shard }}/4
 
       - name: Cloud vault server, and the vault tests on it
         if: matrix.shard == 1

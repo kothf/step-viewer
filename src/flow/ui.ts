@@ -2567,7 +2567,8 @@ export class FlowUi {
     if (!this.refocus) return;
     const el = document.querySelector<HTMLElement>(this.refocus);
     if (el && document.activeElement !== el && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) el.focus();
-    if (el) setTimeout(() => { this.refocus = ""; }, 400);
+    const was = this.refocus; // a field changed in the meantime keeps its own
+    if (el) setTimeout(() => { if (this.refocus === was) this.refocus = ""; }, 400);
   }
 
   private tunnelHtml(fl: FlowSetup, busy: string): string {
