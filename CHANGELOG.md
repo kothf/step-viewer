@@ -7730,7 +7730,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1045.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1050.0...HEAD
+[1.1050.0]: https://github.com/kothf/step-viewer/compare/v1.1049.0...v1.1050.0
 [1.1049.0]: https://github.com/kothf/step-viewer/compare/v1.1048.0...v1.1049.0
 [1.1048.0]: https://github.com/kothf/step-viewer/compare/v1.1047.0...v1.1048.0
 [1.1047.0]: https://github.com/kothf/step-viewer/compare/v1.1046.0...v1.1047.0
