@@ -2,14 +2,16 @@
 // team, the application and the times are checked here, so a request that did not come through Access is refused
 // (https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/).
 import { createPublicKey, verify } from "node:crypto";
+import { readFile } from "node:fs/promises";
 
 const part = s => JSON.parse(Buffer.from(s, "base64url").toString("utf8"));
 
-/** `team` = https://<team>.cloudflareaccess.com, `aud` = the application's Audience tag, `keysUrl` = where keys.mjs
- *  answers when this server cannot reach the internet itself. */
-export function accessCheck({ team, aud, keysUrl, fetchKeys, now = () => Date.now() }) {
+/** `team` = https://<team>.cloudflareaccess.com, `aud` = the application's Audience tag, `keysFile` = a copy of
+ *  Cloudflare's keys that somebody else keeps fresh, for a server that cannot reach the internet itself. */
+export function accessCheck({ team, aud, keysFile, fetchKeys, now = () => Date.now() }) {
   const load = fetchKeys ?? (async () => {
-    const r = await fetch(keysUrl || `${team}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(10_000) });
+    if (keysFile) return JSON.parse(await readFile(keysFile, "utf8"));
+    const r = await fetch(`${team}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(10_000) });
     if (!r.ok) throw new Error(`Access keys: HTTP ${r.status}`);
     return r.json();
   });

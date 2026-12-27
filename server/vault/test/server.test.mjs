@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, createSign, generateKeyPairSync } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,6 @@ import { after, before, test } from "node:test";
 import { accessCheck } from "../access.mjs";
 import { createApp, Devices, devicesFile, loadConfig } from "../app.mjs";
 import { SLACK, Store } from "../store.mjs";
-import { createKeys } from "../keys.mjs";
 
 const TEAM = "https://team.cloudflareaccess.com", AUD = "a".repeat(64), MB = 1024 ** 2;
 const good = generateKeyPairSync("rsa", { modulusLength: 2048 }), bad = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -197,24 +196,17 @@ test("other origins may ask, but no cookie is ever used", async () => {
   assert.equal((await fetch(`${url}/api/me`, { headers: { cookie: `CF_Authorization=${token()}` } })).status, 401);
 });
 
-test("a closed-off vault reads Cloudflare's keys through keys.mjs", async () => {
-  let reads = 0, t = 1e12, down = false;
-  const jwk = { ...good.publicKey.export({ format: "jwk" }), kid: "k1", secret: "never passed on" };
-  const keys = createServer(createKeys({ team: TEAM, now: () => t, load: async () => { reads++; if (down) throw new Error("offline"); return { keys: [jwk, { kty: "oct", kid: "x", k: "AA" }], other: 1 }; } }));
-  await new Promise(r => keys.listen(0, "127.0.0.1", r));
-  const at = `http://127.0.0.1:${keys.address().port}`;
-  try {
-    const got = await (await fetch(`${at}/certs`)).json();
-    assert.deepEqual(Object.keys(got), ["keys"]);
-    assert.deepEqual(got.keys.map(k => Object.keys(k)), [["kty", "kid", "n", "e"]]);
-    for (const [path, method] of [["/", "GET"], ["/certs?url=http://10.0.0.1", "GET"], ["/certs", "POST"], ["//10.0.0.1/certs", "GET"]]) assert.equal((await fetch(at + path, { method })).status, 404);
-    await fetch(`${at}/certs`);
-    assert.equal(reads, 1, "many questions, one read a minute");
-    down = true; t += 3600e3;
-    assert.equal((await fetch(`${at}/certs`)).status, 200, "the last good copy stays");
-    assert.equal(reads, 2);
-    const check = accessCheck({ team: TEAM, aud: AUD, keysUrl: `${at}/certs` });
-    assert.equal(await check(token({ email: "owner@example.com" })), "owner@example.com");
-    assert.equal(await check(token({ email: "owner@example.com" }, bad.privateKey)), null);
-  } finally { keys.close(); }
+test("a closed-off vault reads Cloudflare's keys from a file somebody else keeps fresh", async () => {
+  const file = join(dir, "certs.json"), jwk = (k, kid) => ({ ...k.publicKey.export({ format: "jwk" }), kid });
+  let t = Date.now();
+  const check = accessCheck({ team: TEAM, aud: AUD, keysFile: file, now: () => t });
+  assert.equal(await check(token()), null, "no file yet");
+  await writeFile(file, JSON.stringify({ keys: [jwk(good, "k1")] }));
+  t += 31e3;
+  assert.equal(await check(token()), "owner@example.com");
+  assert.equal(await check(token({}, bad.privateKey)), null);
+  // Cloudflare changed its key: found within half a minute, without a restart
+  await writeFile(file, JSON.stringify({ keys: [jwk(bad, "k2")] }));
+  t += 31e3;
+  assert.equal(await check(token({}, bad.privateKey, { kid: "k2" })), "owner@example.com");
 });

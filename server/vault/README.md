@@ -32,12 +32,14 @@ One small Node program without packages; the files stay plain folders you can co
 
 ## Closed network
 
-The server needs the internet for one thing: Cloudflare's public keys, once an hour. `node keys.mjs` (same image, only
-`ACCESS_TEAM`, port 8081) reads those and nothing else, so the vault itself can live in Docker networks made with
-`--internal`, where a break-in reaches neither the other containers, nor the computer, nor your home network, nor the
-internet. Set `ACCESS_KEYS_URL=http://<keys container>:8081/certs` for the vault, put only the web server in the
-vault's network, run both containers with `--read-only --cap-drop ALL --security-opt no-new-privileges` as a user that
-exists nowhere else, and mount nothing but the data folder.
+The server needs the internet for one thing: Cloudflare's public keys. Let the computer itself fetch them, say hourly
+from cron, into a folder of their own (write a new file, then rename it):
+`https://<your team>.cloudflareaccess.com/cdn-cgi/access/certs`. Mount that folder read-only and set
+`ACCESS_KEYS_FILE=/keys/certs.json`. Then the vault can live in a Docker network made with `--internal`, where a
+break-in reaches neither the other containers, nor the computer, nor your home network, nor the internet. Put only the
+web server in that network, run the container with `--read-only --cap-drop ALL --security-opt no-new-privileges` as a
+user that exists nowhere else, and mount nothing but those two folders. Cloudflare changes its keys every few weeks and
+keeps the old one valid for a week, so a few missed fetches do no harm.
 
 ## The data folder
 
