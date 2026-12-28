@@ -2640,6 +2640,7 @@ export const RU: Record<string, string> = {
   "Show components ({n})": "Показать компоненты ({n})",
   "Delete components ({n})": "Удалить компоненты ({n})",
   "Delete the selected components ({n}) from the assembly?": "Удалить выбранные компоненты ({n}) из сборки?",
+  "Picked for a mate: {n}": "Выбрано для сопряжения: {n}",
   "Selected: {n}": "Выбрано: {n}",
   "Lasso selection": "Выбор лассо",
   "Lasso selection: drag clockwise for what is wholly inside, anticlockwise for what it touches": "Выбор лассо: обведите по часовой стрелке — выбрать целиком попавшее внутрь, против часовой — всё, чего касается",

@@ -384,6 +384,7 @@ const asm = new AsmController({
     renderSections();
   },
   picking: on => { if (on && (state.selection || state.live)) handlePick(null); updateHint(); },
+  clearMeasure: () => { if (state.livePicks.length) handlePick(null); },
   measured: () => state.livePicks.map(p => ({ idx: viewer.parts.indexOf(p.part), ...(p.kind === "face" && p.face ? { face: p.part.data.faces.indexOf(p.face) } : p.kind === "edge" && p.edge ? { edge: p.part.data.edges.indexOf(p.edge) } : {}), point: [p.point.x, p.point.y, p.point.z] as [number, number, number] })),
   opened: label => docs?.opened("asm", label),
   openDocs: () => openDocs(docs?.tabs ?? []),

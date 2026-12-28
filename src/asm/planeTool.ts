@@ -48,6 +48,8 @@ export interface PlaneHost {
   free(): boolean;
   /** Opens the Plane command with a first reference. */
   startFrom(r: MateRef): void;
+  /** A plane Ctrl+clicked in the view: picked for the next mate. */
+  ctrlClicked(key: string): void;
 }
 
 /** A tree row's reference: `std:XY`, `origin`, a plane's id, or `cp:<component>|<face>` for a component's own planes. */
@@ -270,7 +272,7 @@ export class PlaneTool {
   }
 
   private up(e: PointerEvent) {
-    if (this.pull) { this.pull = null; this.host.viewer.controls.enabled = true; }
+    if (this.pull) { const { key } = this.pull; this.pull = null; this.host.viewer.controls.enabled = true; this.host.ctrlClicked(key); }
     if (!this.drag) return;
     e.stopPropagation();
     this.drag = null;

@@ -25096,7 +25096,7 @@ return res.maxDisplacement;`);
     const idle = async () => { await dp.waitForTimeout(200); await dp.evaluate(() => window.__sv.asm.idle); await dp.waitForTimeout(200); };
     await idle();
     // A click on a face of the n-th shown part whose name starts so, well inside it.
-    const click = async (name, n, kind) => {
+    const click = async (name, n, kind, ctrl) => {
       const p = await dp.evaluate(([name, n, kind]) => {
         const v = window.__sv.viewer, a = window.__sv.asm, i = a.shownIds.map((id, i) => [i, a.anyComp(id)?.name]).filter(x => x[1]?.startsWith(name))[n][0], r = v.renderer.domElement.getBoundingClientRect(), part = v.parts[i];
         for (let k = 24; k <= 192; k *= 2) for (let x = 1; x < k; x++) for (let y = 1; y < k; y++) {
@@ -25109,11 +25109,18 @@ return res.maxDisplacement;`);
           return [r.left + sx, r.top + sy];
         }
       }, [name, n, kind]);
-      await dp.mouse.click(...p); await dp.waitForTimeout(250);
+      if (ctrl) await dp.keyboard.down("Control");
+      await dp.mouse.click(...p);
+      if (ctrl) await dp.keyboard.up("Control");
+      await dp.waitForTimeout(250);
     };
     const comp = name => dp.evaluate(name => window.__sv.asm.doc.components.find(c => c.name === name).tf, name);
     const ok = async () => { await dp.click('#asm-pm [data-a="ok"]'); await idle(); };
+    // Four faces picked before Mate: a hinge, with every selection filled.
+    await click("Pin", 0, "round"); await click("Pin", 0, "top", true); await click("Plate", 0, "round", true); await click("Plate", 0, "top", true);
     await dp.click('#asm-tools [data-ac="mate"]');
+    const first = await dp.evaluate(() => { const m = window.__sv.asm.mating; return [m.type, !!m.a && !!m.b && !!m.c && !!m.d]; });
+    await dp.click('#asm-pm [data-a="clear"]');
     await click("Pin", 0, "round"); await click("Stud", 2, "round");
     await dp.click('#asm-pm [data-al="anti"]'); await ok();
     const pin = await comp("Pin");
@@ -25127,8 +25134,8 @@ return res.maxDisplacement;`);
     await click("High", 0, "top"); await click("Plate", 0, "top");
     await dp.fill('#asm-pm [data-mk="mv"]', "7"); await dp.press('#asm-pm [data-mk="mv"]', "Tab"); await dp.waitForTimeout(400);
     const why = await dp.textContent("#asm-pm [data-mstatus]"), n = await dp.evaluate(() => window.__sv.asm.doc.mates.length);
-    check(Math.abs(pin[3] - 90) < 1e-3 && Math.abs(pin[7]) < 1e-3 && pin[10] < -0.999 && /Type a number/.test(refused) && Math.abs(Math.abs(top - 20) - 50) < 1e-3 && /Distance1/.test(why) && n === 2 && !errs.length,
-      `assembly mates: the pin turned over on a pattern copy, a sub-assembly 50 mm over the plate by a face inside it, a refused value and a conflict explained (${JSON.stringify({ at: [pin[3], pin[7], pin[10]], refused, top, why, n, errs })})`);
+    check(Math.abs(pin[3] - 90) < 1e-3 && Math.abs(pin[7]) < 1e-3 && pin[10] < -0.999 && /Type a number/.test(refused) && Math.abs(Math.abs(top - 20) - 50) < 1e-3 && /Distance1/.test(why) && first[0] === "hinge" && first[1] && n === 2 && !errs.length,
+      `assembly mates: four faces picked before Mate start a hinge, the pin turned over on a pattern copy, a sub-assembly 50 mm over the plate by a face inside it, a refused value and a conflict explained (${JSON.stringify({ first, at: [pin[3], pin[7], pin[10]], refused, top, why, n, errs })})`);
     await ctx.close();
   }
   // ---------- features of the parts in an assembly's tree: listed, edited from there and back, suppressed, a failed one marked ----------
