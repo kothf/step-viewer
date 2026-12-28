@@ -2075,7 +2075,8 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 /* Hide/Show item types (gap list M4): the heads-up eye menu. Parts only. */
 /* Over an assembly only its planes can be turned off at once: its parts show no other reference items. */
 #app.asm .hud-items :is(label:not(:has([data-vi="planes"])), .hud-items-all) { display: none; }
-.ft-row.ft-plane.off .ft-name, .ft-row.ft-plane.off .ft-ico { opacity: 0.6; }
+.ft-row.ft-plane.off .ft-name { color: var(--muted); }
+.ft-row.ft-plane.off .ft-ico { opacity: 0.6; }
 .hud-items { padding: 6px 8px 2px; display: flex; flex-direction: column; gap: 2px; }
 .hud-items-h { font-weight: 600; margin-bottom: 2px; }
 .hud-items label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }

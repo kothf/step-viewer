@@ -64,6 +64,16 @@ export function refRow(r: MateRef): string {
   return planeIdOf(r.face) ?? `std:${STD_PLANES.find(s => s[1] === r.face)?.[0] ?? "XY"}`;
 }
 
+/** The tree row of a feature of a component's part: `cf:<component>|<feature>`; `cg:` for one of the part's folders. */
+export const featRow = (comp: string, feature: string) => `cf:${comp}|${feature}`;
+/** What a `cf:` or `cg:` row stands for, or a component's own reference plane (`cp:<component>|@pl:<feature>`). */
+export function rowFeature(id: string | null): { comp: string; feature: string } | null {
+  if (!id) return null;
+  const k = id.indexOf("|"), rest = id.slice(k + 1);
+  if (id.startsWith("cf:")) return { comp: id.slice(3, k), feature: rest };
+  return id.startsWith("cp:") && rest.startsWith("@pl:") ? { comp: id.slice(3, k), feature: rest.slice(4) } : null;
+}
+
 /** A component's own planes for its tree rows and names: the standard ones, its origin and its reference planes. */
 export function componentPlanes(doc: AsmDoc, c: Component): { face: string; label: string; std: boolean }[] {
   const e = doc.parts[c.part];
