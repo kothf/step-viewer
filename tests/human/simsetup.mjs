@@ -22,7 +22,7 @@ const a1 = await pg.evaluate(() => ({ cmds: [...document.querySelectorAll("#sim-
 check("A1", a1.tab && a1.cmds.includes("new") && a1.cmds.includes("newmodal"), "the Simulation tab offers new static and modal studies and shows the Study tab", a1, await snap(pg, "tab"));
 
 // A2/A4: no material yet: what does the study say before anything is set?
-await pg.click('#sim-tree button:has-text("New study")');
+await pg.click('#sim-tree button:has-text("New static study")');
 await idle(pg);
 const t0 = await tree();
 check("A4", /material/i.test(t0) && /support/i.test(t0) && /load/i.test(t0), "an empty study says what is missing (material, support, load)", { tree: t0.slice(0, 400) }, await snap(pg, "empty-study"));

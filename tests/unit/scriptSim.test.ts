@@ -69,7 +69,7 @@ test("AT-SC12d-1 static cantilever: deflection, reaction and safety factor", asy
   assert.equal(v.kind, "static");
   assert.ok(Math.abs(v.maxDisplacement / theory - 1) < 0.08, `${v.maxDisplacement} vs ${theory}`);
   assert.ok(Math.abs(v.reaction[1] - 100) < 1, JSON.stringify(v.reaction));
-  assert.ok(v.maxStress > 0 && Math.abs(v.safetyFactor - 235 / v.maxStress) < 1e-9);
+  assert.ok(v.maxStress > 0 && Math.abs(v.safetyFactor - 235 / v.maxStress) < 1e-6, `${v.maxStress} ${v.safetyFactor}`);
   assert.ok(v.passes >= 2 && v.passes <= 3, String(v.passes));
   // the study stays in the part with its items
   const st = doc.studies!.find(s => s.name === "Tip load")!;

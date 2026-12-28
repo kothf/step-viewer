@@ -20,9 +20,10 @@ export function plotTarget(area: number, want: number, maxTris = 120000): number
 
 /**
  * Splits the triangles of an indexed (or plain) mesh by longest-edge bisection until every edge is at most
- * `target` long. Normals are averaged along the split edges. Vertices of the input keep their indices.
+ * `target` long. Normals are averaged along the split edges. Vertices of the input keep their indices. With a `tag` per
+ * input triangle, `tags` is filled with each vertex's (−1 where triangles of different tags share one).
  */
-export function refineMesh(position: ArrayLike<number>, normal: ArrayLike<number> | null, index: ArrayLike<number> | null, target: number): PlotMesh {
+export function refineMesh(position: ArrayLike<number>, normal: ArrayLike<number> | null, index: ArrayLike<number> | null, target: number, tag?: ArrayLike<number>, tags?: number[]): PlotMesh {
   const pos: number[] = Array.from(position), nrm: number[] = normal ? Array.from(normal) : new Array(position.length).fill(0);
   const nt = index ? index.length / 3 : position.length / 9;
   const mids = new Map<number, number>();
@@ -46,7 +47,11 @@ export function refineMesh(position: ArrayLike<number>, normal: ArrayLike<number
     while (stack.length) {
       const depth = stack.pop()!, k = stack.pop()!, j = stack.pop()!, i = stack.pop()!;
       const a = len2(i, j), b = len2(j, k), c = len2(k, i), top = Math.max(a, b, c);
-      if (top <= t2 || depth >= 24 || pos.length > 12e6) { out.push(i, j, k); continue; }
+      if (top <= t2 || depth >= 24 || pos.length > 12e6) {
+        out.push(i, j, k);
+        if (tag && tags) for (const v of [i, j, k]) tags[v] = tags[v] === undefined || tags[v] === tag[t] ? tag[t] : -1;
+        continue;
+      }
       if (top === a) { const m = mid(i, j); stack.push(i, m, k, depth + 1, m, j, k, depth + 1); }
       else if (top === b) { const m = mid(j, k); stack.push(i, j, m, depth + 1, i, m, k, depth + 1); }
       else { const m = mid(k, i); stack.push(i, j, m, depth + 1, m, j, k, depth + 1); }
