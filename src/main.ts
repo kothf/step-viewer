@@ -1352,7 +1352,7 @@ function restoreEmpty() {
 function viewPicture(W: number, H: number, fill = false): HTMLCanvasElement | null {
   if (drawing.open || isPcbMode() || !viewer.parts.length || !$("#empty").hidden) return null;
   const src = viewer.renderer.domElement;
-  viewer.render();
+  viewer.tint.without(() => viewer.render());
   if (!src.width || !src.height) return null;
   const k = (fill ? Math.max : Math.min)(W / src.width, H / src.height);
   const c = document.createElement("canvas");
@@ -2258,9 +2258,9 @@ function afterVisibilityChange() {
 function selectNode(n: TreeNode | null, fromViewport = false) {
   state.selectedNode = n;
   state.selectedParts = n ? partsUnder(n) : [];
-  for (const p of viewer.parts) {
-    p.material.emissive.setHex(state.selectedParts.includes(p) && n !== viewer.tree ? 0x0c1c3a : 0x000000);
-  }
+  // a row clicked in the tree lights its parts; a click in the view already shows the face or edge it took
+  // (an assembly lights its own rows)
+  if (!asm.active) viewer.tint.show(n && !fromViewport && n !== viewer.tree ? state.selectedParts.map(part => ({ part, name: n.name })) : []);
   if (n && !fromViewport) { state.selection = null; selStatusOf([]); showEntity(hl.selFace, hl.selEdge, null); }
   if (n) {
     // Reveal the node in the tree.

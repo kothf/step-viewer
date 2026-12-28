@@ -15,6 +15,10 @@ export function barHtml(items: BarItem[], attr: (i: number) => string): string {
     + `<span aria-hidden="true">${it.caret ? chev("down") : menuIcon(it.label)}</span><span class="sr-only">${esc(it.label)}</span></button>`).join("");
 }
 
+let escTook: KeyboardEvent | null = null;
+/** Whether this Esc closes (or just closed) the toolbar: the selection under it then stays until the next one. */
+export const ctxBarTakes = (e: KeyboardEvent) => escTook === e || !!document.getElementById("asm-cbar");
+
 let off: (() => void) | null = null;
 export function hideCtxBar() { off?.(); off = null; }
 
@@ -49,7 +53,7 @@ export function showCtxBar(items: BarItem[], at: { x: number; y: number }, besid
     if (d > far) hideCtxBar(); else bar.style.opacity = beside ? "1" : String(Math.max(0.15, 1 - Math.max(0, d - 20) / 140));
   };
   const outside = (e: PointerEvent) => { if (!bar.contains(e.target as Node)) hideCtxBar(); };
-  const key = (e: KeyboardEvent) => { if (e.key === "Escape") hideCtxBar(); };
+  const key = (e: KeyboardEvent) => { if (e.key === "Escape") { escTook = e; hideCtxBar(); } };
   window.addEventListener("pointermove", away);
   window.addEventListener("pointerdown", outside, true);
   window.addEventListener("keydown", key, true);
