@@ -25083,6 +25083,54 @@ return res.maxDisplacement;`);
       `insert open documents: an open STEP file and an open assembly go in, an empty part is off with the reason (${JSON.stringify({ offered, first, sub, errs })})`);
     await ctx.close();
   }
+  // ---------- assembly mates: way round, a face inside a sub-assembly, a pattern's copy, a refused value, a conflict named ----------
+  if (inShard(6)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    const errs = [];
+    dp.on("pageerror", e => errs.push(e.message));
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    await dp.setInputFiles("#file-input", resolve("tests/fixtures/ai/mates.mcadasm"));
+    await dp.waitForFunction(() => window.__sv.viewer.parts.length === 7, null, { timeout: 90000 });
+    const idle = async () => { await dp.waitForTimeout(200); await dp.evaluate(() => window.__sv.asm.idle); await dp.waitForTimeout(200); };
+    await idle();
+    // A click on a face of the n-th shown part whose name starts so, well inside it.
+    const click = async (name, n, kind) => {
+      const p = await dp.evaluate(([name, n, kind]) => {
+        const v = window.__sv.viewer, a = window.__sv.asm, i = a.shownIds.map((id, i) => [i, a.anyComp(id)?.name]).filter(x => x[1]?.startsWith(name))[n][0], r = v.renderer.domElement.getBoundingClientRect(), part = v.parts[i];
+        for (let k = 24; k <= 192; k *= 2) for (let x = 1; x < k; x++) for (let y = 1; y < k; y++) {
+          const h = v.pickMeshes({ x: (x / k) * 2 - 1, y: (y / k) * 2 - 1 });
+          if (!h || h.object.userData.partIdx !== i) continue;
+          const f = part.data.faces[part.triFace[h.faceIndex]];
+          if (kind === "top" ? !(f.type === "plane" && f.normal[2] > 0.99) : f.type !== "cylinder") continue;
+          const sx = (x / k) * r.width, sy = (1 - y / k) * r.height, s = window.__sv.snapper.pick(sx, sy, true);
+          if (s?.edge && s.px <= 8) continue;
+          return [r.left + sx, r.top + sy];
+        }
+      }, [name, n, kind]);
+      await dp.mouse.click(...p); await dp.waitForTimeout(250);
+    };
+    const comp = name => dp.evaluate(name => window.__sv.asm.doc.components.find(c => c.name === name).tf, name);
+    const ok = async () => { await dp.click('#asm-pm [data-a="ok"]'); await idle(); };
+    await dp.click('#asm-tools [data-ac="mate"]');
+    await click("Pin", 0, "round"); await click("Stud", 2, "round");
+    await dp.click('#asm-pm [data-al="anti"]'); await ok();
+    const pin = await comp("Pin");
+    await dp.click('#asm-pm [data-mt="distance"]');
+    await click("High", 0, "top"); await click("Plate", 0, "top");
+    await dp.fill('#asm-pm [data-mk="mv"]', "abc"); await dp.press('#asm-pm [data-mk="mv"]', "Tab");
+    const refused = await dp.textContent("#mate-bad-mv");
+    await dp.fill('#asm-pm [data-mk="mv"]', "100/2"); await dp.press('#asm-pm [data-mk="mv"]', "Enter"); await idle();
+    const cart = await comp("Cart"), top = cart[10] * 30 + cart[11];
+    await dp.click('#asm-pm [data-mt="distance"]');
+    await click("High", 0, "top"); await click("Plate", 0, "top");
+    await dp.fill('#asm-pm [data-mk="mv"]', "7"); await dp.press('#asm-pm [data-mk="mv"]', "Tab"); await dp.waitForTimeout(400);
+    const why = await dp.textContent("#asm-pm [data-mstatus]"), n = await dp.evaluate(() => window.__sv.asm.doc.mates.length);
+    check(Math.abs(pin[3] - 90) < 1e-3 && Math.abs(pin[7]) < 1e-3 && pin[10] < -0.999 && /Type a number/.test(refused) && Math.abs(Math.abs(top - 20) - 50) < 1e-3 && /Distance1/.test(why) && n === 2 && !errs.length,
+      `assembly mates: the pin turned over on a pattern copy, a sub-assembly 50 mm over the plate by a face inside it, a refused value and a conflict explained (${JSON.stringify({ at: [pin[3], pin[7], pin[10]], refused, top, why, n, errs })})`);
+    await ctx.close();
+  }
   // ---------- features of the parts in an assembly's tree: listed, edited from there and back, suppressed, a failed one marked ----------
   if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

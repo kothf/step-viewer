@@ -5,6 +5,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1060.0] - 2026-12-28
+
+### Added
+
+- Mates: pick a face inside a rigid sub-assembly and the whole sub-assembly moves to it. Before, it had to be made flexible first.
+- Mates: pick a face on a pattern's or mirror's copy. The mated part follows the copy when the pattern moves.
+- Mates: Concentric has Aligned / Anti-aligned, and Tangent has its side: in front of or behind a flat face, outside or inside a larger bore.
+- Mates: Angle between an axis and a flat face; Symmetric for two points.
+- Mates: the type can be chosen before the faces, and Slot and Width take the pin or tab first as well.
+- Mates: values take arithmetic and units, such as 30/2 or 1in.
+
+### Changed
+
+- Mate panel: the next step and any error stand at the top and stay in sight. A mate that does not fit names the mates in its way, a pair of fixed parts says so, and a refused number stays in its field with the reason under it.
+- Mate panel: editing a mate keeps its type and value when another face is picked.
+- Mates: a part that has to turn over keeps its sides square to the assembly instead of landing askew.
+
+### Fixed
+
+- Mates: Aligned / Anti-aligned and Flip mate alignment did nothing for Parallel, Limit distance and two axes.
+- Mates: editing a Path mate lost its place along the path.
+- Mates: gears with an uneven ratio, such as 20:13, jumped after three turns.
+- Mates: a negative angle was refused when the two faces started parallel.
+- Mates: suppressing a component marked its mates and the other parts with errors. They rest now, greyed.
+- Mates: deleting a component left broken mates behind when it was only their symmetry plane or second face, or when they were on a part inside a flexible sub-assembly.
+- Mates: Flip and Unsuppress in the tree find the same positions as the Mate panel, and say why when there is none.
+
 ## [1.1058.0] - 2026-12-28
 
 ### Fixed
@@ -7847,7 +7874,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1058.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1060.0...HEAD
+[1.1060.0]: https://github.com/kothf/step-viewer/compare/v1.1059.0...v1.1060.0
 [1.1058.0]: https://github.com/kothf/step-viewer/compare/v1.1057.0...v1.1058.0
 [1.1057.0]: https://github.com/kothf/step-viewer/compare/v1.1056.0...v1.1057.0
 [1.1056.0]: https://github.com/kothf/step-viewer/compare/v1.1055.0...v1.1056.0
