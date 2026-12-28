@@ -53,7 +53,7 @@ await row("Right (YZ)").locator('[data-a="peye"]').click(); await settle();
 const onRight = await screenOf(pg, [0, 28, 22]);
 await clickAt(pg, onRight); await pg.waitForTimeout(300); s = await S(); img = await snap(pg, "picked-in-view");
 check("A4", s.sel === "std:YZ" && await row("Right (YZ)").getAttribute("aria-selected") === "true", "a click on a shown plane selects its row", s.sel, img);
-await esc(); await row("Right (YZ)").hover(); await row("Right (YZ)").locator('[data-a="peye"]').click(); await settle(); await clickAt(pg, [1000, 820]);
+await esc(); await row("Right (YZ)").locator('[data-a="peye"]').click(); await settle(); await clickAt(pg, [1000, 820]);
 
 // ---- A5 offset from a face, live, ✓, undo
 await btn("plane").click(); await pg.waitForTimeout(300);
@@ -118,9 +118,9 @@ check("A10", inst.length === 3 && Math.abs(inst[2][1] + inst[1][1]) < 1e-3, "Mir
 await pg.keyboard.press("Control+z"); await settle();
 
 // ---- A12 rename, hide, delete with what stands on it, undo
-await row("Plane2").click(); await pg.keyboard.press("F2"); await pg.keyboard.type("Lid level"); await pg.keyboard.press("Enter"); await settle();
+await row("Plane2").click(); await esc(); await pg.keyboard.press("F2"); await pg.keyboard.type("Lid level"); await pg.keyboard.press("Enter"); await settle();
 s = await S(); const ren = s.planes[1].name;
-await row("Plane1").click(); await pg.keyboard.press("Delete"); await pg.waitForTimeout(300);
+await row("Plane1").click(); await esc(); await pg.keyboard.press("Delete"); await pg.waitForTimeout(300);
 const ask = await pg.locator("dialog[open]").innerText(); img = await snap(pg, "delete");
 await pg.locator("dialog[open] button").filter({ hasText: /Delete|OK|Yes/ }).last().click(); await settle(); s = await S();
 const gone = !s.planes.some(p => p.name === "Plane1") && !s.mates.length;

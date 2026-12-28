@@ -8937,6 +8937,7 @@ try {
     const lamp = () => mp.evaluate(() => ({ lit: [...new Set(window.__sv.viewer.tint.group.children.map(m => m.userData.picked))], sel: [...document.querySelectorAll("#asm-tree .ft-row.sel")].map(r => r.dataset.id), first: document.querySelector("#asm-tree .ft-comp").dataset.id }));
     const lamp1 = await lamp();
     await mp.keyboard.press("Escape");
+    await mp.keyboard.press("Escape");
     const lamp0 = await lamp();
     check(lamp1.lit.join() === lamp1.first && lamp1.sel.join() === lamp1.first && !lamp0.lit.length && !lamp0.sel.length, `asm: a component clicked in the tree lights up in the view, Esc lets it go (${JSON.stringify({ lamp1, lamp0 })})`);
     await mp.click("#asm-tree .ft-comp >> nth=0");

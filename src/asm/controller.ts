@@ -31,7 +31,7 @@ import { ASM_EXT, packAsm, unpackAsm, unpackAsmFile } from "./file";
 import { encodeAsmPreview, packAsmPreview, placedPreview, placedText, readAsmPreview } from "./preview";
 import { encodePreview } from "../model/preview";
 import { asmCtxMark, BAD_FILE_CHARS, nextPartName } from "./inPlace";
-import { barHtml, hideCtxBar, showCtxBar, type BarItem } from "./ctxBar";
+import { barHtml, hideCtxBar, ctxBarTakes, showCtxBar, type BarItem } from "./ctxBar";
 import { copyDoc, entryAt, linkPath } from "../docLinks";
 import { IDENTITY, applyDir, applyPoint, compose, fromPose, invert, poseAngles, reflection, rotation, translation } from "./math";
 import { activateState, addState, deleteState } from "./states";
@@ -5728,7 +5728,7 @@ export class AsmController {
         // Breadcrumbs (FR-SEL-009): Esc hides them, Shift+D brings them to the cursor.
         if (e.key === "Escape" && document.getElementById("asm-crumbs") && !document.querySelector(".mag-lens")) this.hideCrumbs();
         if (e.key === "Escape" && this.viewMates && !document.querySelector(".mag-lens, #asm-menu")) this.showMatesOf(null);
-        if (e.key === "Escape" && !this.moving && (this.picked.length || this.selected) && !document.querySelector(".mag-lens, #asm-menu")) this.unselect();
+        if (e.key === "Escape" && !this.moving && (this.picked.length || this.selected) && !ctxBarTakes(e) && !document.querySelector(".mag-lens, #asm-menu")) this.unselect();
         else if (e.key === "Escape" && this.isolated && !document.querySelector(".mag-lens, #asm-menu")) this.isolate(null);
         if (e.key.toLowerCase() === "d" && e.shiftKey && this.pointer && document.getElementById("asm-crumbs")) { e.preventDefault(); e.stopImmediatePropagation(); this.crumbAt = { ...this.pointer }; this.placeCrumbs(); return; }
       }

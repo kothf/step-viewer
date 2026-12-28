@@ -56,7 +56,8 @@ const plate = id(/Plate<1>$/), post = id(/^\S+ Post<1>$/), frame = id(/Frame<1>$
 const off = await picture();
 const light = async () => lit(off, await picture());
 const away = () => pg.mouse.move(1000, 700);
-const clear = async () => { await pg.keyboard.press("Escape"); await settle(); };
+// one Esc closes the toolbar beside the row, the next lets the row go
+const clear = async () => { await pg.keyboard.press("Escape"); await pg.waitForTimeout(80); await pg.keyboard.press("Escape"); await settle(); };
 
 let ok = true, d = {};
 for (const w of [plate, post, frame, base, bar, pat, two]) { await clickRow(w); await away(); const r = d[w] = await light(); ok = ok && only(r, w) && (await rowSel()).join() === w; await clear(); }
