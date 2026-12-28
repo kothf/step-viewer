@@ -8,7 +8,7 @@ import { chev, icon } from "../icons";
 import { askFile } from "../pickFile";
 import { menuIcon } from "../menuIcons";
 import { tApp } from "../desktop";
-import { onLangChange, t, tAs } from "../i18n";
+import { loadRussian, onLangChange, t, tAs } from "../i18n";
 import { confirmModal, storage, toast, trapFocus } from "../ui";
 import { unzipLimited, zip } from "../model/zip";
 import { packPart } from "../model/file";
@@ -556,6 +556,8 @@ export class VaultPanel {
 
   /** Opens a vault given its directory (tests, and the folder picker). */
   async use(v: Vault, where: VaultPlace = "browser") {
+    // vault search also reads a sentence written in Russian, whatever the interface language is
+    void loadRussian();
     // A vault with user accounts opens after a log in (FR-PDM-037).
     if (v.locked && !(await this.loginDlg(v))) return;
     this.where = where;

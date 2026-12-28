@@ -81,7 +81,7 @@ import { BOARD_MATERIAL, DEFAULT_STACK, boardConductivity, boardPlan } from "./t
 import { unzipLimited, zip as zipFiles } from "./model/zip";
 import { watchGroups } from "./foldGroups";
 import { bindTabs, busy, fitTabStrip, confirmModal, emptyState, initConfirmCorners, initModals, initPanels, storage, toast, trapFocus } from "./ui";
-import { lang, onLangChange, setLang, startI18n, t, withLang } from "./i18n";
+import { lang, loadRussian, onLangChange, onLangFailed, setLang, startI18n, t, withLang } from "./i18n";
 import { bindPluginBar, hasPlugins } from "./script/pluginBar";
 import { isPluginFile } from "./script/plugins";
 import { eventRun, hasEventMacros } from "./script/events";
@@ -90,7 +90,7 @@ import { initHelp } from "./help";
 import { hint, hintFitsView, relocalizeHint, setTips, tipsOn } from "./hints";
 import { initTutorial } from "./tutorialUi";
 import { sparesOn, warmSpare } from "./kernel/spare";
-import { KernelClient, type KernelStatus } from "./kernel/client";
+import { compile, KernelClient, type KernelStatus } from "./kernel/client";
 import { isMeshName, parseMesh } from "./meshLoad";
 import { isSldName } from "./sld/container";
 import { ModelController } from "./model/controller";
@@ -120,6 +120,10 @@ import { bindLongPress, isLongPress } from "./longPress";
 import { bindAppMenu } from "./appMenu";
 import { handleOf, installDesktop, isDesktop, pickFiles, tApp } from "./desktop";
 import { installDesktopMenu } from "./desktopMenu";
+
+// The modelling kernel's download (13 MB on a first visit) starts before anything else here runs; the worker that sets
+// it up follows when the page has settled (warmSpare below).
+if (sparesOn() && !new URLSearchParams(location.search).has("nokernel")) compile(new URL("occt/", document.baseURI).href).catch(() => { /* the first document asks again */ });
 
 /** A plural count ("{n} face|{n} faces") with the number written in the locale's style (1,234). */
 const counted = (key: string, n: number) => t(key, { n }).replace(String(n), n.toLocaleString());
@@ -402,7 +406,7 @@ $("#app-version").textContent = `v${__APP_VERSION__}`;
   const qs = new URLSearchParams(location.search);
   // the desktop app serves its own files (src-tauri/src/serve.rs): no offline copy there
   if (!import.meta.env.DEV && !("__TAURI_INTERNALS__" in window) && "serviceWorker" in navigator && location.protocol.startsWith("http") && (!navigator.webdriver || qs.has("sw")) && !qs.has("nosw")) {
-    addEventListener("load", () => {
+    const register = () => {
       const first = !navigator.serviceWorker.controller;
       // The version in the URL gives every release its own worker URL: a CDN that keeps sw.js for a day
       // (aerocat.tech's Cloudflare did) would otherwise hand out an old worker that precaches old files.
@@ -418,7 +422,14 @@ $("#app-version").textContent = `v${__APP_VERSION__}`;
         // keep the modelling kernel for offline use too (not when the browser asks to save data)
         if (!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) void navigator.serviceWorker.ready.then(r => r.active?.postMessage("kernel"));
       }).catch(() => { /* offline start is a bonus */ });
-    });
+    };
+    // The offline copy is made once the page has what it needs to work: its own files, then the modelling kernel
+    // (13 MB on a first visit). Made at the same time, it took the line from the kernel and a first part came later.
+    const settled = () => {
+      const kernel = sparesOn() && !qs.has("nokernel") ? compile(new URL("occt/", document.baseURI).href).catch(() => {}) : Promise.resolve();
+      void Promise.race([kernel, new Promise(r => setTimeout(r, 30000))]).then(register);
+    };
+    if (document.readyState === "complete") settled(); else addEventListener("load", settled);
   }
 }
 /** Status bar line for a newer version that a deploy brought while this tab was open (FR-STO-030). */
@@ -1269,7 +1280,10 @@ let loadToken = 0;
   if (!saveData) "requestIdleCallback" in window ? requestIdleCallback(warm, { timeout: 3000 }) : setTimeout(warm, 1500);
   // Then the full kernel (50 MB, 3–5 s to set up): parts, assemblies and the exact pass of a STEP file
   // take this spare worker, so even the first document opens without waiting for that set-up.
-  if (!new URLSearchParams(location.search).has("nokernel")) setTimeout(() => warmSpare(new URL("occt/", document.baseURI).href), 2000);
+  if (!new URLSearchParams(location.search).has("nokernel")) {
+    const base = new URL("occt/", document.baseURI).href;
+    setTimeout(() => warmSpare(base), 2000);
+  }
 }
 
 /**
@@ -4201,6 +4215,12 @@ function showLang() {
 }
 $("#lang-btn").addEventListener("click", () => setLang(lang() === "ru" ? "en" : "ru"));
 showLang();
+// The other language's texts come while the page is idle, so the language button switches at once.
+if (!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) {
+  const fetchTexts = () => { void loadRussian(); };
+  "requestIdleCallback" in window ? requestIdleCallback(fetchTexts, { timeout: 5000 }) : setTimeout(fetchTexts, 3000);
+}
+onLangFailed(() => toast(t("Could not load Russian. Check the connection and try again."), "warn"));
 setDoc("", "idle");
 onLangChange(() => {
   showLang();

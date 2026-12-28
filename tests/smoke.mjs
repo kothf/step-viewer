@@ -119,7 +119,8 @@ const server = createServer(async (req, res) => {
   if (path !== base && !path.startsWith(base + sep)) { res.writeHead(403); return res.end(); }
   let body;
   try { body = await readFile(path); } catch { res.writeHead(404); return res.end(); }
-  res.writeHead(200, { "content-type": MIME[extname(path)] || "application/octet-stream" });
+  // files with a hash in their name may be kept by the browser, as on a real server (the offline copy counts on it)
+  res.writeHead(200, { "content-type": MIME[extname(path)] || "application/octet-stream", ...(base === root && sub.startsWith("/assets/") ? { "cache-control": "public, max-age=3600" } : {}) });
   res.end(body);
 }).listen(0);
 // Served from a sub-path, like aerocat.tech/tools/step-viewer/.
@@ -8027,8 +8028,14 @@ try {
   if (inShard(4)) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const pg = await ctx.newPage();
+    const asked = [];
+    ctx.on("request", r => asked.push(new URL(r.url()).pathname));
     await pg.goto(`${origin}/index.html?sw`);
     await pg.evaluate(async () => { for (let i = 0; i < 240; i++) { const r = await navigator.serviceWorker.getRegistration(); if (r?.active?.state === "activated" && navigator.serviceWorker.controller) return; await new Promise(f => setTimeout(f, 250)); } });
+    // first visit: the offline copy takes what the page has loaded from the browser's cache (the app's script came twice
+    // before), and the Russian texts are not part of the English start
+    const once = { script: asked.filter(u => /\/assets\/index-[\w-]+\.js$/.test(u)).length, worker: asked.filter(u => /\/assets\/pdf\.worker-[\w-]+\.mjs$/.test(u)).length, ru: /i18n\.ru/.test(await pg.evaluate(async () => (await fetch("index.html")).text())), lang: await pg.evaluate(() => document.documentElement.lang) };
+    check(once.script === 1 && once.worker === 1 && !once.ru && once.lang === "en", `first visit: the offline copy downloads nothing the page already has (${JSON.stringify(once)})`);
     const swState = await pg.evaluate(async () => { const ks = (await caches.keys()).filter(k => k.startsWith("mobiuscad-")); const c = ks.length ? await caches.open(ks[0]) : null; const urls = c ? (await c.keys()).map(r => new URL(r.url).pathname) : []; const reg = await navigator.serviceWorker.getRegistration(); return { script: new URL(reg.active.scriptURL).search, caches: ks.length, n: urls.length, index: urls.includes("/index.html"), occt: urls.some(u => u.endsWith("occt-import-js.wasm")), full: urls.some(u => u.endsWith("opencascade.full.wasm")), ctl: !!navigator.serviceWorker.controller }; });
     // 1.1053: a file without a hash in its name is asked for as ?v=<hash of its content> (a CDN may hold an older one at the plain address) and kept by path
     const marks = await pg.evaluate(async () => {

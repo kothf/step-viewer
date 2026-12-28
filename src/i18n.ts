@@ -13,13 +13,21 @@
 // part and layer file names) are left alone. Text that mixes in values is built with
 // t() in code, and those views re-render through `onLangChange`.
 
-import { RU } from "./i18n.ru";
-
 export type Lang = "en" | "ru";
 export const LANGS: Lang[] = ["en", "ru"];
 const KEY = "sv:lang";
 
-const DICT = new Map<string, string>(Object.entries(RU));
+// The Russian texts are a file of their own (a seventh of the app's script), fetched only when Russian is shown:
+// at the start when it is the language, else on the first switch to it.
+let DICT = new Map<string, string>();
+let back: Map<string, string> | null = null;
+let loading: Promise<boolean> | null = null;
+/** Fetches the Russian texts (once); false when they could not be had (offline before the offline copy was made). */
+export function loadRussian(): Promise<boolean> {
+  loading ??= import("./i18n.ru").then(m => { DICT = new Map(Object.entries(m.RU)); back = null; return true; },
+    () => { loading = null; return false; });
+  return loading;
+}
 
 function initial(): Lang {
   const q = new URLSearchParams(location.search).get("lang");
@@ -29,6 +37,7 @@ function initial(): Lang {
 }
 
 let current: Lang = initial();
+if (current === "ru" && !(await loadRussian())) current = "en";
 const listeners: (() => void)[] = [];
 
 export const lang = () => current;
@@ -55,7 +64,6 @@ export function t(en: string, params?: Record<string, string | number>): string 
  */
 export function tAs(en: string, key: string): string { return current === "ru" ? DICT.get(key) ?? en : en; }
 
-let back: Map<string, string> | null = null;
 /** The English key of a shown label (the label itself in English or when no entry gives it). */
 export function englishOf(shown: string): string {
   if (current !== "ru") return shown;
@@ -157,12 +165,20 @@ export function startI18n(root: HTMLElement = document.body) {
 /** Switches the interface language, remembers it and re-renders. */
 export function setLang(l: Lang) {
   if (l === current) return;
+  if (l === "ru" && !DICT.size) {
+    void loadRussian().then(ok => { if (ok) setLang(l); else for (const f of failed) f(); });
+    return;
+  }
   current = l;
   try { localStorage.setItem(KEY, l); } catch { /* private mode */ }
   document.documentElement.lang = l;
   localize(document.body);
   for (const f of listeners) f();
 }
+
+const failed: (() => void)[] = [];
+/** Runs `fn` when a language's texts could not be fetched (the language stays as it was). */
+export function onLangFailed(fn: () => void) { failed.push(fn); }
 
 /** Runs `fn` after every language switch (views that build text with t()). */
 export function onLangChange(fn: () => void) { listeners.push(fn); }
