@@ -370,8 +370,9 @@ await pg.waitForTimeout(150);
 const offIn = await pg.$('#mc-pm input[data-a="od"]');
 const offKeys = await pg.$$eval("#mc-pm input", els => els.map(e => Object.entries(e.dataset).map(([k, v]) => k + "=" + v).join(",")));
 if (offIn) { await offIn.fill("5"); await offIn.press("Tab"); await pg.waitForTimeout(200); }
-// A click on the top side, a little outside it: the loop is offset to that side.
+// A click on the top side picks the loop, a click outside it chooses that side.
 await clickAt(pg, await P(0, 20.6));
+await clickAt(pg, await P(0, 28));
 await pg.keyboard.press("Escape");
 s = await sk();
 {

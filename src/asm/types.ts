@@ -2,7 +2,7 @@ import type { NamedView } from "../model/types";
 // Assembly documents (FRS 10, P4): components that place parts by a rigid transform.
 // Every source is kept as a part document: a MöbiusCAD part as it is, a STEP/IGES/BREP
 // model as a part with one Imported feature, so the kernel evaluates them all the same way.
-import type { PartDoc, V3 } from "../model/types";
+import type { FeatureStatus, PartDoc, V3 } from "../model/types";
 import type { MotionStudy } from "../motion/types";
 
 /** Rigid transform as the top three rows of a 4×4 matrix, row-major: [r00 r01 r02 tx, r10 r11 r12 ty, r20 r21 r22 tz]. */
@@ -87,7 +87,8 @@ export interface AsmPlane { id: string; name: string; refs: AsmPlaneRef[]; hidde
   size?: number }
 
 /** The kernel's answer for an assembly: one mesh per shown component, and mass properties of the solved assembly. */
-export interface AsmComponentStatus { id: string; ok: boolean; message?: string }
+/** `fails`: features of the part that failed while the rest still gives a body (or none). */
+export interface AsmComponentStatus { id: string; ok: boolean; message?: string; fails?: FeatureStatus[] }
 
 /** A face of a component, by its persistent name in the part (FR-MATE-010). */
 export interface MateRef {

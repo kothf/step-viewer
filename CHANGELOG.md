@@ -5,6 +5,75 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1057.0] - 2026-12-28
+
+### Changed
+
+- Sketch: Offset entities is easier to aim. A click near a line, arc or circle picks it, and the whole chain it belongs to lights up first. The preview then stays and follows the side the cursor is on; click there to make the copy, or press Enter. A double-click on a curve does both.
+- Sketch: Offset has its own panel with the picked curves, Select chain (off takes a single line), Reverse, and a distance whose preview follows as you type. Digits typed over the sketch go straight into the distance.
+
+### Added
+
+- Sketch: several curves and chains can be offset together. Curves selected before Offset are all kept, and edges and faces of the model can be offset as well.
+
+### Fixed
+
+- Sketch: offsetting a construction line gives a construction line. Before, it did nothing.
+- Sketch: an offset too large for an arc or circle says so in the panel while you choose, not only after the click.
+
+## [1.1056.0] - 2026-12-28
+
+### Added
+
+- Assemblies: the tree lists the features of every part under it, with the sketches and folders as in the part's own tree. Double-click one (or press Enter) to edit it in its place in the assembly; ✓ or ✕ comes back to the assembly. Suppress, Rename and Delete work in the assembly's tree itself, each as one undo step.
+- Assemblies: right-click a face in the view to edit the feature or the sketch that made it. A click on a feature's row lights the faces it made.
+- Assemblies: parts inside a sub-assembly of a sub-assembly are in the tree, and pattern and mirrored copies open the part they are made from.
+- Assemblies: a part with a failed feature is marked in the tree with the reason; before, nothing showed it.
+- Assemblies: the tree's filter finds features too.
+
+### Fixed
+
+- Return to assembly after Edit in context no longer leaves see-through copies of the other parts in the view.
+- Assemblies: right-click on a pattern copy in the view opens its menu.
+
+## [1.1055.0] - 2026-12-28
+
+### Added
+
+- Sketch: Select chain in the right-click menu now works on every curve with ends, not only on a single line or arc. Splines, elliptical arcs, construction curves and corner points count too, and curves that only touch are joined as well. With several curves selected it takes the chain of each.
+- Sketch: right-click a model edge ▸ Select chain picks the edges round the face, ready for Convert entities. It also works with a drawing tool on and inside Convert entities, Mirror and the sketch patterns.
+
+### Changed
+
+- Sketch: a double-click selects the same chain, so it follows splines and curves that only touch too.
+
+## [1.1054.0] - 2026-12-28
+
+### Added
+
+- Up and down arrows on every number field, in all panels and windows. The ↑/↓ keys and the mouse wheel over the field being edited do the same; Shift steps ×10, Alt ×0.1. The steps for lengths, angles and counts are in Settings ▸ Units, with the usual ones in a list, and so is what the wheel does.
+- Preview in the panel of feature commands. Off shows the part as it was until ✓. Patterns and mirrors can also outline their copies, which follows every change at once; Automatic does so when the copies take long to build. ✓ then builds them first, and a feature that cannot be made keeps its panel open with the reason. The same choice is in Settings ▸ Modelling.
+- Any round face or edge gives an axis: cylinders, holes, cones, fillets round a shaft and turned surfaces. It works in patterns, Revolve, Body-Move/Copy, Axis, Plane, Coordinate system, assembly patterns, sections and rotating bodies of a flow study. A sketch line or a reference axis can be clicked in the view as well, and the axis picked for a circular pattern, a body move or a face move is drawn through the part.
+- Explode steps can move along a face or an edge picked on the model.
+
+### Changed
+
+- The Axis command takes its type from what is clicked: a round face, a straight or round edge, or two flat faces.
+- The copies of a pattern or mirror are tinted while its panel is open.
+- Patterns build faster when their copies run into each other: 12 copies that make a slot of a hole take 4 s instead of 23 s. Rows of bosses that stand apart are joined in one step, about six times as fast.
+
+### Fixed
+
+- Patterns, mirrors and Copy body copy the cosmetic threads of holes and shafts, and Move body takes them along, on the model and in drawings.
+- A typed number of instances was lost when the part finished rebuilding while it was being typed.
+- The axis of a conical face was wrong on a component that had been moved from the assembly's origin.
+
+## [1.1053.0] - 2026-12-27
+
+### Fixed
+
+- The new app icon now shows in the browser tab, the installed web app and the header at once. Browsers and the site's cache kept an icon for up to a week at the same address, so some still showed the old one. Each icon's address now changes whenever the icon does, and the app's offline copy no longer picks up an old file from the site's cache.
+
 ## [1.1052.0] - 2026-12-27
 
 ### Added
@@ -7764,7 +7833,12 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1052.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1057.0...HEAD
+[1.1057.0]: https://github.com/kothf/step-viewer/compare/v1.1056.0...v1.1057.0
+[1.1056.0]: https://github.com/kothf/step-viewer/compare/v1.1055.0...v1.1056.0
+[1.1055.0]: https://github.com/kothf/step-viewer/compare/v1.1054.0...v1.1055.0
+[1.1054.0]: https://github.com/kothf/step-viewer/compare/v1.1053.0...v1.1054.0
+[1.1053.0]: https://github.com/kothf/step-viewer/compare/v1.1052.0...v1.1053.0
 [1.1052.0]: https://github.com/kothf/step-viewer/compare/v1.1051.0...v1.1052.0
 [1.1051.0]: https://github.com/kothf/step-viewer/compare/v1.1050.0...v1.1051.0
 [1.1050.0]: https://github.com/kothf/step-viewer/compare/v1.1049.0...v1.1050.0

@@ -126,7 +126,8 @@ const server = createServer(async (req, res) => {
 const origin = `http://localhost:${server.address().port}`;
 
 let failures = 0;
-const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"} ${msg}`); if (!cond) failures++; };
+let lastCheck = Date.now();
+const check = (cond, msg) => { lastCheck = Date.now(); console.log(`${cond ? "PASS" : "FAIL"} ${msg}`); if (!cond) failures++; };
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 // Shards: SMOKE_SHARD=i/n runs only the blocks marked inShard(k) with (k - 1) % n + 1 === i (CI runs
 // 1/7 … 7/7 as parallel jobs); unset, every block runs. A block must not rely on what another block
@@ -249,7 +250,27 @@ const started = Date.now();
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ["--no-sandbox", "--use-gl=swiftshader", "--enable-unsafe-swiftshader"] });
 // The study's rare sections (Accuracy, Fatigue, 3D printed) start folded; the checks below set them, so every page has all open.
-{ const make = browser.newContext.bind(browser); browser.newContext = async o => { const c = await make(o); await c.addInitScript(() => { try { if (localStorage.getItem("mc:simFold") === null) localStorage.setItem("mc:simFold", "[]"); } catch { /* no storage */ } }); return c; }; }
+// Closing a page or a context has no time limit of its own, and a close that never came back held a CI shard until the job
+// was cancelled, with no word where. A close gets 20 s; with no check for STALL_MS the run says which call it waits for and ends.
+const STALL_MS = 6 * 60_000;
+let lastCall = "";
+const TRACED = ["click", "fill", "goto", "evaluate", "waitForFunction", "waitForSelector", "waitForEvent", "waitForResponse", "setInputFiles", "newPage"];
+const limitClose = (x, what) => {
+  const close = x.close.bind(x);
+  x.close = async (...a) => {
+    lastCall = `${what}.close`;
+    let timer;
+    const late = new Promise(r => { timer = setTimeout(() => { console.log(`NOTE ${what}.close() did not come back in 20 s, going on`); r(); }, 20_000); });
+    try { await Promise.race([close(...a), late]); } finally { clearTimeout(timer); }
+  };
+  for (const k of TRACED) if (typeof x[k] === "function") { const f = x[k].bind(x); x[k] = (...a) => { lastCall = `${what}.${k}(${String(a[0] ?? "").slice(0, 160)})`; return f(...a); }; }
+};
+setInterval(() => {
+  if (Date.now() - lastCheck < STALL_MS) return;
+  console.error(`STALLED: no check for ${STALL_MS / 60_000} min; block #${blockTimes.at(-1)?.n}, last call ${lastCall}`);
+  process.exit(1);
+}, 5000).unref();
+{ const make = browser.newContext.bind(browser); browser.newContext = async o => { const c = await make(o); await c.addInitScript(() => { try { if (localStorage.getItem("mc:simFold") === null) localStorage.setItem("mc:simFold", "[]"); } catch { /* no storage */ } }); limitClose(c, "context"); c.on("page", p => limitClose(p, "page")); return c; }; }
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 const errors = [];
 page.on("pageerror", e => errors.push(e.message));
@@ -2464,7 +2485,19 @@ try {
     // Offset the rectangle 5 mm inwards: a closed chain of four parallel lines.
     await tool("offset");
     await mp.evaluate(() => { window.__sv.model.editor().offsetDist = 5; });
-    await click([30, 10.4]);
+    // Offset since 1.1057: a click beside a line (14 px off) picks its chain and makes nothing yet, the preview goes to
+    // the cursor's side wherever it is, and a click there makes the copy.
+    const before20 = (await lines()).length;
+    const [ox, oy] = await toPage([30, 10]);
+    await mp.mouse.move(ox, oy - 14); await mp.waitForTimeout(40);
+    const lit = await mp.evaluate(() => window.__sv.model.editor().offsetting.over.size);
+    await mp.mouse.down(); await mp.mouse.up(); await mp.waitForTimeout(80);
+    const pk = { lit, n: (await lines()).length - before20, rows: await mp.evaluate(() => document.querySelectorAll("#mc-pm [data-off]").length) };
+    const [qx, qy] = await toPage([30, 20]);
+    await mp.mouse.move(qx, qy); await mp.waitForTimeout(40);
+    pk.pv = await mp.evaluate(() => { const p = window.__sv.model.editor().offsetPreview.flat(); return [Math.min(...p.map(q => q[0])), Math.max(...p.map(q => q[0]))].map(v => Math.round(v * 100) / 100).join(" "); });
+    check(pk.lit === 4 && pk.n === 0 && pk.rows === 1 && pk.pv === "15 45", `offset: a click 14 px beside a line picks its whole chain, and the preview stays at the cursor's side (${JSON.stringify(pk)})`);
+    await click([30, 20]);
     const off = await lines();
     check(["15 15 45 15", "45 15 45 25", "45 25 15 25", "15 25 15 15"].every(l => off.includes(l)), `model 1.20: Offset entities insets the rectangle's chain by 5 mm (${off.slice(-4).join(", ")})`);
     // Extend the vertical line up to the horizontal one; split the top edge; chamfer a corner.
@@ -2492,7 +2525,7 @@ try {
     await mp.waitForSelector('#mc-pm [data-a="ocap"]');
     const capOpts = await mp.evaluate(() => [...document.querySelectorAll('#mc-pm [data-a="ocap"] option')].map(o => o.value).join("|"));
     await mp.evaluate(() => { window.__sv.model.editor().offsetDist = 3; });
-    await click([62, 41]);
+    await click([62, 41]); await click([62, 48]);
     const ob = await mp.evaluate(() => {
       const sk = window.__sv.model.editor().sk, P = id => sk.ents.find(e => e.id === id);
       const offs = sk.rels.filter(r => r.t === "offset"), lead = offs.find(r => !r.of && r.e[0] === "hz");
@@ -7997,6 +8030,13 @@ try {
     await pg.goto(`${origin}/index.html?sw`);
     await pg.evaluate(async () => { for (let i = 0; i < 240; i++) { const r = await navigator.serviceWorker.getRegistration(); if (r?.active?.state === "activated" && navigator.serviceWorker.controller) return; await new Promise(f => setTimeout(f, 250)); } });
     const swState = await pg.evaluate(async () => { const ks = (await caches.keys()).filter(k => k.startsWith("mobiuscad-")); const c = ks.length ? await caches.open(ks[0]) : null; const urls = c ? (await c.keys()).map(r => new URL(r.url).pathname) : []; const reg = await navigator.serviceWorker.getRegistration(); return { script: new URL(reg.active.scriptURL).search, caches: ks.length, n: urls.length, index: urls.includes("/index.html"), occt: urls.some(u => u.endsWith("occt-import-js.wasm")), full: urls.some(u => u.endsWith("opencascade.full.wasm")), ctl: !!navigator.serviceWorker.controller }; });
+    // 1.1053: a file without a hash in its name is asked for as ?v=<hash of its content> (a CDN may hold an older one at the plain address) and kept by path
+    const marks = await pg.evaluate(async () => {
+      const src = document.querySelector(".brand-logo").getAttribute("src"), sw = await (await fetch("sw.js", { cache: "reload" })).text(), man = await (await fetch("manifest.webmanifest")).json();
+      const m = JSON.parse(sw.match(/^const MARKS = (.*);$/m)[1]), c = await caches.open((await caches.keys()).find(k => k.startsWith("mobiuscad-")));
+      return { src, want: `icons/logo-mark.png?v=${m["icons/logo-mark.png"]}`, man: man.icons.every(i => i.src === `${i.src.split("?")[0]}?v=${m[i.src.split("?")[0]]}`), asked: /at\(u\) \+ \(MARKS\[u\]/.test(sw), plain: (await c.keys()).every(r => !new URL(r.url).search) };
+    });
+    check(marks.src === marks.want && marks.man && marks.asked && marks.plain, `1.1053: icons and the offline copy ask for files by their content (${JSON.stringify(marks)})`);
     await ctx.setOffline(true);
     let offVer = "";
     try { await pg.reload({ timeout: 20000 }); await pg.waitForFunction(() => /^v\d+\.\d+\.\d+/.test(document.querySelector("#app-version")?.textContent ?? ""), null, { timeout: 20000 }); offVer = await pg.evaluate(() => document.querySelector("#app-version").textContent); } catch (e) { offVer = String(e).slice(0, 80); }
@@ -24543,6 +24583,16 @@ return res.maxDisplacement;`);
       return { labels, listed, says, ...made, after: await cp.evaluate(() => window.__sv.modeller.mode.editor.sk.ents.filter(x => x.t !== "point" && !x.ref).length) };
     };
     const ownFace = await pick([10, 10, 3]), lugFace = await pick([25.5, -53.24, -5.79]);
+    // 1.1055.0: right-click ▸ Select chain takes the curves joined to the one under the cursor
+    await cp.keyboard.press("Escape");
+    await cp.click('#mc-tools [data-c="sk:line"]');
+    for (const q of [[60, -20, 3], [70, -10, 3], [62, 0, 3], [72, 8, 3]]) { const [x, y] = await scr(q); await cp.mouse.move(x - 3, y); await cp.mouse.click(x, y); await cp.waitForTimeout(120); }
+    await cp.keyboard.press("Escape"); await cp.keyboard.press("Escape"); await cp.waitForTimeout(150);
+    const onLine = await scr([65, -15, 3]);
+    await cp.mouse.move(onLine[0] - 3, onLine[1]); await cp.mouse.click(onLine[0], onLine[1], { button: "right" }); await cp.waitForTimeout(200);
+    await cp.locator("#mc-menu button").filter({ hasText: "Select chain" }).click(); await cp.waitForTimeout(200);
+    const chained = await cp.evaluate(() => { const e = window.__sv.modeller.mode.editor; return [...e.selection].map(id => e.sk.ents.find(x => x.id === id)?.t); });
+    check(chained.join() === "line,line,line", `select chain: the right-click menu takes the 3 joined lines (${JSON.stringify(chained)})`);
     check(ownFace.labels.length === 1 && ownFace.listed === 1 && /picked/.test(ownFace.says) && ownFace.curves > 0 && ownFace.ctx === 0 && ownFace.tool === "select" && ownFace.after === 0
       && lugFace.labels.join() === "Face of Lug" && lugFace.curves > 0 && lugFace.ctx === lugFace.curves && lugFace.after === 0,
       `sketch in context: a face picked with Select is copied by Convert entities at once, this part's or another's, as one undo step (${JSON.stringify({ ownFace, lugFace })})`);
@@ -25025,6 +25075,38 @@ return res.maxDisplacement;`);
       `insert open documents: an open STEP file and an open assembly go in, an empty part is off with the reason (${JSON.stringify({ offered, first, sub, errs })})`);
     await ctx.close();
   }
+  // ---------- features of the parts in an assembly's tree: listed, edited from there and back, suppressed, a failed one marked ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    const errs = [];
+    dp.on("pageerror", e => errs.push(e.message));
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    await dp.setInputFiles("#file-input", resolve("tests/fixtures/ai/part-rows.mcadasm"));
+    await dp.waitForFunction(() => window.__sv.viewer.parts.length === 6, null, { timeout: 90000 });
+    const idle = async () => { await dp.waitForTimeout(200); await dp.evaluate(() => window.__sv.asm.idle); await dp.waitForTimeout(200); };
+    const inTab = c => dp.waitForFunction(c => document.querySelector("#app").classList.contains(c), c, { timeout: 60000 });
+    const high = () => dp.evaluate(() => window.__sv.viewer.parts.filter(p => Math.abs(p.data.bboxMax[2] - p.data.bboxMin[2] - 25) < 1e-6).length);
+    await idle();
+    await dp.click('#asm-tree .ft-comp >> nth=0 >> [data-a="twist"]');
+    const rows = await dp.$$eval("#asm-tree .ft-feat .ft-name", e => e.map(x => x.textContent));
+    const mark = await dp.getAttribute("#asm-tree .ft-comp >> nth=1 >> .ft-err", "title");
+    await dp.dblclick('#asm-tree .ft-feat:has-text("Extrude1")');
+    await dp.waitForSelector('#mc-pm input[data-num="depth"]', { timeout: 60000 });
+    await dp.fill('#mc-pm input[data-num="depth"]', "25"); await dp.keyboard.press("Tab");
+    await dp.waitForTimeout(300); await dp.waitForFunction(() => document.querySelector("#mc-busy").hidden, null, { timeout: 60000 });
+    await dp.click("#mc-pm .pm-ok");
+    await inTab("asm"); await idle();
+    const after = await high(), ghosts = await dp.evaluate(() => { let n = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.ctx) n++; }); return n; });
+    await dp.click('#asm-tree .ft-feat:has-text("Cut1")');
+    await dp.click("#asm-cbar button >> nth=2"); await idle();
+    const sup = await dp.evaluate(() => Object.values(window.__sv.asm.doc.parts).flatMap(p => p.doc.features).filter(f => f.suppressed).map(f => f.name));
+    await dp.keyboard.press("Control+z"); await dp.keyboard.press("Control+z"); await idle();
+    check(rows.join() === "Extrude1,Sketch1,Cut1,Sketch2,Half" && /^Fillet1: /.test(mark ?? "") && after === 3 && !ghosts && sup.includes("Cut1") && (await high()) === 0 && !errs.length,
+      `part features in an assembly: listed under the part, edited from there and back, suppressed, undone, a failed one marked (${JSON.stringify({ rows, mark, after, ghosts, sup, errs })})`);
+    await ctx.close();
+  }
   // ---------- planes of an assembly: made from a face, followed by a mate, mirrored about, kept in the file ----------
   if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -25083,6 +25165,39 @@ return res.maxDisplacement;`);
     const pp = await dp.evaluate(() => { const l = window.__sv.model.last(), fs = window.__sv.model.store.doc.features; return { modes: fs.map(f => f.mode), n: l.frames[fs[0].id].n, bad: l.statuses.filter(s => !s.ok).length, off: fs.slice(1).map(f => f.offset.v) }; });
     check(pp.modes.join() === "refs,offset,offset,offset" && Math.abs(Math.abs(pp.n[0]) - Math.SQRT1_2) < 1e-9 && pp.off.join() === "5,10,15" && !pp.bad && !errs.length,
       `part planes: midway between two planes, and three planes at equal steps (${JSON.stringify({ pp, errs })})`);
+    await ctx.close();
+  }
+  // ---------- number fields 1.1054: arrows, wheel, previews, threads that go along with a pattern ----------
+  if (inShard(6)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const np = await ctx.newPage(), errs = [];
+    np.on("pageerror", e => errs.push(e.message));
+    await np.goto(`${origin}/index.html?debug&lang=en`);
+    await np.setInputFiles("#file-input", resolve("tests/fixtures/patterns/tapped-disc.mcadprt"));
+    await np.waitForFunction(() => window.__sv?.model?.last()?.props, null, { timeout: 90000 });
+    const quiet = async () => { await np.waitForTimeout(300); await np.waitForFunction(() => document.querySelector("#mc-busy").hidden, null, { timeout: 90000 }); await np.waitForTimeout(150); };
+    await quiet();
+    await treeClick(np, '#mc-tree .ft-row[data-id="h1"]');
+    await runCmd(np, "Circular pattern"); await quiet();
+    // The disc's side, seen from the front, is the axis.
+    const at = await np.evaluate(() => { const v = window.__sv.viewer, q = new (v.camera.position.constructor)(42.4, -42.4, 15).project(v.camera), r = v.renderer.domElement.getBoundingClientRect(); return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height]; });
+    await np.mouse.move(at[0] - 3, at[1]); await np.mouse.move(...at); await np.mouse.click(...at); await quiet();
+    const F = k => `#mc-pm input[data-num="${k}"], #mc-pm input[data-int="${k}"]`;
+    await np.fill(F("angle"), "40"); await np.keyboard.press("Tab"); await quiet();
+    await np.selectOption('#mc-pm [data-k="livePreview"]', "full"); await quiet();
+    const press = async (k, up) => { const b = await np.locator(F(k)).boundingBox(); await np.mouse.click(b.x + b.width - 8, b.y + b.height * (up ? 0.25 : 0.75)); await np.waitForTimeout(400); await quiet(); };
+    await press("count", false); await press("angle", true);
+    await np.focus(F("angle")); await np.keyboard.press("ArrowUp"); await np.waitForTimeout(300); await quiet();
+    const scene = () => np.evaluate(() => { const o = { threads: 0, copies: 0, axis: 0 }; window.__sv.viewer.scene.traverse(x => { if (x.userData.threadShade) o.threads++; if (x.userData.quickCopies) o.copies = x.userData.quickCopies; if (x.userData.axisPick) o.axis++; }); const d = window.__sv.model.mode().draft; return { ...o, axisRef: d.axis?.face?.name, count: d.count, angle: Math.round(d.angle.v * 180 / Math.PI * 1e6) / 1e6, v: window.__sv.model.last().props.volume }; });
+    const full = await scene();
+    check(full.axisRef === "f1:side:k" && full.axis === 1 && full.count === 3 && full.angle === 50 && full.threads === 12, `number fields: arrows and keys step a circular pattern about a clicked round face, each copy with its thread (${JSON.stringify(full)})`);
+    await np.selectOption('#mc-pm [data-k="livePreview"]', "quick"); await quiet();
+    const quick = await scene();
+    await np.selectOption('#mc-pm [data-k="livePreview"]', "off"); await quiet();
+    const off = await scene();
+    await np.click("#mc-pm .pm-ok"); await np.waitForFunction(() => window.__sv.model.mode().kind === "none", null, { timeout: 90000 }); await quiet();
+    const done = await np.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, bad: l.statuses.filter(s => !s.ok).length, n: window.__sv.model.store.doc.features.length }; });
+    check(quick.copies === 2 && quick.v > full.v && !off.copies && Math.abs(done.v - full.v) < 1e-6 && done.n === 7 && !done.bad && !errs.length, `command preview: outlines, off, and ✓ builds the same part as the full preview (${JSON.stringify({ quick, off: off.v, done, errs })})`);
     await ctx.close();
   }
 } catch (err) {
