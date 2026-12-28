@@ -196,7 +196,7 @@ export function createApp({ config, store, devices, access, log = () => {}, now 
       if (m === "PUT" && q.get("copy")) return send(res, 200, await store.copy(a, file, q.get("copy")));
       if (m === "PUT") {
         if (Number(req.headers["content-length"] ?? 0) > PIECE) throw new Refused(413, "size");
-        return send(res, 200, await store.put(a, { path: file, size: Number(q.get("size") ?? NaN), sha: q.get("sha"), at: Number(q.get("at") ?? 0), upload: q.get("upload") ?? undefined }, req));
+        return send(res, 200, await store.put(a, { path: file, size: Number(q.get("size") ?? NaN), sha: q.get("sha"), at: Number(q.get("at") ?? 0), upload: q.get("upload") ?? undefined, guard: q.has("since") ? { since: q.get("since"), like: q.get("like") ?? "" } : undefined }, req));
       }
       if (m === "DELETE") return send(res, 200, await store.delete(a, file));
     }

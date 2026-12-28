@@ -255,6 +255,7 @@ function slowDir(d: import("../../src/pdm/vault").VDir, hold: (name: string) => 
     async dir(n, create) { const c = await d.dir(n, create); return c ? slowDir(c, hold) : null; },
     read: n => d.read(n), list: () => d.list(), remove: n => d.remove(n),
     async write(n, data) { const w = hold(n); if (w) await w; return d.write(n, data); },
+    ...(d.claim ? { claim: async (n: string, data: string, mark: string, like: string) => { const w = hold(n); if (w) await w; return d.claim!(n, data, mark, like); } } : {}),
   };
 }
 
