@@ -2485,7 +2485,19 @@ try {
     // Offset the rectangle 5 mm inwards: a closed chain of four parallel lines.
     await tool("offset");
     await mp.evaluate(() => { window.__sv.model.editor().offsetDist = 5; });
-    await click([30, 10.4]);
+    // Offset since 1.1057: a click beside a line (14 px off) picks its chain and makes nothing yet, the preview goes to
+    // the cursor's side wherever it is, and a click there makes the copy.
+    const before20 = (await lines()).length;
+    const [ox, oy] = await toPage([30, 10]);
+    await mp.mouse.move(ox, oy - 14); await mp.waitForTimeout(40);
+    const lit = await mp.evaluate(() => window.__sv.model.editor().offsetting.over.size);
+    await mp.mouse.down(); await mp.mouse.up(); await mp.waitForTimeout(80);
+    const pk = { lit, n: (await lines()).length - before20, rows: await mp.evaluate(() => document.querySelectorAll("#mc-pm [data-off]").length) };
+    const [qx, qy] = await toPage([30, 20]);
+    await mp.mouse.move(qx, qy); await mp.waitForTimeout(40);
+    pk.pv = await mp.evaluate(() => { const p = window.__sv.model.editor().offsetPreview.flat(); return [Math.min(...p.map(q => q[0])), Math.max(...p.map(q => q[0]))].map(v => Math.round(v * 100) / 100).join(" "); });
+    check(pk.lit === 4 && pk.n === 0 && pk.rows === 1 && pk.pv === "15 45", `offset: a click 14 px beside a line picks its whole chain, and the preview stays at the cursor's side (${JSON.stringify(pk)})`);
+    await click([30, 20]);
     const off = await lines();
     check(["15 15 45 15", "45 15 45 25", "45 25 15 25", "15 25 15 15"].every(l => off.includes(l)), `model 1.20: Offset entities insets the rectangle's chain by 5 mm (${off.slice(-4).join(", ")})`);
     // Extend the vertical line up to the horizontal one; split the top edge; chamfer a corner.
@@ -2513,7 +2525,7 @@ try {
     await mp.waitForSelector('#mc-pm [data-a="ocap"]');
     const capOpts = await mp.evaluate(() => [...document.querySelectorAll('#mc-pm [data-a="ocap"] option')].map(o => o.value).join("|"));
     await mp.evaluate(() => { window.__sv.model.editor().offsetDist = 3; });
-    await click([62, 41]);
+    await click([62, 41]); await click([62, 48]);
     const ob = await mp.evaluate(() => {
       const sk = window.__sv.model.editor().sk, P = id => sk.ents.find(e => e.id === id);
       const offs = sk.rels.filter(r => r.t === "offset"), lead = offs.find(r => !r.of && r.e[0] === "hz");

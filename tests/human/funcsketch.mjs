@@ -215,7 +215,7 @@ await scenarios(pg, [
     const rect = of(b, "line"), ys = rect.flatMap(l => [l.P.a[1], l.P.b[1]]), xs = rect.flatMap(l => [l.P.a[0], l.P.b[0]]);
     await tool("offset");
     const box = await panelVal('input[data-a="od"]', 5);
-    await clickAt(pg, await P(0, Math.max(...ys) + 0.6)); await pg.keyboard.press("Escape");
+    await clickAt(pg, await P(0, Math.max(...ys) + 0.6)); await clickAt(pg, await P(0, Math.max(...ys) + 8)); await pg.keyboard.press("Escape");
     const s = await sk(), n = added(b, s).filter(e => e.t === "line");
     const nx = n.flatMap(l => [l.P.a[0], l.P.b[0]]), ny = n.flatMap(l => [l.P.a[1], l.P.b[1]]);
     const out = n.length >= 4 && near(Math.max(...nx), Math.max(...xs) + 5, 1e-6) && near(Math.min(...nx), Math.min(...xs) - 5, 1e-6) && near(Math.max(...ny), Math.max(...ys) + 5, 1e-6) && near(Math.min(...ny), Math.min(...ys) - 5, 1e-6);
