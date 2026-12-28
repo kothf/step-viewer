@@ -214,4 +214,17 @@ await cell("MC-15", async () => {
   const stay = s.status; await pg.keyboard.press("Escape"); await pg.waitForTimeout(200); s = await S(); const img = await snap(pg, "added");
   check("MC-15", s.mates.length === 1 && near(s.mates[0].value, 12) && !a1.length && !a2.length, "Enter in the value adds the mate; no serious axe finding with an empty, a filled and a refused panel", { stay, a1, a2 }, img);
 });
+// ---- MC-16 two faces first, then Mate: a click and a Ctrl+click, and both with Ctrl
+await cell("MC-16", async () => {
+  const ctrl = async (i, test) => { await clickAt(pg, await spot(i, test), { modifiers: ["Control"] }); await pg.waitForTimeout(300); };
+  await pick(PIN, CYL); await ctrl(PLATE, CYL); await start(); await pg.waitForTimeout(300);
+  let s = await S(); const img = await snap(pg, "faces-first"), d1 = s.draft, bar = await pg.isVisible("#asm-matebar");
+  await ok(); s = await S(); const o = s.comps.Pin.o, n = s.mates.length;
+  await fresh();
+  await pg.keyboard.press("Escape"); await ctrl(PIN, TOP); await ctrl(PLATE, SIDE_Y); await start(); await pg.waitForTimeout(300);
+  s = await S(); const img2 = await snap(pg, "ctrl-faces-first"), boxes = await pg.$$eval("#asm-pm .pm-box", b => b.slice(0, 2).map(x => x.textContent));
+  check("MC-16", d1.type === "concentric" && d1.a && d1.b && bar && n === 1 && near(o[0], 25) && near(o[1], 0) && s.draft.a && s.draft.b && /Pin/.test(boxes[0]) && /Plate/.test(boxes[1]), "two faces picked before Mate are its selections, previewed at once; ✓ adds the mate", { d1, bar, n, o, boxes }, img2 ?? img);
+  await fresh(); await pick(PIN, TOP); await start(); s = await S();
+  check("MC-16-one", !s.draft.a, "one face clicked before is no selection yet", s.draft);
+});
 await finish(browser, pg);

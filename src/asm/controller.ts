@@ -149,6 +149,8 @@ export interface AsmHost {
   measureTool?(): string;
   /** A panel that picks in the view opened (true) or closed: the host clears a measurement and says what to pick. */
   picking?(on: boolean): void;
+  /** What Smart measure has picked now (up to two), as indices into the shown parts, with where it was clicked. */
+  measured?(): SeenPick[];
   appVersion: string;
 }
 
@@ -186,6 +188,8 @@ function mateFits(ga: Geo, gb: Geo): Set<MateType> {
   const swap = ga.k === "axis" && gb.k === "plane" ? (["width", "slot"] as const) : [];
   return new Set([...typesFor(ga, gb), ...advFits(ga.k, gb.k), ...mechFits(ga, gb), ...swap]);
 }
+/** A face or an edge someone clicked in the view, before any command was started. */
+interface SeenPick { idx: number; face?: number; edge?: number; point: V3 }
 /** The mate being made or edited in the Mate panel. */
 interface MateDraft { edit?: string; a?: MateRef; b?: MateRef; c?: MateRef; d?: MateRef; type?: MateType; align?: "aligned" | "anti"; alignSet?: boolean; typeSet?: boolean; value?: number; flip?: boolean; min?: number; max?: number; ratio?: number; pathMode?: "dist" | "pct"; follow?: boolean; lockRot?: boolean; problem?: string; added?: string; same?: string;
   /** How the two references lie in the preview, for a mate whose alignment nobody has set. */
@@ -3431,8 +3435,18 @@ export class AsmController {
   /** Mate (FR-MATE-003/006): pick two faces, the likely mate type is chosen and previewed. */
   startMate(edit?: Mate) {
     if (!this.doc) return;
+    const pair = edit ? null : this.pickedPair();
     this.closeTools();
     this.mating = edit ? { edit: edit.id, a: { ...edit.a }, b: { ...edit.b }, ...(edit.c ? { c: { ...edit.c } } : {}), ...(edit.d ? { d: { ...edit.d } } : {}), type: edit.type, align: this.wayOf(edit), value: edit.value, flip: edit.flip, min: edit.min, max: edit.max, ratio: edit.ratio, pathMode: edit.pathMode, lockRot: edit.lockRot, typeSet: true } : {};
+    if (pair) {
+      [this.mating.a, this.mating.b] = pair.refs.map(r => ({ ...r }));
+      // Their colours show the two faces now; the whole components need not be lit as well.
+      this.clearPicked();
+      const v = this.host.viewer, q = new THREE.Vector3(...pair.point).project(v.camera), r = v.renderer.domElement.getBoundingClientRect();
+      this.mateAt = [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height];
+      this.matePicked();
+    }
+    this.ctrlFaces = [];
     this.renderAll();
     this.drawPicks();
     this.previewMate();
@@ -4094,6 +4108,8 @@ export class AsmController {
       if (performance.now() - t0 > 1200 || names.length > 3) break;
       if (this.solveDoc({ ...doc, mates: doc.mates!.filter(x => x !== m) }, [mate], undefined, false).ok) names.push(m.name);
     }
+    // None alone: they stand in its way together.
+    if (!names.length && others.length > 1 && others.length <= 4 && this.solveDoc({ ...doc, mates: doc.mates!.filter(x => !others.includes(x)) }, [mate], undefined, false).ok) names.push(...others.map(m => m.name));
     if (names.length) return t("This mate does not fit together with {names}. Change its value or alignment, or edit or suppress {names}.", { names: names.join(", ") });
     return t(MATE_FAILS);
   }
@@ -5155,6 +5171,43 @@ export class AsmController {
   }
 
   /** Ctrl+click: adds the component to the selection, or takes it out. */
+  /** Faces of the components Ctrl+clicked in the view, one per component: Mate starts with them. */
+  private ctrlFaces: { top: string; ref: MateRef; point: V3 }[] = [];
+  /** The face of the last plain click on a component: with that component selected, the first of the Ctrl+clicked ones. */
+  private lastFace: { top: string; ref: MateRef; point: V3 } | null = null;
+  private faceSeen(x: number, y: number): { top: string; ref: MateRef; point: V3 } | null {
+    const hit = this.host.partAt(x, y), eh = hit ? this.host.edgeAt?.(x, y) : null;
+    const ref = hit && this.refOfPick({ idx: hit.idx, face: hit.face, ...(eh && eh.idx === hit.idx && eh.end === undefined ? { edge: eh.edge } : {}), point: hit.point });
+    return hit && ref ? { top: topOf(ref.comp), ref, point: hit.point } : null;
+  }
+  private noteFace(x: number, y: number, id: string) {
+    const sel = this.selection();
+    if (sel.length === 1 && !this.ctrlFaces.some(q => q.top === sel[0])) this.ctrlFaces = this.lastFace?.top === sel[0] ? [this.lastFace] : [];
+    this.ctrlFaces = this.ctrlFaces.filter(q => q.top !== id && sel.includes(q.top));
+    const f = sel.includes(id) ? null : this.faceSeen(x, y);
+    if (f) this.ctrlFaces.push(f);
+  }
+
+  /** The mate reference of a clicked face or edge, or null when the solver has no use for it. */
+  private refOfPick(p: SeenPick): MateRef | null {
+    const id = this.shownIds[p.idx], c = id ? this.anyComp(id) : null;
+    if (!c) return null;
+    const edge = p.edge !== undefined && p.edge >= 0 ? this.edgeRefName({ idx: p.idx, edge: p.edge }) : null;
+    const face = edge ?? (p.face !== undefined && p.face >= 0 ? this.faceNames[p.idx]?.[p.face] : undefined);
+    return face && this.geo.get(c.part)?.get(face) ? { comp: id, face } : null;
+  }
+
+  /**
+   * Two faces or edges on two components picked before Mate (measured one after the other, or Ctrl+clicked): the mate
+   * starts with them, as in other CAD apps. One alone is left out: it may only have been a look at that component.
+   */
+  private pickedPair(): { refs: [MateRef, MateRef]; point: V3 } | null {
+    const sel = this.selection(), byCtrl = sel.length === 2 && this.ctrlFaces.length === 2 && this.ctrlFaces.every(q => sel.includes(q.top));
+    const list = byCtrl ? this.ctrlFaces : sel.length > 1 ? [] : (this.host.measured?.() ?? []).flatMap(p => { const ref = this.refOfPick(p); return ref ? [{ ref, point: p.point }] : []; });
+    if (list.length !== 2 || this.refHome(list[0].ref) === this.refHome(list[1].ref)) return null;
+    return { refs: [list[0].ref, list[1].ref], point: list[1].point };
+  }
+
   private togglePick(id: string) {
     const cur = this.selection();
     this.setPicked(cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]);
@@ -5199,7 +5252,7 @@ export class AsmController {
       const was = ghost;
       if (ghost) { v.scene.remove(ghost); (ghost.children[0] as THREE.Mesh | undefined)?.material && ((ghost.children[0] as THREE.Mesh).material as THREE.Material).dispose(); ghost = null; v.invalidate(); }
       if (!drop || !this.doc) return;
-      if (!was) { this.togglePick(id); return; }
+      if (!was) { this.noteFace(x0, y0, id); this.togglePick(id); return; }
       const comps = ids.map(x => this.comp(x)!).filter(Boolean);
       this.addCopies({ comps: JSON.parse(JSON.stringify(comps)) as Component[], parts: {} }, [d.x, d.y, d.z]);
     };
@@ -6029,7 +6082,7 @@ export class AsmController {
     window.addEventListener("pointerup", e => {
       const d = ldown;
       ldown = null;
-      if (d && e.button === 0 && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) setTimeout(() => this.showCompBar(d.id, d), 0);
+      if (d && e.button === 0 && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) { this.lastFace = this.picking ? null : this.faceSeen(e.clientX, e.clientY); setTimeout(() => this.showCompBar(d.id, d), 0); }
     }, true);
     vp.addEventListener("pointerdown", e => { rdown = e.button === 2 && e.target === canvas() ? { x: e.clientX, y: e.clientY } : null; }, true);
     canvas().addEventListener("contextmenu", e => { if (!isLongPress(e) || !this.doc || this.moving) return; if (this.picking) { this.mateDown = null; this.pickMenu(e.clientX, e.clientY); } else this.viewMenu(e.clientX, e.clientY); });

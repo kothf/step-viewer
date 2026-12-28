@@ -9333,7 +9333,7 @@ try {
     const re = await mp.evaluate(async () => { const b = await window.__sv.asm.bytes(); await window.__sv.asm.openFile({ name: "m.mcadasm", data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }); return window.__sv.asm.doc.mates?.map(m => m.type).join(); });
     check(pick.a && pick.b && pick.a !== pick.b && pick.type === "concentric" && pick.title === "Mate" && pick.boxes.every(t => /: Cylindrical face$/.test(t)) && pick.moved && pick.picks === 2
       && m2.n === 2 && m2.types === "concentric,coincident" && m2.dof === 1 && Math.abs(m2.at[0] - 5) < 1e-3 && Math.abs(m2.at[1]) < 1e-3 && Math.abs(m2.at[2] - 10) < 1e-3 && m2.mark === "(-) pin<1>" && m2.rows === 2 && /^2 components · Under defined, 1 DOF( · pin<1>: 1 DOF)?$/.test(m2.status) && m2.panel
-      && conflict.n === 2 && /over-defined/.test(conflict.problem) && conflict.err === "pm-err"
+      && conflict.n === 2 && /does not fit together with Coincident1/.test(conflict.problem) && conflict.err === "pm-err"
       && Math.abs(drag[0] - 5) < 1e-3 && Math.abs(drag[1]) < 1e-3 && Math.abs(drag[2] - 10) < 1e-3 && after.n === 1 && after.dof === 2 && re === "concentric",
       `asm 1.62: mates picked in the view, previewed, DOF, conflict refused, constrained drag, delete (FR-MATE-003/008, AT-P4-1/3) (${JSON.stringify({ pick, m2, conflict, drag, after, re })})`);
     await ctx.close();
@@ -9614,11 +9614,11 @@ try {
     await mp.evaluate(ids => window.__sv.asm.change(d => { d.mates = [{ id: "m1", name: "Coincident1", type: "coincident", align: "anti", a: { comp: ids.top, face: "x:end" }, b: { comp: `${ids.sub}/${ids.kid}`, face: "x:start" } }]; }), ids);
     await mp.waitForFunction(id => { const a = window.__sv.asm, i = a.shownIds.indexOf(id); return !a.building && i >= 0 && Math.abs(window.__sv.viewer.parts[i].data.bboxMin[2] - 10) < 1e-3; }, `${ids.sub}/${ids.kid}`, { timeout: 120000 });
     const flex = { z: await zOf(), mark: await mp.evaluate(() => document.querySelector("#asm-tree .ft-flexible .ft-flex")?.textContent ?? null), ok: await mp.evaluate(() => !!window.__sv.asm.solved?.ok) };
-    // Rigid again: the box goes back where A has it, and the mate cannot reach it.
+    // Rigid again: the box goes back where A has it; A is fixed, so the mate on a part inside it cannot hold.
     await mp.evaluate(ids => window.__sv.asm.setFlexible(ids.sub, false), ids);
     await mp.waitForFunction(id => { const a = window.__sv.asm, i = a.shownIds.indexOf(id); return !a.building && i >= 0 && Math.abs(window.__sv.viewer.parts[i].data.bboxMin[2]) < 1e-3; }, `${ids.sub}/${ids.kid}`, { timeout: 120000 });
-    const rigid = { z: await zOf(), missing: await mp.evaluate(() => window.__sv.asm.solved?.missing ?? []) };
-    check(flex.z === 10 && flex.mark === "flexible" && flex.ok && rigid.z === 0 && rigid.missing.includes("m1"),
+    const rigid = { z: await zOf(), bad: await mp.evaluate(() => window.__sv.asm.solved?.bad ?? []) };
+    check(flex.z === 10 && flex.mark === "flexible" && flex.ok && rigid.z === 0 && rigid.bad.includes("m1"),
       `asm 1.74: flexible sub-assembly solves its parts with the parent's mates; rigid puts them back (FR-ASM-006) (${JSON.stringify({ flex, rigid })})`);
     // Linked component: link the top box to box.mcadprt, change the file to a 20 mm tall box and update links from the folder.
     await mp.evaluate(ids => window.__sv.asm.change(d => { delete d.mates; }), ids);

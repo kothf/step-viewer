@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Mates: pick a face inside a rigid sub-assembly and the whole sub-assembly moves to it. Before, it had to be made flexible first.
 - Mates: pick a face on a pattern's or mirror's copy. The mated part follows the copy when the pattern moves.
+- Mates: faces first. Click a face, Ctrl+click a face of another component, then press Mate: it starts with those two and previews the mate.
 - Mates: Concentric has Aligned / Anti-aligned, and Tangent has its side: in front of or behind a flat face, outside or inside a larger bore.
 - Mates: Angle between an axis and a flat face; Symmetric for two points.
 - Mates: the type can be chosen before the faces, and Slot and Width take the pin or tab first as well.
