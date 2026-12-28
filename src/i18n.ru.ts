@@ -9946,5 +9946,6 @@ export const RU: Record<string, string> = {
   "A cloud vault with this name exists already.": "Облачное хранилище с таким именем уже есть.",
   "The cloud vault cannot store a file with this name: {path}": "Облачное хранилище не может сохранить файл с таким именем: {path}",
   "A vault name cannot contain \\ / : * ? \" < > | or start with a dot.": "Имя хранилища не может содержать \\ / : * ? \" < > | и начинаться с точки.",
+  "Taken from the file name. Save as gives it another one.": "Берётся из имени файла. Команда «Сохранить как» задаёт другое.",
   "Too many tries in a short time. Wait a minute and try again.": "Слишком много попыток за короткое время. Подождите минуту и повторите.",
 };

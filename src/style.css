@@ -1053,6 +1053,8 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 /* A selection box alone in its row (its group names it) takes the whole row. */
 .pm-field.pm-wide { display: block; }
 .pm-field.pm-wide :is(.pm-boxw, .pm-box) { width: 100%; }
+/* a value shown, not typed: no box round it */
+.pm-field input[data-v=partname] { background: transparent; border-color: transparent; padding-left: 0; }
 .pm-planes, .pm-rels { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
 .pm-bare { margin: 12px 0 4px; }
 .pm-sec { margin: 10px 0 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--line); }

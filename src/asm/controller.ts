@@ -677,7 +677,7 @@ export class AsmController {
     const shown = placedPreview(comps, kept);
     if (!shown.length) return;
     this.shownIds = shown.map(p => p.id);
-    const tree: TreeNode = { name: this.doc.name, parts: [], children: shown.map((p, i) => ({ name: p.data.name, parts: [i], children: [] })) };
+    const tree: TreeNode = { name: this.fileStem(), parts: [], children: shown.map((p, i) => ({ name: p.data.name, parts: [i], children: [] })) };
     this.host.show(shown.map(p => p.data), tree, true);
     this.first = false;
     this.previewShown = true;
@@ -928,8 +928,17 @@ export class AsmController {
     this.host.selectLeftTab("tree");
   }
 
-  /** The assembly's file name without its extension (its document name before the first save): downloads are named after it. */
+  /**
+   * The assembly's file name without its extension (its document name before the first save): what the tree, the
+   * window title and downloads call it, so they never differ from the document tab.
+   */
   fileStem() { return this.fileName ? this.fileName.replace(/\.[^.]+$/, "") : this.doc?.name || "Assembly"; }
+
+  /** The assembly takes the name of the file it is saved as, as a part does: no undo step of its own. */
+  private takeName(file: string) {
+    const base = file.replace(/\.[^.]+$/, "");
+    if (base && this.doc) this.doc.name = base;
+  }
 
   private label() { return `${this.fileName || `${this.doc!.name}${ASM_EXT}`}${this.vault ? ` · ${this.vault.label}` : ""}${this.dirty ? " •" : ""}`; }
 
@@ -939,7 +948,7 @@ export class AsmController {
   /** Assembly properties (title block fields and custom properties for drawings), one undo step. */
   async editProps() {
     if (!this.doc) return;
-    const p = await askAsmProps(this.doc.name, this.doc.props);
+    const p = await askAsmProps(this.fileStem(), this.doc.props);
     if (!p || JSON.stringify(p) === JSON.stringify(this.doc.props ?? {})) return;
     this.change(d => { if (Object.keys(p).length) d.props = p; else delete d.props; });
   }
@@ -1046,7 +1055,7 @@ export class AsmController {
             if (same && comps.every(c => kept.has(c.part))) {
               const shown = placedPreview(comps, kept);
               this.shownIds = shown.map(p => p.id);
-              const tree: TreeNode = { name: doc.name, parts: [], children: shown.map((p, i) => ({ name: p.data.name, parts: [i], children: [] })) };
+              const tree: TreeNode = { name: this.fileStem(), parts: [], children: shown.map((p, i) => ({ name: p.data.name, parts: [i], children: [] })) };
               this.host.show(shown.map(p => p.data), tree, this.first && shown.length > 0);
               if (shown.length) this.first = false;
               this.previewShown = true;
@@ -1067,7 +1076,7 @@ export class AsmController {
           this.props = r.props;
           this.shownIds = r.parts.map(p => p.id);
           this.learn(ex.doc, r.parts);
-          const tree: TreeNode = { name: doc.name, parts: [], children: r.parts.map((p, i) => ({ name: p.data.name, parts: [i], children: [] })) };
+          const tree: TreeNode = { name: this.fileStem(), parts: [], children: r.parts.map((p, i) => ({ name: p.data.name, parts: [i], children: [] })) };
           this.host.show(r.parts.map(p => p.data), tree, this.first && r.parts.length > 0);
           if (r.parts.length) this.first = false;
           this.previewShown = false;
@@ -1401,7 +1410,7 @@ export class AsmController {
   private bomCsv() {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([this.bomCsvText()], { type: "text/csv" }));
-    a.download = `${this.doc?.name ?? "assembly"}-bom.csv`;
+    a.download = `${this.fileStem()}-bom.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
@@ -1414,7 +1423,7 @@ export class AsmController {
       const bytes = await this.kernel.assemblyStep(this.expand(this.doc).doc);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "model/step" }));
-      a.download = `${this.doc.name}.step`;
+      a.download = `${this.fileStem()}.step`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       toast(t("Saved as STEP"), "success");
@@ -5039,7 +5048,7 @@ export class AsmController {
         const id = parts.slice(0, k).join("/"), c = this.anyComp(id) ?? src.components.find(x => x.id === id);
         if (c) list.push({ id, icon: k === parts.length && !src.parts[c.part]?.asm ? icon("part") : icon("subasm"), label: c.name });
       }
-      list.push({ id: "asm", icon: icon("assembly"), label: this.doc.name });
+      list.push({ id: "asm", icon: icon("assembly"), label: this.fileStem() });
     }
     let el = document.getElementById("asm-crumbs");
     if (list.length < 3) { el?.remove(); this.crumbAt = null; return; }
@@ -5902,6 +5911,7 @@ export class AsmController {
     if (await folderAccess(folder, true) !== "granted") { toast(t("MöbiusCAD may not use that folder."), true); return false; }
     if (as && this.vault) this.setVault(null);
     if (folder !== this.folder) this.refBase = new Map();
+    this.takeName(name);
     const doc = this.doc, app = `MöbiusCAD ${this.host.appVersion}`, dir = fsaDir(folder);
     $("#asm-busy").hidden = false;
     this.refsBusy = true;
@@ -5990,6 +6000,7 @@ export class AsmController {
           if (c === "as") { await this.save(true); return; }
           if (!c) return;
         }
+        this.takeName(this.handle.name);
         bytes = await pack();
         await writeHandle(this.handle, new Blob([bytes as BlobPart], { type: "application/zip" }));
         this.fileName = this.handle.name;
@@ -5997,6 +6008,7 @@ export class AsmController {
         // No save dialog in this browser: ask for the name on the first save and on Save as (exam #9).
         const file = this.fileName && !as ? this.fileName : await askFileName(suggested, ASM_EXT);
         if (!file) return;
+        this.takeName(file);
         bytes = await pack();
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/zip" }));
@@ -6345,7 +6357,7 @@ export class AsmController {
     this.renderTree();
     this.renderPanel();
     this.host.setDoc(this.label());
-    document.title = `${this.doc.name} · MöbiusCAD`;
+    document.title = `${this.fileStem()} · MöbiusCAD`;
     this.simHook?.changed();
   }
 
@@ -6654,7 +6666,7 @@ export class AsmController {
     const row = (id: string, icon: string, label: string, cls = "", extra = "", pre = "") =>
       `<div class="ft-row${cls}${isSel(id) ? " sel" : ""}" role="treeitem" aria-selected="${isSel(id)}" tabindex="${top === id ? 0 : -1}" data-id="${esc(id)}">${pre}<span class="ft-ico" aria-hidden="true">${icon}</span><span class="ft-name" translate="no">${esc(label)}</span>${extra}</div>`;
     const lt = t("Lightweight: shown from the saved display meshes. Parts are built when a command needs them.");
-    let html = row("asm", icon("assembly"), this.doc.name, " ft-root", this.light ? `<span class="ft-flex muted" data-v="light" title="${esc(lt)}">${esc(t("lightweight"))}</span>` : "");
+    let html = row("asm", icon("assembly"), this.fileStem(), " ft-root", this.light ? `<span class="ft-flex muted" data-v="light" title="${esc(lt)}">${esc(t("lightweight"))}</span>` : "");
     // The assembly's own planes above its components, as in other CAD apps (FR-ASM-044); a hidden one is greyed.
     const eye = (id: string) => { const off = this.planeHidden(id), l = off ? t("Show") : t("Hide"); return `<button class="icon${off ? " off" : ""}" tabindex="-1" data-a="peye" title="${esc(l)}" aria-label="${esc(l)}">${icon(off ? "hide" : "show", 16)}</button>`; };
     const pls = this.planes.placed();
