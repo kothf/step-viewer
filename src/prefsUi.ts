@@ -6,7 +6,7 @@ import { icon, type IconName } from "./icons";
 import { assistantPage, bindAssistant } from "./ai/settingsPage";
 import { t } from "./i18n";
 import { trapFocus } from "./ui";
-import { AUTOSAVE_CHOICES, CACHE_CHOICES, DEFAULT_PREFS, DRW_ARROWS, DRW_LINES, DRW_SIZES, DRW_TEXT, MAX_WORKERS, PICK_RADIUS, RESTART_KEYS, threadsFor, loadPrefs, setPrefs, settingMatches, type PrefKey, type Prefs } from "./prefs";
+import { ANG_STEPS, AUTOSAVE_CHOICES, CACHE_CHOICES, COUNT_STEPS, DEFAULT_PREFS, DRW_ARROWS, DRW_LINES, DRW_SIZES, DRW_TEXT, LEN_STEPS, MAX_WORKERS, PICK_RADIUS, RESTART_KEYS, threadsFor, loadPrefs, setPrefs, settingMatches, type PrefKey, type Prefs } from "./prefs";
 import { SNAP_KINDS, parseSnaps } from "./sketch/snaps";
 import { RESERVED, assign, comboOf, loadShortcuts, saveShortcuts, type Shortcuts } from "./shortcuts";
 import { MINE, MINE_NAME, userLibraries, type MatRef } from "./tools/materials";
@@ -106,6 +106,12 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
   const sel = (attr: string, opts: string) => (id: string) => `<select id="${id}" ${attr}>${opts}</select>`;
   const num = (k: PrefKey, unit: string, min: string, placeholder = "", max = "") => (id: string) =>
     `<input id="${id}" type="number" min="${min}"${max ? ` max="${max}"` : ""} step="${max ? "1" : "any"}" data-p="${k}" value="${p[k] || ""}"${placeholder ? ` placeholder="${esc(t(placeholder))}"` : ""} /> <span class="muted">${esc(t(unit))}</span>`;
+  // A step: the usual ones in a list, and Other… for a typed one. The number field holds the value either way.
+  const steps = (k: "lenStep" | "angStep" | "countStep", label: string, h: string, list: number[], unit: string, min: string) => row(label, h, id => {
+    const other = !list.includes(p[k]);
+    return `<select id="${id}" data-step="${k}">${list.map(v => opt(String(v), String(v), String(p[k]), true)).join("")}<option value=""${other ? " selected" : ""}>${esc(t("Other…"))}</option></select>`
+      + `<input type="number" min="${min}" step="${k === "countStep" ? "1" : "any"}" data-p="${k}" value="${p[k]}" aria-label="${esc(t(label))}"${other ? "" : " hidden"} />${unit ? ` <span class="muted">${esc(t(unit))}</span>` : ""}`;
+  });
   const group = (title: string, body: string) => `<section class="set-group"><h4 class="set-gh">${esc(t(title))}</h4>${body}</section>`;
   const autosave = AUTOSAVE_CHOICES.map(s => `<option value="${s}"${s === p.autosave ? " selected" : ""}>${esc(s === 0 ? t("Off") : s === 1 ? t("After each change") : s < 60 ? t("{n} s", { n: s }) : t("{n} min", { n: s / 60 }))}</option>`).join("");
   const snapsOn = parseSnaps(p.snaps);
@@ -131,9 +137,11 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
     units: group("Units",
       row("Length unit", "Lengths in measurements, panels and new parts. A part keeps its own unit; the status bar changes it too.", sel(`data-h="units"`, UNITS.map(u => opt(u, u, host.units(), true)).join("")))
       + row("Decimals", "Digits after the point in shown values; Auto picks them by size.", sel(`data-h="decimals"`, opt("", "Auto", host.decimals()) + [0, 1, 2, 3, 4, 5, 6].map(d => opt(String(d), String(d), host.decimals(), true)).join(""))))
-      + group("Spin boxes",
-        row("Length step", "How much ↑/↓ and the spin arrows change a length (Shift: ×10).", num("lenStep", "shown unit", "0.000001"))
-        + row("Angle step", "How much ↑/↓ and the spin arrows change an angle (Shift: ×10).", num("angStep", "°", "0.000001"))),
+      + group("Number fields",
+        steps("lenStep", "Length step", "How much the arrows of a number field, the ↑/↓ keys and the mouse wheel change a length. Shift: ×10, Alt: ×0.1.", LEN_STEPS, "shown unit", "0.000001")
+        + steps("angStep", "Angle step", "The same for angles, in degrees.", ANG_STEPS, "°", "0.000001")
+        + steps("countStep", "Count step", "The same for whole numbers, such as instances. Other values, such as forces, go by a tenth of their size.", COUNT_STEPS, "", "1")
+        + row("Mouse wheel", "Over a number field. Elsewhere the wheel scrolls the panel.", sel(`data-p="wheelStep"`, opt("active", "Changes the field being edited", p.wheelStep) + opt("hover", "Changes the field under the pointer", p.wheelStep) + opt("off", "Does not change numbers", p.wheelStep)))),
     view: group("Image quality",
       row("Parts", "How finely parts you model are drawn on screen. Coarse rebuilds faster; it does not change the exact geometry.", sel(`data-p="quality"`, opt("coarse", "Coarse", p.quality) + opt("normal", "Normal", p.quality) + opt("fine", "Fine", p.quality)))
       + row("Opened files", "Mesh of STEP, IGES and BREP files when they are opened. Fine is smoother and slower; measurements use the exact geometry either way.", sel(`data-p="importQuality"`, opt("draft", "Draft mesh", p.importQuality) + opt("normal", "Normal mesh", p.importQuality) + opt("fine", "Fine mesh", p.importQuality))))
@@ -159,7 +167,8 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
         return `<div class="set-row" data-find="${find(en, "Keyboard")}"><span class="set-l"><label class="set-t" for="${fid}">${esc(label)}</label></span><span class="set-c"><input id="${fid}" class="set-key" readonly data-sc="${esc(id)}" value="${esc(keys[id] ?? "")}" placeholder="${esc(t("None"))}" aria-label="${esc(t("Shortcut for {name}", { name: label }))}" /><button type="button" class="icon" data-scx="${esc(id)}" aria-label="${esc(t("Clear"))}" title="${esc(t("Clear"))}">✕</button></span></div>`;
       }).join("") || `<p class="set-help">${esc(t("Open a part to set its commands' shortcuts."))}</p>`),
     modelling: group("Rebuild",
-      chk("verify", "Verification on rebuild", "Checks the body after every feature and warns when it is not valid. Slower.")),
+      row("Preview", "What a feature command shows before ✓. Automatic outlines the copies of a pattern when they take long to build; the panel of a command changes it too.", sel(`data-p="livePreview"`, opt("auto", "Automatic", p.livePreview) + opt("full", "Full", p.livePreview) + opt("quick", "Outlines", p.livePreview) + opt("off", "Off", p.livePreview)))
+      + chk("verify", "Verification on rebuild", "Checks the body after every feature and warns when it is not valid. Slower.")),
     sketch: group("When a sketch opens",
       chk("rotateToSketch", "Rotate the view normal to the sketch plane")
       + chk("projectFace", "Project the face's edges", "A new sketch on a model face starts with the face's outline as construction lines that follow the edges, to snap and dimension to."))
@@ -457,6 +466,15 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
   }));
   dlg.querySelectorAll<HTMLButtonElement>("[data-scx]").forEach(b => b.addEventListener("click", () => setKey(b.dataset.scx!, "")));
 
+  // A step picked in its list goes into the number field, which shows for Other… only.
+  const stepField = (sel: HTMLSelectElement) => dlg.querySelector<HTMLInputElement>(`[data-p="${sel.dataset.step}"]`)!;
+  dlg.querySelectorAll<HTMLSelectElement>("[data-step]").forEach(sel => sel.addEventListener("change", () => {
+    const f = stepField(sel);
+    f.hidden = !!sel.value;
+    if (sel.value) f.value = sel.value; else { f.focus(); f.select(); }
+  }));
+  const syncSteps = () => dlg.querySelectorAll<HTMLSelectElement>("[data-step]").forEach(sel => { const f = stepField(sel); sel.value = f.value; if (sel.value !== f.value) sel.value = ""; f.hidden = !!sel.value; });
+
   const resetIn = (root: ParentNode) => {
     root.querySelectorAll<HTMLInputElement>("[data-sc]").forEach(el => { assign(keys, el.dataset.sc!, ""); el.value = ""; });
     root.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-p]").forEach(el => {
@@ -470,7 +488,7 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
     });
     const def = parseSnaps(DEFAULT_PREFS.snaps);
     root.querySelectorAll<HTMLInputElement>("[data-sksnap]").forEach(el => (el.checked = def.has(el.dataset.sksnap as never)));
-    showMat(); syncLimit(); syncGpu();
+    showMat(); syncLimit(); syncGpu(); syncSteps();
   };
   const flash = (text: string) => {
     const none = dlg.querySelector<HTMLElement>(".set-none")!;

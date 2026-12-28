@@ -5,7 +5,7 @@ import { DEFAULT_SNAPS, SNAP_KINDS, parseSnaps } from "./sketch/snaps";
 import { toRef, validMaterial, type MatRef } from "./tools/materials";
 
 export type PrefKey =
-  | "rotateToSketch" | "quality" | "verify" | "autosave" | "lenStep" | "angStep" | "middle" | "wheel"
+  | "rotateToSketch" | "quality" | "verify" | "autosave" | "lenStep" | "angStep" | "countStep" | "wheelStep" | "livePreview" | "middle" | "wheel"
   | "autoRels" | "showRels" | "modelSnap" | "slotDims" | "addDims" | "grid" | "gridSnap" | "gridStep"
   | "shade" | "snaps" | "importQuality" | "projectFace" | "newMaterial"
   | "tangentEdges" | "autoColors" | "groundShadow" | "statusNumbers" | "projection" | "animateView" | "navCube" | "lasso" | "pickRadius"
@@ -27,6 +27,12 @@ export interface Prefs {
   /** Arrow-key / spin step of lengths in the shown unit, and of angles in degrees. */
   lenStep: number;
   angStep: number;
+  /** Step of whole numbers (instances, teeth, passes). */
+  countStep: number;
+  /** What the mouse wheel does over a number field: changes the one being edited, any under the pointer, or none. */
+  wheelStep: "active" | "hover" | "off";
+  /** What a feature command shows before ✓: Automatic outlines a pattern's copies when they take long to build. */
+  livePreview: "auto" | "full" | "quick" | "off";
   /** What a middle-button drag does outside sketches (in a sketch it always rotates). */
   middle: "pan" | "rotate";
   /** Wheel zoom direction: "reverse" zooms in when the wheel turns towards you. */
@@ -130,7 +136,7 @@ export function snapsText(on: Iterable<string>) {
 }
 
 export const DEFAULT_PREFS: Prefs = {
-  rotateToSketch: true, projectFace: false, quality: "normal", verify: false, autosave: 1, lenStep: 1, angStep: 5, middle: "rotate", wheel: "normal",
+  rotateToSketch: true, projectFace: false, quality: "normal", verify: false, autosave: 1, lenStep: 1, angStep: 5, countStep: 1, wheelStep: "active", livePreview: "auto", middle: "rotate", wheel: "normal",
   autoRels: true, showRels: true, modelSnap: true,
   // Off: new curves stay under defined (blue) until the user dimensions them; Add dimensions turns it on.
   slotDims: false, addDims: false,
@@ -183,7 +189,7 @@ export const PICK_RADIUS: [number, number] = [5, 40];
 /** localStorage key of each preference. Booleans that default to on are stored "0" when off, the others "1" when on. */
 export const PREF_STORE: Record<PrefKey, string> = {
   rotateToSketch: "mc:skRotate", projectFace: "mc:skProjectFace", quality: "mc:quality", verify: "mc:verify", autosave: "mc:autosave",
-  lenStep: "mc:lenStep", angStep: "mc:angStep", middle: "mc:middle", wheel: "mc:wheel",
+  lenStep: "mc:lenStep", angStep: "mc:angStep", countStep: "mc:countStep", wheelStep: "mc:wheelStep", livePreview: "mc:livePreview", middle: "mc:middle", wheel: "mc:wheel",
   autoRels: "mc:autoRels", showRels: "mc:skRels", modelSnap: "mc:modelSnap", slotDims: "mc:slotDims", addDims: "mc:skAutoDims",
   grid: "mc:skGrid", gridSnap: "mc:skGridSnap", gridStep: "mc:skGridStep",
   shade: "mc:skShade", snaps: "mc:skSnaps", importQuality: "mc:importQuality", newMaterial: "mc:newMaterial",
@@ -221,11 +227,14 @@ export function parsePref<K extends PrefKey>(k: K, raw: string | null): Prefs[K]
     if (k === "kernelWorkers") return (Number.isFinite(n) && n >= 0 ? Math.min(MAX_WORKERS, Math.round(n)) : def) as Prefs[K];
     if (!Number.isFinite(n) || n < 0) return def;
     if ((k === "lenStep" || k === "angStep") && n <= 0) return def;
+    if (k === "countStep") return (Number.isInteger(n) && n >= 1 && n <= 1000 ? n : def) as Prefs[K];
     if (k === "simThreads") return Math.min(MAX_THREADS, Math.round(n)) as Prefs[K];
     if (k === "cacheLimit") return (n === 0 ? 0 : Math.min(65536, Math.max(100, Math.round(n)))) as Prefs[K];
     if (k === "pickRadius") return Math.min(PICK_RADIUS[1], Math.max(PICK_RADIUS[0], Math.round(n))) as Prefs[K];
     return n as Prefs[K];
   }
+  if (k === "wheelStep") return (["active", "hover", "off"].includes(raw) ? raw : def) as Prefs[K];
+  if (k === "livePreview") return (["auto", "full", "quick", "off"].includes(raw) ? raw : def) as Prefs[K];
   if (k === "quality") return (["coarse", "normal", "fine"].includes(raw) ? raw : def) as Prefs[K];
   if (k === "middle") return (raw === "rotate" || raw === "pan" ? raw : def) as Prefs[K];
   if (k === "importQuality") return (["draft", "normal", "fine"].includes(raw) ? raw : def) as Prefs[K];
@@ -280,11 +289,16 @@ export function setPrefs(p: Partial<Prefs>) {
   return changed;
 }
 
-/** Spin / arrow-key step for a value shown in `unit` (lengths) or degrees (angles). One unit in inches is 0.1. */
+/** Steps Settings ▸ Units offers for the arrows on number fields; any other can be typed. */
+export const LEN_STEPS = [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10], ANG_STEPS = [0.5, 1, 5, 10, 15, 30, 45, 90], COUNT_STEPS = [1, 2, 5, 10];
+/** The first length step (1) in a larger unit, so an arrow does not add a whole metre. */
+const UNIT_STEP: Record<string, number> = { in: 0.1, ft: 0.1, m: 0.01, cm: 0.1 };
+
+/** Spin / arrow-key step for a value shown in `unit` (lengths) or degrees (angles). */
 export function stepFor(kind: "length" | "angle", unit = "mm") {
   if (kind === "angle") return getPref("angStep");
   const s = getPref("lenStep");
-  return s === 1 && unit === "in" ? 0.1 : s;
+  return s === 1 ? UNIT_STEP[unit] ?? 1 : s;
 }
 
 /** Milliseconds from the last change to the recovery journal write, or null when it is off. */

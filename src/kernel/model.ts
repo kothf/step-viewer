@@ -15,7 +15,7 @@ import { FEATURE_KERNEL_FAILED, occtText } from "./kernelError";
 import { areaOf, joinMass, massOf, optimalBox, seedMass, stateAt } from "./memo";
 import type { V2, SkEnt } from "../model/types";
 import { placePlane, PlaneError, type PlaneCond, type RefGeo } from "../refPlane";
-import type { RouteFeature, FlexFeature, DeformFeature, WrapFeature, DomeFeature, HealFeature, RecognizedHole, RecognizedBlends, SketchPatternFeature, CopySource, UntrimSurfFeature, IntersectFeature, IntersectRegion, PatternSpot, Sketch3dFeature, Sk3Geo, Sk3Rel, CurveFeature, SweepSurfFeature, SweepPath, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, ScaleFeature, ImportFeature, FilletFeature, ChamferFeature, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, SplitFeature, RibFeature, HelixFeature, LoftFeature, SweepFeature, AxisFeature, BodyProps, CsysFeature, CircularPatternFeature, EdgeRef, RefSig, HoleFeature, HoleSink, FaceRef, Feature, FeatureStatus, Frame, LinearPatternFeature, LineRef, MirrorFeature, PartDoc, PlaneFeature, PlaneItem, PlaneRef, PointFeature, ShellFeature, DraftFeature, Num, SketchFeature, ThreadFeature, V3, VertexRef, ExtrudeFeature } from "../model/types";
+import type { RouteFeature, FlexFeature, DeformFeature, WrapFeature, DomeFeature, HealFeature, RecognizedHole, RecognizedBlends, SketchPatternFeature, CopySource, UntrimSurfFeature, IntersectFeature, IntersectRegion, PatternSpot, FeatureCopies, Sketch3dFeature, Sk3Geo, Sk3Rel, CurveFeature, SweepSurfFeature, SweepPath, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, ScaleFeature, ImportFeature, FilletFeature, ChamferFeature, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, SplitFeature, RibFeature, HelixFeature, LoftFeature, SweepFeature, AxisFeature, BodyProps, CsysFeature, CircularPatternFeature, EdgeRef, RefSig, HoleFeature, HoleSink, FaceRef, Feature, FeatureStatus, Frame, LinearPatternFeature, LineRef, MirrorFeature, PartDoc, PlaneFeature, PlaneItem, PlaneRef, PointFeature, ShellFeature, DraftFeature, Num, SketchFeature, ThreadFeature, V3, VertexRef, ExtrudeFeature } from "../model/types";
 import { dir2Apart, dir2Feature, threadThrough, holeExits, headKind } from "../model/types";
 import { featureRefs } from "../model/doc";
 import { applyRefFixes, type RefFix } from "../model/refFix";
@@ -57,7 +57,9 @@ type Tool = { shape: Named; op: "fuse" | "cut" };
 interface Curve { wire: any; pts: V3[] }
 /** How near an edge's middle must lie to a noted seam to be part of it, mm. */
 const SEAM_NEAR = 1e-5;
-interface CacheEntry { joins?: [string, string][]; seams?: any[]; oldEdges?: CtxEdgeSeen[]; key: string; alt?: string; fixed?: Feature; fixes?: RefFix[]; body: Named | null; sheets: Named | null; status: FeatureStatus; frame?: Frame; tools?: Tool[]; sketch?: SketchFeature; curve?: Curve; regions?: IntersectRegion[]; spots?: PatternSpot[]; sm?: SheetState | null }
+/** One copy a pattern or mirror places: its tool, the instance it belongs to, how it was moved and which seed tool it copies. */
+interface Copy { tool: Tool; label: string; trsf?: any; seed?: number }
+interface CacheEntry { joins?: [string, string][]; seams?: any[]; oldEdges?: CtxEdgeSeen[]; key: string; alt?: string; fixed?: Feature; fixes?: RefFix[]; body: Named | null; sheets: Named | null; status: FeatureStatus; frame?: Frame; tools?: Tool[]; sketch?: SketchFeature; curve?: Curve; regions?: IntersectRegion[]; spots?: PatternSpot[]; copies?: FeatureCopies; sm?: SheetState | null }
 
 export interface ModelMesh {
   name: string;
@@ -147,6 +149,7 @@ export class Modeller {
   private regions = new Map<string, IntersectRegion[]>();
   /** Instance places of each linear/circular pattern (Instances to skip in the view). */
   private spots = new Map<string, PatternSpot[]>();
+  private copies = new Map<string, FeatureCopies>();
   /** A warning set while evaluating the current feature. */
   private warning = "";
 
@@ -169,12 +172,12 @@ export class Modeller {
     return out;
   }
 
-  private sub(shape: any, kind: "FACE" | "EDGE"): any[] {
+  private sub(shape: any, kind: "FACE" | "EDGE" | "SOLID"): any[] {
     const oc = this.oc, A = oc.TopAbs_ShapeEnum;
     const out: any[] = [];
     const map = new oc.TopTools_IndexedMapOfShape_1();
-    oc.TopExp.MapShapes_1(shape, kind === "FACE" ? A.TopAbs_FACE : A.TopAbs_EDGE, map);
-    for (let i = 1; i <= map.Extent(); i++) out.push(kind === "FACE" ? oc.TopoDS.Face_1(map.FindKey(i)) : oc.TopoDS.Edge_1(map.FindKey(i)));
+    oc.TopExp.MapShapes_1(shape, kind === "FACE" ? A.TopAbs_FACE : kind === "EDGE" ? A.TopAbs_EDGE : A.TopAbs_SOLID, map);
+    for (let i = 1; i <= map.Extent(); i++) out.push(kind === "FACE" ? oc.TopoDS.Face_1(map.FindKey(i)) : kind === "EDGE" ? oc.TopoDS.Edge_1(map.FindKey(i)) : map.FindKey(i));
     return out;
   }
 
@@ -724,23 +727,31 @@ export class Modeller {
     return { k: "axis", p: o, d, r: 0 };
   }
 
+  /** The axis of a round surface (cylinder, cone, torus, any surface of revolution): a point on it and its direction; null for others. */
+  private roundAxis(ad: any): { o: V3; d: V3 } | null {
+    const T = this.oc.GeomAbs_SurfaceType, ty = ad.GetType();
+    const ax = ty === T.GeomAbs_Cylinder ? ad.Cylinder().Axis() : ty === T.GeomAbs_Cone ? ad.Cone().Axis() : ty === T.GeomAbs_Torus ? ad.Torus().Axis() : ty === T.GeomAbs_SurfaceOfRevolution ? ad.AxeOfRevolution() : null;
+    return ax && { o: this.xyz(ax.Location()), d: this.xyz(ax.Direction()) };
+  }
+
   /** A reference axis as a frame: `o` a point on it, `n` its direction. */
   private refAxis(f: AxisFeature, body: Named | null, frames: Record<string, Frame>): Frame {
     const oc = this.oc;
     const line = (o: V3, d: V3) => frameFrom(o, Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], unit(d));
     if (f.mode === "edge") {
-      if (!f.edge) throw new FeatureError("E-REF-PICK", "Pick a straight edge.");
+      if (!f.edge) throw new FeatureError("E-REF-PICK", "Click a round face, a straight or round edge, or two flat faces: the type follows the click.");
       const ad = new oc.BRepAdaptor_Curve_2(this.resolveEdge(body, f.edge));
-      if (ad.GetType() !== oc.GeomAbs_CurveType.GeomAbs_Line) throw new FeatureError("E-REF-PICK", "The axis needs a straight edge.");
+      // A round edge: the line through its centre, square to it.
+      if (ad.GetType() === oc.GeomAbs_CurveType.GeomAbs_Circle) { const ax = ad.Circle().Axis(); return line(this.xyz(ax.Location()), this.xyz(ax.Direction())); }
+      if (ad.GetType() !== oc.GeomAbs_CurveType.GeomAbs_Line) throw new FeatureError("E-REF-PICK", "The axis needs a straight or round edge.");
       return line(this.xyz(ad.Line().Location()), this.xyz(ad.Line().Direction()));
     }
     if (f.mode === "cylinder") {
       if (!f.face) throw new FeatureError("E-REF-PICK", "Pick a cylindrical or conical face.");
       const ad = new oc.BRepAdaptor_Surface_2(this.resolveFace(body, f.face), true);
-      const ty = ad.GetType();
-      const ax = ty === oc.GeomAbs_SurfaceType.GeomAbs_Cylinder ? ad.Cylinder().Axis() : ty === oc.GeomAbs_SurfaceType.GeomAbs_Cone ? ad.Cone().Axis() : null;
-      if (!ax) throw new FeatureError("E-REF-PICK", "The axis needs a cylindrical or conical face.");
-      return line(this.xyz(ax.Location()), this.xyz(ax.Direction()));
+      const ax = this.roundAxis(ad);
+      if (!ax) throw new FeatureError("E-REF-PICK", "The axis needs a round face: a cylinder, a cone, a torus or another turned one.");
+      return line(ax.o, ax.d);
     }
     const [a, b] = (f.planes ?? []).map(p => this.planeFrame(p, body, frames));
     if (!a || !b) throw new FeatureError("E-REF-PICK", "Pick two planes or flat faces.");
@@ -1431,6 +1442,105 @@ export class Modeller {
       return { body: this.carry(mk, [body, ...tools], mk.Shape(), fid), touched };
     } catch { return null; }
   }
+  /** The boxes of a shape's solids (of the whole shape when it has none), as [x0, y0, z0, x1, y1, z1]. */
+  private solidBoxes(shape: any): number[][] {
+    const oc = this.oc, solids = this.sub(shape, "SOLID");
+    return (solids.length ? solids : [shape]).map(x => {
+      const b = new oc.Bnd_Box_1();
+      oc.BRepBndLib.Add(x, b, false);
+      const r = b.IsVoid() ? [0, 0, 0, -1, -1, -1] : [...this.xyz(b.CornerMin()), ...this.xyz(b.CornerMax())];
+      b.delete();
+      return r;
+    });
+  }
+
+  /** Copies whose solids may run into each other (their boxes meet), as lists of indices in order. */
+  private clusters(tools: Named[]): number[][] {
+    const boxes = tools.map(t => this.solidBoxes(t.shape));
+    const meet = (a: number[][], b: number[][]) => a.some(p => b.some(q => p[0] <= q[3] && q[0] <= p[3] && p[1] <= q[4] && q[1] <= p[4] && p[2] <= q[5] && q[2] <= p[5]));
+    const of = tools.map((_t, i) => i);
+    const root = (i: number): number => (of[i] === i ? i : (of[i] = root(of[i])));
+    for (let i = 0; i < tools.length; i++) for (let j = i + 1; j < tools.length; j++) if (root(i) !== root(j) && meet(boxes[i], boxes[j])) of[Math.max(root(i), root(j))] = Math.min(root(i), root(j));
+    const out = new Map<number, number[]>();
+    tools.forEach((_t, i) => { const r = root(i); if (!out.has(r)) out.set(r, []); out.get(r)!.push(i); });
+    return [...out.values()];
+  }
+
+  /**
+   * Cuts a pattern's copies. Copies that run into each other (a hole copied every few degrees makes a slot) are
+   * joined into one tool first: one Boolean over all of them looks at every pair, so 12 such copies took 23 s.
+   */
+  private cutCopies(body: Named, copies: Copy[], fid: string): { body: Named; touched: boolean[] } | null {
+    const tools = copies.map(c => c.tool.shape);
+    // Files that keep their seams (face naming before 4) keep the one Boolean and the faces it makes.
+    const sets = this.joinNaming && !this.joinLater && tools.length > 2 ? this.clusters(tools) : [];
+    if (!sets.some(l => l.length > 2)) return this.cutAll(body, tools, fid);
+    const went = new Map<string, string>();
+    let joined: Named[];
+    try { joined = sets.map(l => this.union(copies, l, fid, went)); } catch { return this.cutAll(body, tools, fid); }
+    const r = this.cutAll(body, joined, fid);
+    if (!r) return this.cutAll(body, tools, fid);
+    // A copy counts when a face of its own is left, or one that was joined with a neighbour's and the copy reaches the body.
+    const mine = new Set(body.names), left = new Set(r.body.names.filter(n => !mine.has(n)));
+    const now = (n: string) => { for (let k = 0; went.has(n) && k < 64; k++) n = went.get(n)!; return n; };
+    const bb = this.solidBoxes(body.shape);
+    const reaches = (t: Named) => this.solidBoxes(t.shape).some(p => bb.some(q => [0, 1, 2].every(k => p[k] < q[k + 3] - 1e-5 && q[k] < p[k + 3] - 1e-5)));
+    return { body: r.body, touched: tools.map(t => t.names.some(n => left.has(n)) || (t.names.some(n => left.has(now(n))) && reaches(t))) };
+  }
+
+  /**
+   * Copies `list` as one solid tool, flush faces joined, halves first. Copies a constant step apart (linear and
+   * circular patterns) are built by doubling: the union of the next 2ⁿ is the one before it, moved.
+   */
+  private union(copies: Copy[], list: number[], fid: string, went: Map<string, string>): Named {
+    const oc = this.oc;
+    const join = (a: Named, b: Named) => {
+      const gone: [string, string][] = [];
+      const out = this.mergeSides(this.fuseAll([a, b], fid), fid, gone);
+      for (const [from, to] of gone) if (from !== to && !went.has(from) && !out.names.includes(from)) went.set(from, to);
+      return out;
+    };
+    const rel = (i: number, j: number) => copies[j].trsf.Multiplied(copies[i].trsf.Inverted());
+    const near = (a: any, b: any) => { for (let r = 1; r <= 3; r++) for (let c = 1; c <= 4; c++) if (Math.abs(a.Value(r, c) - b.Value(r, c)) > 1e-9 * (c === 4 ? 1e3 : 1)) return false; return true; };
+    const n = list.length;
+    const even = copies.every(c => c.trsf) && list.every(i => copies[i].seed === copies[list[0]].seed) && !copies[list[0]].trsf.IsNegative()
+      && list.slice(2).every((_x, k) => near(rel(list[k + 1], list[k + 2]), rel(list[0], list[1])));
+    if (!even) {
+      const half = (l: number[]): Named => (l.length === 1 ? copies[l[0]].tool.shape : join(half(l.slice(0, l.length >> 1)), half(l.slice(l.length >> 1))));
+      return half(list);
+    }
+    // `from(m)`: the first m copies joined; `moved` = a union taken k copies further, its faces named as those copies'.
+    const memo = new Map<number, Named>();
+    const moved = (u: Named, k: number): Named => {
+      const to = new Map<string, string>();
+      for (let i = 0; i + k < n; i++) copies[list[i]].tool.shape.names.forEach((nm, q) => to.set(nm, copies[list[i + k]].tool.shape.names[q]));
+      for (const [a, b] of [...went]) { const x = to.get(a), y = to.get(b); if (x && y && !went.has(x)) went.set(x, y); }
+      const shape = u.shape.Moved(new oc.TopLoc_Location_2(rel(list[0], list[k])), false);
+      return { shape, faces: this.sub(shape, "FACE"), names: u.names.map(x => to.get(x) ?? x) };
+    };
+    const from = (m: number): Named => {
+      const have = memo.get(m);
+      if (have) return have;
+      let out: Named;
+      if (m === 1) out = copies[list[0]].tool.shape;
+      else { let h = 1; while (h * 2 < m) h *= 2; out = join(from(h), moved(from(m - h), h)); }
+      memo.set(m, out);
+      return out;
+    };
+    return from(n);
+  }
+
+  /** Joins a pattern's bosses in one Boolean; null when copies meet each other or one floats free, for one at a time. */
+  private fuseCopies(body: Named, tools: Named[], fid: string): { body: Named; touched: boolean[] } | null {
+    if (this.clusters(tools).some(l => l.length > 1)) return null;
+    try {
+      const out = this.fuseAll([body, ...tools], fid);
+      if (this.solids(out.shape) !== this.solids(body.shape)) return null;
+      const left = new Set(out.names);
+      return { body: out, touched: tools.map(t => t.names.some(n => left.has(n))) };
+    } catch { return null; }
+  }
+
   /** `a` fused with / less every tool in one Boolean; one at a time when that fails. */
   private boolAll(kind: "fuse" | "cut", a: Named, tools: Named[], fid: string, fuzzy = 0): Named {
     if (!tools.length) return a;
@@ -7616,6 +7726,7 @@ export class Modeller {
     tr.SetTranslation_1(this.V([f.dx.v, f.dy.v, f.dz.v]));
     const all = tr.Multiplied(trsf);
     if (all.Form() === oc.gp_TrsfForm.gp_Identity && !f.copy) throw new FeatureError("E-BDY-NOMOVE", "Give a distance or an angle.");
+    this.copies.set(f.id, { tf: [this.rows(all)], of: this.makersOf(picked.map(i => list[i])), ...(f.copy ? {} : { move: true as const }) });
     const out: Named[] = [];
     list.forEach((b, i) => {
       if (!picked.includes(i)) { out.push(b); return; }
@@ -7680,8 +7791,8 @@ export class Modeller {
       const face = this.resolveFace(body, ref.face);
       const ad = new oc.BRepAdaptor_Surface_2(face, true);
       const ty = ad.GetType();
-      if (ty === oc.GeomAbs_SurfaceType.GeomAbs_Cylinder) { const ax = ad.Cylinder().Axis(); return { o: this.xyz(ax.Location()), d: this.xyz(ax.Direction()) }; }
-      if (ty === oc.GeomAbs_SurfaceType.GeomAbs_Cone) { const ax = ad.Cone().Axis(); return { o: this.xyz(ax.Location()), d: this.xyz(ax.Direction()) }; }
+      const ax = this.roundAxis(ad);
+      if (ax) return ax;
       if (ty === oc.GeomAbs_SurfaceType.GeomAbs_Plane) {
         let n = this.xyz(ad.Plane().Position().Direction());
         if (face.Orientation_1() === oc.TopAbs_Orientation.TopAbs_REVERSED) n = mul(n, -1);
@@ -7696,17 +7807,31 @@ export class Modeller {
   private seedTools(ids: string[], doc: PartDoc): Tool[] {
     if (!ids.length) throw new FeatureError("E-PAT-SEED", "Pick the features to copy.");
     const out: Tool[] = [];
+    let cosmetic = false;
     for (const id of ids) {
       const f = doc.features.find(x => x.id === id);
       if (!f) throw new FeatureError("E-PAT-SEED", "A feature to copy is missing.");
       if (f.suppressed) continue;
+      // A cosmetic thread is no geometry: it goes along with the hole or shaft it is on (`copies`).
+      if (f.type === "thread" && !f.modelled) { cosmetic = true; continue; }
       const t = this.tools.get(id);
       if (!t) throw new FeatureError("E-PAT-SEED", "Only extrudes, cuts, revolves, holes, mirrors and patterns can be copied for now.");
       out.push(...t);
     }
+    if (!out.length && cosmetic) throw new FeatureError("E-PAT-SEED", "Pick the hole or shaft the cosmetic thread is on: its thread is copied with it.");
     if (!out.length) throw new FeatureError("E-PAT-SEED", "All the features to copy are suppressed.");
     return out;
   }
+
+  /** A transform as its 3 × 4 rows. */
+  private rows(trsf: any): number[] {
+    const out: number[] = [];
+    for (let r = 1; r <= 3; r++) for (let c = 1; c <= 4; c++) out.push(trsf.Value(r, c));
+    return out;
+  }
+
+  /** The features whose faces some bodies carry. */
+  private makersOf(bodies: Named[]): string[] { return [...new Set(bodies.flatMap(b => b.names.map(n => n.split(":")[0])))]; }
 
   private transformed(t: Tool, trsf: any, fid: string, tag: string): Tool {
     const oc = this.oc;
@@ -7731,14 +7856,15 @@ export class Modeller {
    * Applies copies of tools to the body; a copy that adds nothing (a cut beside the part, a boss
    * floating free of it) is skipped and listed in a warning (FR-FT-075).
    */
-  private applyCopies(body: Named | null, copies: { tool: Tool; label: string }[], fid: string, seeds: Tool[] = []): Named {
+  private applyCopies(body: Named | null, copies: Copy[], fid: string, seeds: Tool[] = []): Named {
     if (!body) throw new FeatureError("E-FT-NOBODY", "There is no body yet.");
     const prev = body;
     const skipped: string[] = [];
     const used: Tool[] = [];
     // Copies that all cut go into one Boolean: one cut per copy made a pattern of n holes cost n whole-body cuts
     // (a flywheel's six spokes took 0.85 s). A copy none of whose faces is left in the result did not touch the body.
-    const batch = copies.length > 1 && copies.every(c => c.tool.op === "cut") ? this.cutAll(body, copies.map(c => c.tool.shape), fid) : null;
+    const op = copies.every(c => c.tool.op === "cut") ? "cut" as const : copies.every(c => c.tool.op === "fuse") ? "fuse" as const : null;
+    const batch = copies.length > 1 && op ? (op === "cut" ? this.cutCopies(body, copies, fid) : this.fuseCopies(body, copies.map(c => c.tool.shape), fid)) : null;
     if (batch) {
       copies.forEach((c, i) => { if (batch.touched[i]) used.push(c.tool); else skipped.push(c.label); });
       if (used.length && Math.abs(this.volume(batch.body.shape) - this.volume(body.shape)) >= 1e-9) body = batch.body;
@@ -7835,6 +7961,7 @@ export class Modeller {
    * joins it to its original). Otherwise the tools are applied as bosses and cuts (see `applyCopies`).
    */
   private copyBy(f: CopySource & { id: string; type: string; merge?: boolean; features?: string[] }, prev: Named, set: { tools: Tool[]; seeds: Tool[]; list: Named[]; idx: number[] }, xfs: { trsf: any; tag: (k: number) => string; label: string }[], ctx?: { doc: PartDoc; frames: Record<string, Frame> }): Named {
+    this.copies.set(f.id, { tf: xfs.map(x => this.rows(x.trsf)), of: f.copy === "bodies" ? this.makersOf(set.idx.map(i => set.list[i])) : f.copy === "faces" ? [] : f.features?.length ? f.features : ["*"], ...(f.copy === "faces" ? { faces: (f as { faces?: FaceRef[] }).faces ?? [] } : {}) });
     if (f.vary && (f.copy ?? "features") === "features" && ctx && f.features?.length) return this.varyCopies(f as CopySource & { id: string; features: string[] }, prev, set, xfs, ctx.doc, ctx.frames);
     if (f.copy === "bodies") {
       const out = [...set.list];
@@ -7845,7 +7972,7 @@ export class Modeller {
       }
       return this.compoundOf(out.flatMap(b => this.solids(b.shape) > 1 ? this.bodyList(b) : [b]));
     }
-    const copies = xfs.flatMap(xf => set.tools.map((t, k) => ({ tool: this.transformed(t, xf.trsf, f.id, xf.tag(k)), label: xf.label })));
+    const copies = xfs.flatMap(xf => set.tools.map((t, k) => ({ tool: this.transformed(t, xf.trsf, f.id, xf.tag(k)), label: xf.label, trsf: xf.trsf, seed: k })));
     return this.applyCopies(prev, copies, f.id, set.seeds);
   }
 
@@ -8248,7 +8375,7 @@ export class Modeller {
    * Builds the part. Custom features (scripting SC11) are built as their kept output: the statuses come
    * back one per feature of `doc`, and sketches or references inside an output are not handed back.
    */
-  evaluate(doc: PartDoc): { joins: Record<string, string>; oldEdges: CtxEdgeSeen[]; body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; sheet: SheetState | null } {
+  evaluate(doc: PartDoc): { joins: Record<string, string>; oldEdges: CtxEdgeSeen[]; body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; copies: Record<string, FeatureCopies>; took: Record<string, number>; sheet: SheetState | null } {
     if (!hasCustom(doc)) return this.evaluateFlat(doc);
     const ex = expandCustom(doc);
     const r = this.evaluateFlat(ex.doc);
@@ -8258,7 +8385,7 @@ export class Modeller {
     return { ...r, statuses: foldStatuses(doc, ex, r.statuses) };
   }
 
-  private evaluateFlat(doc: PartDoc): { joins: Record<string, string>; oldEdges: CtxEdgeSeen[]; body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; sheet: SheetState | null } {
+  private evaluateFlat(doc: PartDoc): { joins: Record<string, string>; oldEdges: CtxEdgeSeen[]; body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; copies: Record<string, FeatureCopies>; took: Record<string, number>; sheet: SheetState | null } {
     const end = doc.rollback ?? doc.features.length;
     // Sketches whose On edge curves moved with the model (FR-SK-064): later features use the moved copy.
     doc = { ...doc, features: [...doc.features] };
@@ -8293,6 +8420,9 @@ export class Modeller {
     this.curves = new Map();
     this.regions = new Map();
     this.spots = new Map();
+    this.copies = new Map();
+    // How long each feature built now took (ms); the ones from the cache are not in it.
+    const took: Record<string, number> = {};
     // Freeze bar (FR-HIS-024): features up to it keep their cached result even when they changed.
     const frozen = doc.freezeAfter ? doc.features.findIndex(f => f.id === doc.freezeAfter) + 1 : 0;
     doc.features.forEach((f, i) => {
@@ -8315,6 +8445,7 @@ export class Modeller {
         if (hit.curve) this.curves.set(f.id, hit.curve);
         if (hit.regions) this.regions.set(f.id, hit.regions);
         if (hit.spots) this.spots.set(f.id, hit.spots);
+        if (hit.copies) this.copies.set(f.id, hit.copies);
         if (hit.joins) joins.push(...hit.joins);
         if (hit.seams) this.seamsLater.push(...hit.seams);
         if (hit.oldEdges) this.oldEdges = hit.oldEdges;
@@ -8332,6 +8463,7 @@ export class Modeller {
       if (f.suppressed) status = { id: f.id, ok: true, code: "suppressed" };
       else {
         this.onFeature?.(i, end, f.name);
+        const since = performance.now();
         try {
           if (featureRefs(f).features.some(p => failed.has(p))) throw new FeatureError("E-FT-PARENT", "A sketch or plane this feature uses has an error.");
           this.warning = "";
@@ -8431,6 +8563,7 @@ export class Modeller {
           this.fixes = [];
         }
         this.refind = false;
+        took[f.id] = performance.now() - since;
       }
       // References found again or moved: later features and the cache see the feature as it resolved.
       let fixed: Feature | undefined, alt: string | undefined;
@@ -8450,12 +8583,12 @@ export class Modeller {
       const joined = this.joins.length ? this.joins : undefined;
       this.joins = [];
       if (joined) joins.push(...joined);
-      next.push({ joins: joined, seams: seams.length ? seams : undefined, oldEdges: i === lateAt && this.oldEdges.length ? this.oldEdges : undefined, key: chain, alt, fixed, fixes: fixes.length ? fixes : undefined, body, sheets, status, frame: frame ?? frames[f.id], tools: this.tools.get(f.id), sketch: moved, curve: this.curves.get(f.id), regions: this.regions.get(f.id), spots: this.spots.get(f.id), sm });
+      next.push({ joins: joined, seams: seams.length ? seams : undefined, oldEdges: i === lateAt && this.oldEdges.length ? this.oldEdges : undefined, key: chain, alt, fixed, fixes: fixes.length ? fixes : undefined, body, sheets, status, frame: frame ?? frames[f.id], tools: this.tools.get(f.id), sketch: moved, curve: this.curves.get(f.id), regions: this.regions.get(f.id), spots: this.spots.get(f.id), copies: this.copies.get(f.id), sm });
     });
     this.cache = next;
     const curves: Record<string, V3[]> = {};
     for (const [id, c] of this.curves) curves[id] = c.pts;
-    return { oldEdges: this.oldEdges, body, sheets, statuses, frames, sketches, refs, curves, regions: Object.fromEntries(this.regions), spots: Object.fromEntries(this.spots), sheet: sm, joins: joinMap(joins, body ? (body as Named).names : []) };
+    return { oldEdges: this.oldEdges, body, sheets, statuses, frames, sketches, refs, curves, regions: Object.fromEntries(this.regions), spots: Object.fromEntries(this.spots), copies: Object.fromEntries(this.copies), took, sheet: sm, joins: joinMap(joins, body ? (body as Named).names : []) };
   }
 
   /** The helpers sheet metal (src/sheetmetal) builds its solids with. */

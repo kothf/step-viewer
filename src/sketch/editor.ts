@@ -35,6 +35,7 @@ import { inPolygon, textPath } from "./profile";
 import { sketchRegions } from "./regions";
 import { relIcon, relPic } from "./relIcons";
 import { quadCorners, perimeterCircle, type PerimItem } from "./shapes";
+import { chainThrough } from "./chain";
 import { conicBezier, conicShoulder, entBezier, eqBezier, hasControl, parabolaFrom, rhoAt, styleBezier, type CurveEq } from "./conic";
 import { DEFAULT_SNAPS, SNAP_KINDS, arcCurve, intersections, perpendicularFoot, quadrants, tangentPoints, type SnapCurve, type SnapKind } from "./snaps";
 import { gridLines, gridStep, snapToGrid } from "./grid";
@@ -385,12 +386,20 @@ export class SketchEditor {
     const sel = [...this.selection].map(id => this.ent(id)).filter((e): e is SkEnt => !!e);
     if (tool === "offset") {
       const c = sel.filter(e => this.canOffset(e) && !this.lockedInsert(e.id));
-      if (!c.length) return false;
+      // Model faces and edges picked with Select: their outlines are offset like sketch curves.
+      const model = pickedEdges(this.modelPicks, this.convertInner);
+      if (!c.length && !model.length) return false;
       this.setTool(tool, true);
       const o = this.offsetting!;
       // Several curves picked by hand are taken as they are; one stands for its chain, as a click on it does.
       if (c.length > 1) o.chain = false;
       for (const e of c) o.seeds.add(e.id);
+      for (const { ed } of model) {
+        const g = projectEdge(ed, this.frame);
+        const id = g && g.t !== "spline" ? this.materialize({ p: [0, 0], ed, g, at: "on" }).curve : null;
+        if (id) o.seeds.add(id);
+      }
+      if (!o.seeds.size) { this.setTool("select"); return false; }
       o.at = o.cursor = (this.lastEv && this.uv(this.lastEv)) || null;
       this.offsetPicked();
       return true;
@@ -835,10 +844,11 @@ export class SketchEditor {
   doubleClick(): boolean {
     if (this.lineTool && this.draft.pts.length) { this.draft = { pts: [], ids: [], cursor: null, snap: null }; this.render(); return true; }
     if (this.tool === "select") {
-      // Double-click a dimension label edits it (its own listener); on a line or arc it picks the whole joined chain
+      // Double-click a dimension label edits it (its own listener); on a curve with ends it picks the whole joined chain
       // (gap list S7, as in other CAD apps).
       const h = this.hover, e = h && this.sk.ents.find(x => x.id === h.id);
-      if (e && (e.t === "line" || e.t === "arc") && !e.cons && !e.id.includes("~")) { this.select(this.chainOf(e.id).segs.map(sg => sg.id)); return true; }
+      const chain = e ? chainThrough(this.sk, e.id) : [];
+      if (chain.length) { this.select(chain); return true; }
       // Double-click a text: edit it in place (gap list S13).
       if (e?.t === "text" && !e.id.includes("~")) { this.editTextInPlace(e.id); return true; }
       return false;
@@ -900,15 +910,21 @@ export class SketchEditor {
     const sep = () => { if (rows.length && rows.at(-1) !== null) rows.push(null); };
     if ((this.tool === "spline" || this.tool === "sspline") && d.pts.length >= 2) rows.push([t("End chain"), () => this.drawClick(d.pts.at(-1)!, { detail: 2 })]);
     if (d.pts.length || this.dimDraft.picks.length) rows.push([t("Cancel drawing"), () => this.setTool(this.tool), "✕"]);
-    // The side shown now is the one the menu makes, though the pointer goes on to the menu.
-    if (this.offsetting?.cursor && !this.offsetting.held) this.offsetting.at = this.offsetting.cursor;
-    if (this.offsetting?.ids.size) rows.push([t("Make the offset"), () => { this.offsetOk(); }, "✓"], [t("Reverse"), () => this.offsetReverse(), "⇄"], [t("Cancel"), () => { this.offsetCancel(); }, "✕"]);
-    else if (this.tool !== "select") rows.push([t("Select"), () => this.setTool("select")]);
-    else {
-      const p = this.uv(e as PointerEvent);
+    const p = this.uv(e as PointerEvent);
+    if (this.offsetting?.ids.size) {
+      // The side shown now is the one the menu makes, though the pointer goes on to the menu.
+      if (this.offsetting.cursor && !this.offsetting.held) this.offsetting.at = this.offsetting.cursor;
+      rows.push([t("Make the offset"), () => { this.offsetOk(); }, "✓"], [t("Reverse"), () => this.offsetReverse(), "⇄"], [t("Cancel"), () => { this.offsetCancel(); }, "✕"]);
+      const chain = this.chainRow(e, p);
+      if (chain.length) rows.push(null, ...chain);
+    } else if (this.tool !== "select") {
+      rows.push([t("Select"), () => this.setTool("select")]);
+      if (!d.pts.length && !this.dimDraft.picks.length) rows.push(...this.chainRow(e, p));
+    } else {
       const h = p ? this.hits(p)[0] : undefined;
       if (h && h.kind !== "dim" && h.kind !== "rel" && !this.selection.has(h.id)) { this.selection = new Set([h.id]); this.render(); this.emitSel(); }
     }
+    if (this.tool === "select") { sep(); rows.push(...this.chainRow(e, p)); }
     if (!this.selection.size) {
       if (this.tool === "select" && !isOver(this.info) && this.info.dof > 0) { sep(); rows.push([t("Fully define sketch"), () => this.fullyDefineUi()]); }
       return rows;
@@ -919,8 +935,6 @@ export class SketchEditor {
     if (oneDim && oneDim.t !== "angle" && oneDim.t !== "arclen" && !oneDim.ord) rows.push([t("Flip arrows"), () => this.flipArrows(oneDim.id), "⇄"]);
     const conds = oneDim ? this.arcCondRows(oneDim) : [];
     if (conds.length) { sep(); rows.push(...conds); sep(); }
-    const one = ids.length === 1 ? this.ent(ids[0]) : undefined;
-    if (one && (one.t === "line" || one.t === "arc") && !one.cons) rows.push([t("Select chain"), () => this.select(this.chainOf(one.id).segs.map(s => s.id))]);
     const curves = ids.map(id => this.ent(id)).filter(x => x && x.t !== "point");
     if (curves.length) rows.push([curves.every(x => x!.cons) ? t("Normal geometry") : t("Construction geometry"), () => this.toggleConstruction()]);
     const rels = this.relationRows();
@@ -929,6 +943,62 @@ export class SketchEditor {
     rows.push([t("Delete"), () => this.deleteSelection(), "🗑"]);
     rows.push([t("Zoom to selection"), () => { const b = this.selectionBox(); if (b) this.host.viewer.fit(true, b); }]);
     return rows;
+  }
+
+  /**
+   * Select chain in the right-click menu (FR-SK-045), with any tool that is not in the middle of a shape: the curves
+   * joined end to end with the sketch curve under the cursor (or with every selected one), else the loop of model
+   * edges through the edge there, ready for Convert Entities. No row where neither is.
+   */
+  chainRow(e: { clientX: number; clientY: number }, p: V2 | null = this.uv(e as PointerEvent)): [string, () => void, string?][] {
+    const label = t("Select chain");
+    if (this.offsetting) {
+      // In Offset the chain under the cursor joins the curves to offset, with the panel's Select chain off too.
+      const id = p && this.offsetHit(p), chain = id ? this.offsetTakes(id, true) : [];
+      return chain.length < 2 || chain.every(x => this.offsetting!.ids.has(x)) ? [] : [[label, () => { chain.forEach(x => this.offsetting?.seeds.add(x)); this.offsetPicked(); }]];
+    }
+    const isRef = (id: string) => { const x = this.ent(id); return !!x && "ref" in x && !!x.ref; };
+    const can = (id: string) => chainThrough(this.sk, id).length > 0;
+    const here = p ? this.hits(p).filter(h => h.kind !== "origin" && !isRef(h.id)) : [];
+    if (this.tool !== "convert") {
+      // A corner under the cursor stands for a curve that ends there.
+      const under = here.map(h => h.id).find(can) ?? this.sk.ents.find(x => x.t !== "point" && here[0] && refPts(x).includes(here[0].id) && can(x.id))?.id;
+      const picked = [...this.selection].filter(can);
+      const take = (seeds: string[]): [string, () => void][] => [[label, () => {
+        const add = this.pattern || this.selection.size > 1;
+        const ids = new Set([...(add ? this.selection : []), ...seeds.flatMap(id => chainThrough(this.sk, id))]);
+        // Nothing to add is said, so the command never looks broken.
+        const same = ids.size === this.selection.size && [...ids].every(id => this.selection.has(id));
+        if (this.tool !== "select") this.setTool("select");
+        this.select([...ids]);
+        if (same || ids.size === 1) this.host.toast(t("Nothing more is joined to the ends of this chain."));
+      }]];
+      if (under) return take(picked.includes(under) ? picked : [under]);
+      const it = this.tool === "select" && !this.pattern ? this.modelChain(e) : null;
+      if (it) return [[label, () => {
+        if (this.modelPicks.length < 2) this.modelPicks = [];
+        this.modelPicks = [...this.modelPicks.filter(x => x.key !== it.key), it];
+        this.selection.clear();
+        this.render();
+        this.statusHint();
+        this.emitSel();
+      }]];
+      return picked.length ? take(picked) : [];
+    }
+    const it = this.modelChain(e);
+    return it && this.converting ? [[label, () => {
+      if (!this.converting) return;
+      this.converting.items = [...this.converting.items.filter(x => x.key !== it.key), it];
+      this.render();
+      this.statusHint();
+      this.onConvert?.();
+    }]] : [];
+  }
+
+  /** The loop of model edges a pick at the cursor would take with Select chain on; null over a face, nothing or a lone edge. */
+  private modelChain(e: { clientX: number; clientY: number }): ConvItem | null {
+    const it = this.reattaching || this.piercing ? null : this.host.convertPick?.(e as PointerEvent, true);
+    return it?.kind === "chain" ? it : null;
   }
 
   /** Add relation rows for the selection (FR-SK-054): the relations valid for it, then Merge points when it can. */

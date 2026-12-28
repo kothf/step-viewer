@@ -121,4 +121,23 @@ const n0 = (await st()).lines.length;
 await pg.locator("#mc-menu button", { hasText: "Make the offset" }).click(); await pg.waitForTimeout(250);
 s = await st();
 check("OF-16", ["Make the offset", "Reverse", "Cancel"].every(x => menu.some(m => m.endsWith(x))) && s.lines.length > n0, "right-click: Make the offset, Reverse, Cancel", { menu, n0, n: s.lines.length });
+await pg.keyboard.press("Control+z"); await idle(pg);
+// Select chain in the right-click menu, with the panel's Select chain off: the chain under the cursor is picked.
+await tool("o"); await pg.click('#mc-pm [data-a="ochain"]');
+{ const [x, y] = await P(-60, 0); await pg.mouse.move(x, y); await pg.mouse.click(x, y, { button: "right" }); }
+await pg.waitForTimeout(200);
+await pg.locator("#mc-menu button", { hasText: "Select chain" }).click(); await pg.waitForTimeout(200);
+s = await st();
+check("OF-17", s.tool === "offset" && s.picked === 3, "right-click a line, Select chain: its chain is picked for the offset", { picked: s.picked, rows: s.rows });
+await pg.keyboard.press("Escape"); await pg.click('#mc-pm [data-a="ochain"]'); await pg.keyboard.press("Escape");
+// The block's top face picked with Select, then Offset: its outline goes in by the distance.
+await click(80, -50); await tool("o"); await move(80, -40);
+s = await st();
+check("OF-18", s.picked === 4 && s.rows.length === 1 && is(s.pv, [-95, 95, -65, 65]), "a model face picked, then Offset: its whole outline is previewed", { picked: s.picked, rows: s.rows, pv: s.pv, hint: s.status }, await snap(pg, "face"));
+await click(80, -40); s = await st();
+check("OF-18b", s.lines.some(l => near(Math.abs(l[0]), 95) && near(Math.abs(l[2]), 95)), "and a click inside makes it", { last: s.lines.at(-1) });
+// Arrow keys step the distance like every number field, with the preview following.
+await click(-60, 0); await move(-20, 0); await pg.focus('#mc-pm [data-a="od"]'); const k0 = await st(); await pg.keyboard.press("ArrowUp"); await pg.waitForTimeout(150);
+const k1 = await st();
+check("OF-19", !!k1.pv && !is(k1.pv, k0.pv), "arrow up in Distance steps it and the preview follows", { was: k0.pv, now: k1.pv, v: await pg.inputValue('#mc-pm [data-a="od"]') });
 await finish(browser, pg);

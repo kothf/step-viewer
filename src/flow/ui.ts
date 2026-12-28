@@ -27,8 +27,9 @@ import { BLOWER_SIZES, FANS, FAN_SIZES, fanById, fanFrame } from "./fans";
 import { fanHole, withoutFans, type FanComp } from "./fanComps";
 import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
 import { BLOCKAGE_LIMIT, MACH_LIMIT, TRANSIENT_CFL, TRANSIENT_MAX_STEPS, TUNNEL_CELLS, RE_TUNNEL_TURBULENT, ANGLE_LIMIT, clipTris, defaultUp, frontalArea, tunnelBox, windAxes, windShadow, type TunnelResult } from "./tunnel";
+import { faceAxis } from "../topology";
 import { ALL_DIRS, DEFAULT_TU, TU_MAX, TU_MIN, parseTu, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, parsePoint, momentAt, momentCentre, sweepAbout, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, DEFAULT_SWEEPS, MAX_SWEEP, sweepChartSvg, sweepCsv, sweepProblem, sweepStudy, sweepValues, DEFAULT_TIME_LENGTHS, defaultFlowTime, flowTimeCsv, formatTime, parseTime, timeChartSvg, timeCsv, type SweepRow, type SweepWhat, type TunnelStudy } from "./study";
-import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, enclosureProblem, parseOpeningValue, setKind, shownOpening, shownFanFlow, drivesIn, DEFAULT_VENT, unitOf, openingCurve, useFan, DEFAULT_HEAT, WALL_HEAT_DEFAULT, heatProps, parsePower, parseTemp, type FlowHeatSetup, type WallHeat, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind, nextWallItem, wallItems, type FlowWallItem, type WallItemKind, nextPorous, fitPorous, parseSpeed, parseDrop, type FlowPorous, nextRotor, parseRpm, type FlowRotor, DEFAULT_PARTICLES, MAX_PARTICLES, PARTICLE_KINDS, particleGravity, parseDiameter, type FlowParticles } from "./study";
+import { rotorLine, DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, enclosureProblem, parseOpeningValue, setKind, shownOpening, shownFanFlow, drivesIn, DEFAULT_VENT, unitOf, openingCurve, useFan, DEFAULT_HEAT, WALL_HEAT_DEFAULT, heatProps, parsePower, parseTemp, type FlowHeatSetup, type WallHeat, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind, nextWallItem, wallItems, type FlowWallItem, type WallItemKind, nextPorous, fitPorous, parseSpeed, parseDrop, type FlowPorous, nextRotor, parseRpm, type FlowRotor, DEFAULT_PARTICLES, MAX_PARTICLES, PARTICLE_KINDS, particleGravity, parseDiameter, type FlowParticles } from "./study";
 
 export interface FlowHost {
   viewer: Viewer;
@@ -982,9 +983,8 @@ private get result(): FlowResult | null { const st = this.host.study(); return s
     return list.map(q => {
       const r = g.regions?.find(x => x.key === q.body);
       if (!r) throw new Error("E-FL-ROTOR");
-      const { lo, hi } = triBox(r.tris), d: [number, number, number] = [0, 0, 0];
-      d[q.axis] = 1;
-      return { tris: r.tris, o: [0, 1, 2].map(k => (lo[k] + hi[k]) / 2) as [number, number, number], d, rpm: q.rpm };
+      const { lo, hi } = triBox(r.tris);
+      return { tris: r.tris, ...rotorLine(q, lo, hi), rpm: q.rpm };
     });
   }
 
@@ -1042,7 +1042,17 @@ private get result(): FlowResult | null { const st = this.host.study(); return s
       const T = r.tris, cx = (T[i] + T[i + 3] + T[i + 6]) / 3 - px, cy = (T[i + 1] + T[i + 4] + T[i + 7]) / 3 - py, cz = (T[i + 2] + T[i + 5] + T[i + 8]) / 3 - pz, d = cx * cx + cy * cy + cz * cz;
       if (d < bd) { bd = d; best = r.key; }
     }
-    if (best) e.draft.body = best;
+    if (best) { if (e.draft.body !== best) delete e.draft.line; e.draft.body = best; }
+    // Its hub, bore or rim says the axis; one along X, Y or Z through the middle stays that.
+    const ax = faceAxis(this.host.model()?.faces[hit.faceId]), r = rs.find(x => x.key === e.draft.body);
+    if (ax && r) {
+      const u = [...ax.d] as [number, number, number], k = [0, 1, 2].reduce((a, i) => (Math.abs(u[i]) > Math.abs(u[a]) ? i : a), 0) as 0 | 1 | 2, { lo, hi } = triBox(r.tris);
+      if (u[k] < 0) for (let i = 0; i < 3; i++) u[i] = -u[i];
+      e.draft.axis = k;
+      e.draft.line = { o: [...ax.o] as [number, number, number], d: u };
+      const l = rotorLine(e.draft, lo, hi), size = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+      if (u[k] > 1 - 1e-9 && [0, 1, 2].every(i => Math.abs(l.o[i] - (lo[i] + hi[i]) / 2) < 1e-4 * size)) delete e.draft.line;
+    }
     this.host.render(); this.draw();
   }
 
@@ -1079,8 +1089,8 @@ private get result(): FlowResult | null { const st = this.host.study(); return s
       + `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="rname" value="${esc(d.name)}" spellcheck="false" translate="no" /></label>`
       + `<label class="pm-field"><span>${esc(t("Body"))}</span><select data-k="rbody" aria-describedby="sim-rbody-help">${bodies.map(b => `<option value="${esc(b.key)}"${b.key === d.body ? " selected" : ""} translate="no">${esc(b.name)}</option>`).join("")}</select></label>`
       + `<p class="sim-note muted" id="sim-rbody-help">${esc(t("Or click the body on the model: the fan wheel, impeller or stirrer. The other bodies stand still."))}</p>`
-      + `<label class="pm-field"><span>${esc(t("Axis"))}</span><select data-k="raxis" aria-describedby="sim-raxis-help">${[0, 1, 2].map(a => `<option value="${a}"${a === d.axis ? " selected" : ""} translate="no">${"XYZ"[a]}</option>`).join("")}</select></label>`
-      + `<p class="sim-note muted" id="sim-raxis-help">${esc(t("Through the middle of the body's box, along the model's X, Y or Z."))}</p>`
+      + `<label class="pm-field"><span>${esc(t("Axis"))}</span><select data-k="raxis" aria-describedby="sim-raxis-help">${[0, 1, 2].map(a => `<option value="${a}"${a === d.axis ? " selected" : ""} translate="no">${"XYZ"[a]}</option>`).join("").replaceAll(" selected", d.line ? "" : " selected")}${d.line ? `<option value="line" selected>${esc(t("Picked round face"))}</option>` : ""}</select></label>`
+      + `<p class="sim-note muted" id="sim-raxis-help">${esc(t("Click a round face of the body (its hub, bore or rim) to turn about its axis. X, Y and Z run through the middle of the body's box."))}</p>`
       + `<label class="pm-field"><span>${esc(t("Speed"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="rrpm" value="${esc(e.txt ?? num(d.rpm, 6))}" spellcheck="false" translate="no" aria-describedby="${bad ? "sim-rrpm-err " : ""}sim-rrpm-help"${bad ? ` aria-invalid="true"` : ""} /><span class="muted" translate="no">${esc(t("rpm"))}</span></span></label>`
       + (bad ? `<p class="sim-prob" id="sim-rrpm-err" data-v="rbad" role="alert">${esc(e.bad!)}</p>` : "")
       + `<p class="sim-note muted" id="sim-rrpm-help">${esc(t("Turns per minute, anticlockwise seen from the + end of the axis; a minus speed turns it the other way. Also rad/s or Hz."))}</p>`;
@@ -1089,8 +1099,8 @@ private get result(): FlowResult | null { const st = this.host.study(); return s
   private rotorChange(el: HTMLInputElement | HTMLSelectElement) {
     const e = this.redit!, d = e.draft, k = el.dataset.k ?? "";
     if (k === "rname") d.name = el.value.trim() || d.name;
-    else if (k === "rbody") d.body = el.value;
-    else if (k === "raxis") d.axis = Number(el.value) as 0 | 1 | 2;
+    else if (k === "rbody") { d.body = el.value; delete d.line; }
+    else if (k === "raxis") { if (el.value !== "line") { d.axis = Number(el.value) as 0 | 1 | 2; delete d.line; } }
     else if (k === "rrpm") {
       e.txt = el.value;
       const v = parseRpm(el.value);
@@ -1115,9 +1125,8 @@ private get result(): FlowResult | null { const st = this.host.study(); return s
       m.renderOrder = 2894; m.userData.flow = `rotor:${q.id}`; m.raycast = () => {};
       this.marks.add(m);
       // the axis, a little longer than the body along it
-      const { lo, hi } = triBox(r.tris), c = [0, 1, 2].map(k => (lo[k] + hi[k]) / 2), half = 0.75 * (hi[q.axis] - lo[q.axis]) + 0.1 * Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
-      const a = [...c], b = [...c];
-      a[q.axis] -= half; b[q.axis] += half;
+      const { lo, hi } = triBox(r.tris), l = rotorLine(q, lo, hi), half = 0.75 * (hi[q.axis] - lo[q.axis]) + 0.1 * Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+      const a = l.o.map((v, k) => v - half * l.d[k]), b = l.o.map((v, k) => v + half * l.d[k]);
       const line = new THREE.Line(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([...a, ...b], 3)), new THREE.LineDashedMaterial({ color, dashSize: half / 8, gapSize: half / 16, depthTest: false, transparent: true }));
       line.computeLineDistances(); line.renderOrder = 2903; line.userData.flow = `raxis:${q.id}`; line.raycast = () => {};
       this.marks.add(line);
@@ -1130,7 +1139,7 @@ private get result(): FlowResult | null { const st = this.host.study(); return s
     if (!list.length && this.rotorOff()) return "";
     const keys = new Set(this.host.bodies().map(b => b.key));
     const rows = list.map(q => {
-      const gone = !keys.has(q.body), meta = [this.bodyName(q.body), t("{n} rpm about {a}", { n: num(q.rpm, 5), a: "XYZ"[q.axis] })].join(" · ");
+      const gone = !keys.has(q.body), meta = [this.bodyName(q.body), t("{n} rpm about {a}", { n: num(q.rpm, 5), a: q.line ? t("a picked axis") : "XYZ"[q.axis] })].join(" · ");
       return `<li class="sim-row${gone ? " bad" : ""}${this.redit?.draft.id === q.id ? " cur" : ""}" data-id="${esc(q.id)}">`
         + `<button class="sim-name" data-a="redit" translate="no" title="${esc(t("Edit {name}", { name: q.name }))}" aria-label="${esc(t("Edit {name}", { name: q.name }))}"><i class="sim-dot rotor" aria-hidden="true"></i><span>${esc(q.name)}</span></button>`
         + `<span class="sim-meta" translate="no">${esc(meta)}</span>`
@@ -2571,7 +2580,7 @@ private get result(): FlowResult | null { const st = this.host.study(); return s
     let html = `<div class="sim-sec sim-ftime"><h4>${esc(t("Time"))}</h4>`
       + `<label class="chk" title="${esc(t("For a flow that changes, such as a pulsing pump: the flow is stepped in time, the openings are read at every step and the plots can be played"))}"><input type="checkbox" data-k="ftime"${tm ? " checked" : ""}${busy} />${esc(t("Step the flow in time"))}</label>`;
     if (tm) {
-      html += `<label class="pm-field" title="${esc(t("How long the flow runs, in seconds of flow time. With a unit if you like: 2 s, 500 ms"))}"><span>${esc(t("Flow time"))}</span><span class="pm-in"><input type="text" data-k="fend"${this.fv("fend", tm.text ?? formatTime(tm.end))} spellcheck="false" translate="no"${busy} /></span></label>${this.fm("fend")}`
+      html += `<label class="pm-field" title="${esc(t("How long the flow runs, in seconds of flow time. With a unit if you like: 2 s, 500 ms"))}"><span>${esc(t("Flow time"))}</span><span class="pm-in"><input type="text" data-spin data-k="fend"${this.fv("fend", tm.text ?? formatTime(tm.end))} spellcheck="false" translate="no"${busy} /></span></label>${this.fm("fend")}`
         + `<p class="sim-note muted" data-v="fpulses">${esc(pulsing.length ? t("Changing in time: {list}. Open an opening to change how.", { list: pulsing.map(o => o.name).join(", ") }) : t("Every opening holds its value, so the flow only settles. Open an inlet and pick how its value changes over time."))}</p>`;
       if (fl.heat?.on) html += `<p class="sim-prob" data-v="ftheat">${esc(t("A run in time has no temperature yet: turn off Heat in the flow, or the Time section"))}.</p>`;
     }
@@ -2663,7 +2672,7 @@ private get result(): FlowResult | null { const st = this.host.study(); return s
     const dirs = (k: string, cur: { axis: number; sign: number }, list: readonly { axis: number; sign: 1 | -1 }[], label: string) => `<select data-k="${k}" aria-label="${esc(label)}"${busy}>${list.map(d => `<option value="${d.sign > 0 ? "+" : "-"}${AXES[d.axis]}"${d.axis === cur.axis && d.sign === cur.sign ? " selected" : ""} translate="no">${dirLabel(d)}</option>`).join("")}</select>`;
     const sp = t("Air usually 1 to 60 m/s. With a unit if you like: 100 km/h, 60 mph");
     let wind = `<div class="sim-sec sim-wind"><h4>${esc(t("Wind"))}</h4>`
-      + `<label class="pm-field"><span>${esc(t("Speed"))}</span><span class="pm-in"><input type="text" data-k="tspeed"${this.fv("tspeed", shown)} title="${esc(sp)}" spellcheck="false" translate="no"${busy} />${bare && !this.bads.has("tspeed") ? `<span class="muted">m/s</span>` : ""}</span></label>${this.fm("tspeed")}`
+      + `<label class="pm-field"><span>${esc(t("Speed"))}</span><span class="pm-in"><input type="text" data-spin data-k="tspeed"${this.fv("tspeed", shown)} title="${esc(sp)}" spellcheck="false" translate="no"${busy} />${bare && !this.bads.has("tspeed") ? `<span class="muted">m/s</span>` : ""}</span></label>${this.fm("tspeed")}`
       + `<label class="pm-field" title="${esc(t("The way the air moves, along an axis of the model; the green arrow on the model shows it"))}"><span>${esc(t("Blows towards"))}</span>${dirs("twind", tn.wind, ALL_DIRS, t("Blows towards"))}</label>`;
     const overGround = tn.ground !== "none";
     const angIn = (k: "tattack" | "tslip", label: string, title: string, v: number, off: boolean) => `<label class="pm-field" title="${esc(title)}"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="${k}"${this.fv(k, off ? "0" : num(v, 3))} spellcheck="false" translate="no"${off ? ` disabled aria-description="${esc(t("Over a ground the wind stays level"))}"` : busy} /><span class="muted">°</span></span></label>${this.fm(k)}`;
@@ -2707,8 +2716,8 @@ private get result(): FlowResult | null { const st = this.host.study(); return s
       + sz("ahead", t("Ahead")) + sz("behind", tAs("Behind", "Behind (tunnel)")) + sz("side", t("To each side")) + sz("above", t(tn.ground === "none" ? "Above and below" : "Above"))
       + `<button class="btn small" data-a="tzoom" aria-pressed="${this.zoomed}">${esc(t("Show tunnel"))}</button></div>`;
     const ref = `<div class="sim-sec sim-refs"><h4>${esc(t("Reference values"))}</h4>`
-      + `<label class="pm-field" title="${esc(t("The area the coefficients are worked out on. Empty = the frontal area: the model's shadow along the wind. With a unit if you like: 2.2 m², 350 cm²"))}"><span>${esc(t("Area"))}</span><span class="pm-in"><input type="text" data-k="tarea"${this.fv("tarea", tn.area ? formatArea(tn.area) : "")} placeholder="${info ? esc(t("{a} (frontal)", { a: formatArea(info.frontal) })) : ""}" spellcheck="false" translate="no"${busy} /></span></label>${this.fm("tarea")}`
-      + `<label class="pm-field" title="${esc(t("For the Reynolds number and the moment coefficients. Empty = the model's length along the wind. With a unit if you like: 4.5 m, 120 mm"))}"><span>${esc(t("Length"))}</span><span class="pm-in"><input type="text" data-k="tlength"${this.fv("tlength", tn.length ? formatLength(tn.length) : "")} placeholder="${info ? esc(t("{l} (model)", { l: formatLength((info.hi[tn.wind.axis] - info.lo[tn.wind.axis]) * 1e-3) })) : ""}" spellcheck="false" translate="no"${busy} /></span></label>${this.fm("tlength")}`
+      + `<label class="pm-field" title="${esc(t("The area the coefficients are worked out on. Empty = the frontal area: the model's shadow along the wind. With a unit if you like: 2.2 m², 350 cm²"))}"><span>${esc(t("Area"))}</span><span class="pm-in"><input type="text" data-spin data-k="tarea"${this.fv("tarea", tn.area ? formatArea(tn.area) : "")} placeholder="${info ? esc(t("{a} (frontal)", { a: formatArea(info.frontal) })) : ""}" spellcheck="false" translate="no"${busy} /></span></label>${this.fm("tarea")}`
+      + `<label class="pm-field" title="${esc(t("For the Reynolds number and the moment coefficients. Empty = the model's length along the wind. With a unit if you like: 4.5 m, 120 mm"))}"><span>${esc(t("Length"))}</span><span class="pm-in"><input type="text" data-spin data-k="tlength"${this.fv("tlength", tn.length ? formatLength(tn.length) : "")} placeholder="${info ? esc(t("{l} (model)", { l: formatLength((info.hi[tn.wind.axis] - info.lo[tn.wind.axis]) * 1e-3) })) : ""}" spellcheck="false" translate="no"${busy} /></span></label>${this.fm("tlength")}`
       + `<label class="pm-field" title="${esc(t("The point the roll, yaw and pitch moments are taken about. Changing it needs no new solve."))}"><span>${esc(t("Moments about"))}</span><select data-k="tabout"${busy}><option value=""${!tn.about ? " selected" : ""}>${esc(t("Middle of the model"))}</option><option value="origin"${tn.about === "origin" ? " selected" : ""}>${esc(t("Origin"))}</option><option value="point"${Array.isArray(tn.about) ? " selected" : ""}>${esc(t("A point…"))}</option></select></label>`
       + (Array.isArray(tn.about) ? `<label class="pm-field" title="${esc(t("X, Y, Z in the model's axes, mm. For a wing: a quarter of the chord behind the leading edge"))}"><span>${esc(t("Point"))}</span><span class="pm-in"><input type="text" data-k="taboutpt"${this.fv("taboutpt", tn.about.map(v => num(v, 6)).join(", "))} spellcheck="false" translate="no"${busy} /><span class="muted" translate="no">mm</span></span></label>${this.fm("taboutpt")}` : "")
       + `</div>`;
@@ -2719,7 +2728,7 @@ private get result(): FlowResult | null { const st = this.host.study(); return s
     if (tm) {
       const h = Lm / TUNNEL_CELLS[Math.max(0, Math.min(6, Math.round(fl.level) - 1))], dt = h > 0 ? TRANSIENT_CFL * h / tn.speed : 0;
       const steps = dt > 0 ? Math.min(TRANSIENT_MAX_STEPS, Math.ceil(tm.end / dt - 1e-9)) : 0;
-      time += `<label class="pm-field" title="${esc(t("How long the flow runs, in seconds of flow time. With a unit if you like: 2 s, 500 ms"))}"><span>${esc(t("Flow time"))}</span><span class="pm-in"><input type="text" data-k="tend"${this.fv("tend", tm.text ?? formatTime(tm.end))} spellcheck="false" translate="no"${busy} /></span></label>${this.fm("tend")}`
+      time += `<label class="pm-field" title="${esc(t("How long the flow runs, in seconds of flow time. With a unit if you like: 2 s, 500 ms"))}"><span>${esc(t("Flow time"))}</span><span class="pm-in"><input type="text" data-spin data-k="tend"${this.fv("tend", tm.text ?? formatTime(tm.end))} spellcheck="false" translate="no"${busy} /></span></label>${this.fm("tend")}`
         + (steps ? `<p class="sim-note muted" data-v="tsteps0">${esc(t("About {n} steps; the wind passes the model {k} times. The forces are averaged over the second half.", { n: steps.toLocaleString(), k: num(tm.end * tn.speed / (Lm || 1), 3) }))}</p>` : "")
         + (tn.sweep ? `<p class="sim-prob" data-v="ttsweep">${esc(t("A run in time and a sweep do not go together: turn one of them off"))}.</p>` : "");
     }
@@ -3030,7 +3039,7 @@ private get result(): FlowResult | null { const st = this.host.study(); return s
       + `</select></label>`
       + (lib ? `<p class="sim-note muted" data-v="ofanmodelnote">${esc(t("Source: {s}. Type a number below to use your own.", { s: t(lib.source) }))}</p>`
         : `<p class="sim-note muted">${esc(t("From the library, or type the two numbers of your data sheet below."))}</p>`);
-    const fan = d.type !== "fan" ? "" : `<label class="pm-field"><span>${esc(t("Free flow"))}</span><span class="pm-in"><input type="text" data-k="ofan" value="${esc(shown2)}" title="${esc(range2)}" spellcheck="false" translate="no"${e.bad2 ? ` aria-invalid="true" aria-describedby="sim-ofan-err"` : ""} />${bare2 ? `<span class="muted">${esc(unitOf("flow"))}</span>` : ""}</span></label>`
+    const fan = d.type !== "fan" ? "" : `<label class="pm-field"><span>${esc(t("Free flow"))}</span><span class="pm-in"><input type="text" data-spin data-k="ofan" value="${esc(shown2)}" title="${esc(range2)}" spellcheck="false" translate="no"${e.bad2 ? ` aria-invalid="true" aria-describedby="sim-ofan-err"` : ""} />${bare2 ? `<span class="muted">${esc(unitOf("flow"))}</span>` : ""}</span></label>`
       + (e.bad2 ? `<p class="sim-prob" id="sim-ofan-err" data-v="ofanbad" role="alert">${esc(e.bad2)}</p>` : `<p class="sim-note muted">${esc(range2)}</p>`)
       + `<p class="sim-note muted" data-v="ofannote">${esc(lib ? (lib.kind === "blower" ? t("Between these two numbers it follows a typical radial blower curve (makers publish theirs only as a picture). Put this opening on the blower's outlet. The solve finds where the curve meets what the model resists with.") : t("Between these two numbers it follows a typical axial curve (makers publish theirs only as a picture). The solve finds where it meets what the model resists with.")) : t("Between the two numbers the fan's pressure is taken to fall in a straight line. The flow found is where that line meets what the model resists with."))}</p>`;
     const vent = d.type !== "vent" ? "" : `<p class="sim-note muted" data-v="oventk">${esc(t("Loss coefficient K = {k}: the flow loses K times its dynamic pressure, counted on the whole opening", { k: num(d.value, 3) }))}</p>`;
@@ -3040,7 +3049,7 @@ private get result(): FlowResult | null { const st = this.host.study(); return s
       + `<fieldset class="pm-group"><legend>${esc(t("Condition"))}</legend>`
       + `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="okind">${OPENING_KINDS.map(k => `<option value="${k}"${k === kind ? " selected" : ""}>${esc(t(k === "pressure" ? "Outlet: open to a pressure" : OPENING_LABEL[k]))}</option>`).join("")}</select></label>`
       + pick
-      + `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" data-k="oval" value="${esc(shown)}" title="${esc(range)}" spellcheck="false" translate="no"${e.bad ? ` aria-invalid="true" aria-describedby="sim-oval-err"` : ""} />${unit ? `<span class="muted">${esc(unit)}</span>` : ""}</span></label>`
+      + `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" data-spin data-k="oval" value="${esc(shown)}" title="${esc(range)}" spellcheck="false" translate="no"${e.bad ? ` aria-invalid="true" aria-describedby="sim-oval-err"` : ""} />${unit ? `<span class="muted">${esc(unit)}</span>` : ""}</span></label>`
       + (e.bad ? `<p class="sim-prob" id="sim-oval-err" data-v="ovalbad" role="alert">${esc(e.bad)}</p>` : `<p class="sim-note muted">${esc(range)}</p>`)
       + fan + vent
       + `</fieldset>`
@@ -3058,7 +3067,7 @@ private get result(): FlowResult | null { const st = this.host.study(); return s
     const p = d.pulse, kind = p?.kind ?? "", inTime = !!this.setup()?.time, bp = e.badP;
     const field = (k: string, label: string, v: string, unit: string, help: string) => {
       const bad = bp?.k === k;
-      return `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" data-k="${k}" value="${esc(bad ? bp!.text : v)}" title="${esc(help)}" spellcheck="false" translate="no"${bad ? ` aria-invalid="true" aria-describedby="sim-${k}-err"` : ""} />${unit ? `<span class="muted" translate="no">${unit}</span>` : ""}</span></label>`
+      return `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" data-spin data-k="${k}" value="${esc(bad ? bp!.text : v)}" title="${esc(help)}" spellcheck="false" translate="no"${bad ? ` aria-invalid="true" aria-describedby="sim-${k}-err"` : ""} />${unit ? `<span class="muted" translate="no">${unit}</span>` : ""}</span></label>`
         + (bad ? `<p class="sim-prob" id="sim-${k}-err" data-v="pulsebad" role="alert">${esc(bp!.msg)}</p>` : "");
     };
     let html = `<fieldset class="pm-group sim-pulse"><legend>${esc(t("Over time"))}</legend>`

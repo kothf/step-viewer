@@ -3,8 +3,9 @@
 // Hole feature data for hole callouts (FR-DRW-022). Runs in the drawing worker after a rebuild,
 // so the points always follow the part.
 import type { V3 } from "../kernel/drawing";
-import type { EdgeRef, Frame, HoleFeature, PartDoc, SketchFeature, SkEnt } from "../model/types";
+import type { EdgeRef, FeatureCopies, Frame, HoleFeature, PartDoc, SketchFeature, SkEnt } from "../model/types";
 import { threadThrough } from "../model/types";
+import { carryThreads, onWall, threadOwners, type OwnedThread } from "../model/threads";
 import { loopPolygon, sketchCurves, type Seg } from "../sketch/profile";
 
 /** A model dimension in 3D: linear between two points (along `dir`, or aligned), or radial on a circle. */
@@ -59,10 +60,10 @@ export function segPoints(s: Seg): [number, number][] {
 const at = (fr: Frame, x: number, y: number): V3 => [fr.o[0] + fr.x[0] * x + fr.y[0] * y, fr.o[1] + fr.x[1] * x + fr.y[1] * y, fr.o[2] + fr.x[2] * x + fr.y[2] * y];
 const add = (a: V3, b: V3, s = 1): V3 => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
 
-export function modelItems(doc: PartDoc, frames: Record<string, Frame>, sketches: Record<string, SketchFeature> = {}, edgeCircle?: EdgeCircle): { items: ModelItem[]; holes: HoleInfo[]; threads: ThreadInfo[]; sketches: SketchInfo[] } {
-  const items: ModelItem[] = [], holes: HoleInfo[] = [], threads: ThreadInfo[] = [], shown: SketchInfo[] = [];
+export function modelItems(doc: PartDoc, frames: Record<string, Frame>, sketches: Record<string, SketchFeature> = {}, edgeCircle?: EdgeCircle, copies?: Record<string, FeatureCopies>, walls?: { o: V3; d: V3; r: number }[]): { items: ModelItem[]; holes: HoleInfo[]; threads: ThreadInfo[]; sketches: SketchInfo[] } {
+  const items: ModelItem[] = [], holes: HoleInfo[] = [], owned: OwnedThread<ThreadInfo>[] = [], shown: SketchInfo[] = [];
   const feats = doc.rollback != null ? doc.features.slice(0, doc.rollback + 1) : doc.features;
-  for (const f0 of feats) {
+  for (const [at0, f0] of feats.entries()) {
     if (f0.suppressed) continue;
     const fr = frames[f0.id];
     if (f0.type === "sketch" && fr) {
@@ -128,11 +129,13 @@ export function modelItems(doc: PartDoc, frames: Record<string, Frame>, sketches
       // A tapped hole carries its cosmetic thread (as a CAD app's hole command does): the major diameter over the
       // thread depth, or the whole drill when it has none.
       const major = f0.kind === "tapped" && !f0.threadMode ? f0.major ?? (f0.size ? parseFloat(f0.size.replace(/^M/i, "")) : NaN) : NaN;
-      if (major > f0.diameter.v) h.pts.forEach((c, i) => threads.push({ id: `${f0.id}:${i}`, c, ax: h.n, r: f0.diameter.v / 2, d: major, L: f0.threadDepth && !threadThrough(f0) ? f0.threadDepth.v : null, internal: true, ...(f0.size ? { size: f0.size } : {}) }));
+      if (major > f0.diameter.v) h.pts.forEach((c, i) => owned.push({ of: [f0.id], at: at0, t: { id: `${f0.id}:${i}`, c, ax: h.n, r: f0.diameter.v / 2, d: major, L: f0.threadDepth && !threadThrough(f0) ? f0.threadDepth.v : null, internal: true, ...(f0.size ? { size: f0.size } : {}) } }));
     } else if (f0.type === "thread" && !f0.modelled && f0.edge && edgeCircle) {
       const e = edgeCircle(f0.edge);
-      if (e) threads.push({ id: f0.id, ...e, d: f0.diameter.v, L: f0.upToEnd ? null : f0.length.v, internal: !!f0.internal, ...(f0.size ? { size: f0.size } : {}) });
+      if (e) owned.push({ of: threadOwners(feats, f0.edge.faces), at: at0, fixed: true, t: { id: f0.id, ...e, d: f0.diameter.v, L: f0.upToEnd ? null : f0.length.v, internal: !!f0.internal, ...(f0.size ? { size: f0.size } : {}) } });
     }
   }
+  // A thread on a copied hole or shaft is on its copies too.
+  const threads = carryThreads(feats, owned, copies, walls && onWall(walls));
   return { items, holes, threads, sketches: shown };
 }

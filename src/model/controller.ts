@@ -41,6 +41,8 @@ import { overwriteAsk, saveFailText, writeHandle } from "../saveFile";
 import { journalDrop, journalKeep, journalList, type JournalEntry } from "./journal";
 import { resultsOf, takeResults } from "../sim/resultsFile";
 import { decodePreview, encodePreview } from "./preview";
+import { copyPlaces } from "./copyPlaces";
+import { carryThreads, onWall, threadOwners, type OwnedThread } from "./threads";
 import { snapshotList, snapshotRead, snapshotSave, SNAPSHOT_KEEP } from "./snapshots";
 import { KERNEL_MEMORY, KERNEL_OFFLINE_TEXT, kernelOffline, ModelKernel, type Rebuild, type MeshSolidReport } from "./kernelClient";
 import { pathId, hasDir2, dir2Apart, dir2Blind, clearDir2, threadThrough, holeExits, headKind, holeCount, DIR2_ENDS, type Dir2End } from "./types";
@@ -79,6 +81,7 @@ function holeTitle(f: HoleFeature) { return `${f.size ?? `Ø${trimNum(f.diameter
 import { evalVars, exprTargets, refreshExprs, renameEverywhere, validVarName } from "./params";
 import { changedVars, startsVarsEvent } from "../script/events";
 import { STD_FRAMES } from "../kernel/model";
+import { faceAxis } from "../topology";
 import { guessHows, HOW_ICON, HOW_LABEL, howsOf, shapeOf, type PlaneHow, type RefGeo } from "../refPlane";
 import { itemKey, planeItems, setPlaneItems } from "./planeRefs";
 import { wireClearBox } from "../boxClearUi";
@@ -135,7 +138,7 @@ import { boxFilled, boxItems, boxKeys, clearBox, removeBoxItem, type BoxItem } f
 import type { Study } from "../sim/types";
 import { lightenedDoc, milledDoc } from "../topo/makePart";
 import type { MillResult } from "../topo/mill";
-import { autosaveDelay, getPref, loadPrefs, newPartMaterial, onPrefs, qualityFactor, stepFor, type Prefs } from "../prefs";
+import { autosaveDelay, getPref, loadPrefs, newPartMaterial, onPrefs, qualityFactor, setPrefs, stepFor, type Prefs } from "../prefs";
 
 /** A drag handle in the view: an arrow, or the revolve angle grip (`ang`: centre on the axis, unit axis, radius vector at 0°). */
 type DragArrow = { obj: THREE.Group; pick: THREE.Mesh; base: THREE.Vector3; dir: THREE.Vector3; scale: number; mid: boolean; key: string; label?: HTMLElement; ang?: { c: THREE.Vector3; u: THREE.Vector3; r: THREE.Vector3; arc: THREE.Line; head: THREE.Group } };
@@ -229,7 +232,7 @@ type Mode =
   /** Picking a sketch plane: for a new sketch, or for an existing one (`edit`: Edit sketch plane, FR-SK-007). */
   | { kind: "plane"; edit?: { id: string; plane: PlaneRef; xAxis?: SketchFeature["xAxis"]; pickX?: boolean } }
   | { kind: "sketch"; id: string; editor: SketchEditor; entry: string; isNew: boolean }
-  | { kind: "feature"; draft: Feature; index: number; isNew: boolean; focus?: Focus; instant?: boolean; tried?: boolean; /** What ✓ found missing, for the draft it was pressed on. */ lack?: { draft: string; text: string } }
+  | { kind: "feature"; draft: Feature; index: number; isNew: boolean; focus?: Focus; instant?: boolean; tried?: boolean; /** The copies take long to build: Automatic preview outlines them. */ slow?: number; /** What ✓ found missing, for the draft it was pressed on. */ lack?: { draft: string; text: string } }
   | { kind: "props"; draft: PartDoc }
   | { kind: "eq"; draft: GlobalVar[] }
   | { kind: "cfg" };
@@ -269,15 +272,23 @@ function freePoints(sk: Feature): { id: string; x: number; y: number }[] {
   for (const e of sk.ents) if (e.t === "spline") for (const q of e.pts) used.add(q);
   return sk.ents.filter(e => e.t === "point" && !used.has(e.id)) as { id: string; x: number; y: number }[];
 }
+/** A cosmetic thread in the view: `both` = a ring at each end with four lines between (a Cosmetic thread), else one at the start. */
+interface ViewThread { c: V3; ax: V3; r: number; d: number; L: number; pitch: number; internal: boolean; both?: boolean }
 /** Features whose result mirror and patterns can copy. */
 const SEED_TYPES = new Set(["extrude", "revolve", "mirror", "lpattern", "cpattern", "spattern", "hole"]);
-const canSeed = (f: Feature | undefined) => !!f && (SEED_TYPES.has(f.type) || (f.type === "thread" && !!f.modelled));
+const canSeed = (f: Feature | undefined) => !!f && (SEED_TYPES.has(f.type) || f.type === "thread");
 
 const DEFAULT_COLOR: V3 = NO_COLOR;
 const STD_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
 /** Tree icons by feature type. */
 /** Feature commands that never take a plane: the standard planes stay out of the view while they are open. */
 const NO_PLANES = new Set<string>(["smbase", "smflange", "smhem", "smflat", "smtab", "smbend", "smjog", "smcorner", "smclosed", "smmiter", "smswept", "smloft", "smcross", "smvent", "smform", "smunfold", "smfold", "smrelief", "smgusset", "smcut", "smconvert", "sminsert", "smtabslot", "smrip", "member", "endcap", "gusset", "weldbead", "trimext", "extrude", "revolve", "fillet", "chamfer", "shell", "thread", "sweep", "loft", "rib", "delface", "moveface", "dome", "wrap", "deform", "combine", "indent", "delbody", "movebody", "scale", "heal", "import", "sketch3d", "custom", "helix", "curve", "point", "csys", "lpattern", "cpattern", "spattern", "flex", "intersect", "split", "knit", "thicken", "offsurf", "extendsurf", "untrimsurf", "fillsurf", "loftsurf", "sweepsurf", "planesurf", "extsurf", "revsurf", "replaceface"]);
+/** Commands whose preview can be turned off (Settings ▸ Modelling); the others need the built result to work on. */
+const PREVIEW_TYPES = new Set<string>(["extrude", "revolve", "fillet", "chamfer", "shell", "draft", "mirror", "lpattern", "cpattern", "spattern", "thread", "sweep", "loft", "rib", "dome", "wrap", "scale", "movebody", "combine", "indent", "moveface", "thicken"]);
+/** Commands whose new faces are tinted yellow while their panel is open, besides extrude, revolve and sheet metal. */
+const TINTED = new Set<string>(["mirror", "lpattern", "cpattern", "spattern", "sweep", "loft", "rib", "dome", "wrap", "movebody", "indent"]);
+/** From this many milliseconds on, Automatic preview outlines a pattern's copies instead of building them at each change. */
+const SLOW_COPIES = 700;
 /** Commands built on a sketch: one selected before the command that they cannot use is said, not dropped in silence. */
 const SKETCH_TAKERS = new Set<string>(["extrude", "revolve", "helix", "sweep", "loft", "rib", "split", "wrap", "planesurf", "extsurf", "revsurf", "loftsurf", "sweepsurf", "curve", "spattern", "member", "smbase", "smtab", "smbend", "smjog", "smmiter", "smswept", "smloft", "smvent", "smcut"]);
 /** A sketch with something to extrude, revolve or follow: not only points or construction lines. */
@@ -1047,6 +1058,112 @@ export class ModelController {
   private rebuildGen = 0;
   /** The feature draft the last finished rebuild showed (JSON), so ✓ knows the panel's error is current. */
   private shownDraft = "";
+  /** What the body before a command was built from, while only that is shown (Preview off or outlines). */
+  private shownBase = "";
+  /** The draft ✓ is having built before it goes in, when the preview does not build it. */
+  private buildNow = "";
+
+  /** Whether the kernel builds the open draft now though the preview leaves it out: ✓ was pressed on it. */
+  private draftBuilding(m: Extract<Mode, { kind: "feature" }>) { return !!this.buildNow && this.buildNow === JSON.stringify(m.draft); }
+
+  /**
+   * What the open command shows before ✓ (Preview in its panel, Settings ▸ Modelling): "full" = the built result, "quick"
+   * = the body before it with the copies outlined (patterns and mirrors only), "off" = the body before it.
+   */
+  private previewHow(m: Extract<Mode, { kind: "feature" }>): "full" | "quick" | "off" {
+    const f = m.draft, p = getPref("livePreview");
+    if (!PREVIEW_TYPES.has(f.type) || p === "full") return "full";
+    if (p === "off") return "off";
+    return (p === "quick" || m.slow) && this.quickPlaces(f) ? "quick" : "full";
+  }
+
+  /** Where the open pattern or mirror puts its copies, when the page can tell and the view shows what it copies. */
+  private quickPlaces(f: Feature, all = false) {
+    if (f.type !== "mirror" && f.type !== "lpattern" && f.type !== "cpattern") return null;
+    const geo = { line: (r: LineRef | undefined) => this.lineGeo(r), plane: (r: PlaneRef | undefined) => { const g = r ? this.planeItemGeo({ plane: r, how: "coincident" }) : null; return g?.k === "plane" ? { o: g.p, n: g.n } : null; } };
+    const at = copyPlaces(all && f.type !== "mirror" ? { ...f, skip: [] } : f, geo);
+    return at && this.seedFaces(f).length ? at : null;
+  }
+
+  /** The shown faces of what a pattern or mirror copies. */
+  private seedFaces(f: CopyFeature): number[] {
+    const names = this.last?.faceNames ?? [], all = names.map((_n, i) => i), mine = `${f.id}:`;
+    const keep = (test: (n: string, i: number) => boolean) => all.filter(i => !!names[i] && !names[i].startsWith(mine) && test(names[i], i));
+    if (f.copy === "faces") { const s = new Set((f.faces ?? []).map(x => x.name)); return keep(n => s.has(n)); }
+    if (f.copy === "bodies") {
+      const bodies = this.last?.bodies ?? [], refs = new Set((f.bodies ?? []).map(x => x.name));
+      const keys = bodies.filter(b => { const on = bodyFaces(bodies, [b.key]); return names.some((n, i) => on(i) && refs.has(n)); }).map(b => b.key), on = bodyFaces(bodies, keys);
+      return keep((_n, i) => on(i));
+    }
+    if (f.type === "mirror" && !f.features.length) return keep(() => true);
+    // A pattern copied by this one brings along what it copied.
+    const ids = new Set<string>(), add = (id: string) => { if (ids.has(id)) return; ids.add(id); const g = this.store?.feature(id); if (g && isCopy(g) && (g.copy ?? "features") === "features") g.features.forEach(add); };
+    f.features.forEach(add);
+    return keep(n => ids.has(n.split(":")[0]));
+  }
+
+  /** The copies of the open pattern or mirror as see-through outlines of what they copy, at once and without the kernel. */
+  private drawQuickCopies() {
+    const m = this.mode, part = this.host.viewer.parts[0];
+    if (m.kind !== "feature" || !isCopy(m.draft) || !part || this.previewHow(m) !== "quick" || this.draftBuilding(m)) return;
+    const f = m.draft, places = this.quickPlaces(f);
+    if (!places?.length) return;
+    const faces = new Set(this.seedFaces(f)), data = part.data, pos: number[] = [];
+    for (const i of faces) { const fc = data.faces[i]; if (fc) for (let k = fc.triStart * 3; k < (fc.triStart + fc.triCount) * 3; k++) { const v = data.index[k] * 3; pos.push(data.positions[v], data.positions[v + 1], data.positions[v + 2]); } }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    const mesh = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: 0xffd43b, transparent: true, opacity: 0.35, depthWrite: false, depthTest: false, side: THREE.DoubleSide }), places.length);
+    const M = new THREE.Matrix4(), lines: number[] = [], P = new THREE.Vector3();
+    const segs: number[] = [];
+    for (const e of data.edges) if (faces.has(e.faces[0]) || faces.has(e.faces[1])) for (let k = 0; k + 5 < e.pts.length; k += 3) segs.push(...e.pts.slice(k, k + 6));
+    places.forEach((q, i) => {
+      M.set(q.m[0], q.m[1], q.m[2], q.m[3], q.m[4], q.m[5], q.m[6], q.m[7], q.m[8], q.m[9], q.m[10], q.m[11], 0, 0, 0, 1);
+      mesh.setMatrixAt(i, M);
+      // Past a few hundred thousand points the edges cost more than they show.
+      if (segs.length * places.length < 6e5) for (let k = 0; k < segs.length; k += 3) { P.set(segs[k], segs[k + 1], segs[k + 2]).applyMatrix4(M); lines.push(P.x, P.y, P.z); }
+    });
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 2350;
+    mesh.raycast = () => {};
+    mesh.userData.quickCopies = places.length;
+    this.decor.add(mesh);
+    if (lines.length) {
+      const eg = new THREE.BufferGeometry();
+      eg.setAttribute("position", new THREE.Float32BufferAttribute(lines, 3));
+      const l = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: 0xe8a800, transparent: true, opacity: 0.9, depthTest: false }));
+      l.renderOrder = 2351;
+      l.frustumCulled = false;
+      l.raycast = () => {};
+      this.decor.add(l);
+    }
+  }
+
+  /** The instance dots and direction arrows of outlined copies, which the kernel otherwise sends with the result. */
+  private quickSpots() {
+    const m = this.mode;
+    if (m.kind !== "feature" || !this.last || !isCopy(m.draft) || m.draft.type === "mirror" || this.previewHow(m) !== "quick" || this.draftBuilding(m)) return;
+    const f = m.draft, places = this.quickPlaces(f, true), data = this.host.viewer.parts[0]?.data;
+    if (!places || !data) return;
+    const b = new THREE.Box3(), P = new THREE.Vector3();
+    for (const i of this.seedFaces(f)) for (const k of data.faces[i]?.edges ?? []) { const p = data.edges[k]?.pts ?? []; for (let j = 0; j + 2 < p.length; j += 3) b.expandByPoint(P.set(p[j], p[j + 1], p[j + 2])); }
+    if (b.isEmpty()) return;
+    const c = b.getCenter(new THREE.Vector3()), at = (q: number[]): V3 => [0, 1, 2].map(i => q[4 * i] * c.x + q[4 * i + 1] * c.y + q[4 * i + 2] * c.z + q[4 * i + 3]) as V3;
+    const spots = places.map(q => ({ key: q.key, p: at(q.m) })) as { key: string; p: V3; d?: V3 }[];
+    if (f.type === "lpattern") for (const [key, ref, flip] of [["@1", f.dir, f.flip], ["@2", f.dir2, f.flip2]] as const) { const l = this.lineGeo(ref); if (l) spots.push({ key, p: [c.x, c.y, c.z], d: l.d.map(x => (flip ? -x : x)) as V3 }); }
+    this.last.spots = { ...this.last.spots, [f.id]: spots };
+  }
+
+  /** The Preview row of a command panel, with what it means now. */
+  private previewField(m: Extract<Mode, { kind: "feature" }>): string {
+    const f = m.draft;
+    if (!PREVIEW_TYPES.has(f.type)) return "";
+    const p = getPref("livePreview"), copies = f.type === "mirror" || f.type === "lpattern" || f.type === "cpattern";
+    const opts: [string, string][] = copies ? [["auto", t("Automatic")], ["full", t("Full")], ["quick", t("Outlines")], ["off", t("Off")]] : [["auto", t("On")], ["off", t("Off")]];
+    const how = this.previewHow(m), cur = copies || p === "off" ? p : "auto";
+    const help = how === "off" ? t("The result shows after ✓.") : how === "quick" ? (p === "auto" && m.slow ? t("Building the copies takes {n} s, so they are outlined; ✓ builds them.", { n: trimNum(m.slow / 1000, 1) }) : t("The copies are outlined; ✓ builds them.")) : "";
+    return `<label class="pm-field"><span>${esc(t("Preview"))}</span><select data-k="livePreview"${help ? ' aria-describedby="mc-pvhelp"' : ""}>${opts.map(([v, l]) => `<option value="${v}"${v === cur ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
+      + (help ? `<p class="pm-help muted" id="mc-pvhelp" data-v="preview">${esc(help)}</p>` : "");
+  }
   private staleTimer = 0;
   private rebuildMs = 0;
   /** Undo mark taken when a sketch was opened: leaving it merges its steps (FR-UND-003). */
@@ -1692,6 +1809,8 @@ export class ModelController {
     } else if (m.kind === "feature") {
       const f = structuredClone(m.draft);
       if (m.isNew) d.features.splice(m.index, 0, f); else d.features[m.index] = f;
+      // Preview off, or the copies only outlined: the body before the command.
+      if (this.previewHow(m) !== "full" && !this.draftBuilding(m)) { d.rollback = m.index; return d; }
       // Fillet and chamfer pick edges on the body before them; extrude, revolve and planes preview live.
       // Delete body shows the bodies before it, the doomed ones tinted (drawDelBodies), so a pick can be clicked again.
       d.rollback = f.type === "fillet" || f.type === "chamfer" || f.type === "smconvert" || f.type === "sminsert" || f.type === "delbody" ? m.index : m.index + 1;
@@ -1708,7 +1827,17 @@ export class ModelController {
     if (!quiet) this.setBusy(1);
     const m = this.mode;
     const d = m.kind === "feature" ? m.draft : null;
-    const previewAt = m.kind === "feature" && d && (((d.type === "fillet" || d.type === "chamfer") && roundReady(d)) || ((d.type === "smconvert" || d.type === "sminsert") && !!d.face.name) || ((d.type === "extrude" || d.type === "revolve" || d.type === "sweep" || d.type === "loft") && d.op === "cut")) ? m.index : undefined;
+    const plain = m.kind === "feature" && this.previewHow(m) !== "full" && !this.draftBuilding(m);
+    // The same body before the command is on screen already: only the outlines move.
+    const base = plain ? JSON.stringify([doc.features.slice(0, m.index), doc.vars, doc.bodies, doc.color, doc.faceColors, doc.featureColors]) : "";
+    if (plain && base === this.shownBase && this.last) {
+      if (!quiet) this.setBusy(-1);
+      this.shownDraft = JSON.stringify(d);
+      this.drawDecor();
+      this.renderPanel();
+      return;
+    }
+    const previewAt = m.kind === "feature" && !plain && d && (((d.type === "fillet" || d.type === "chamfer") && roundReady(d)) || ((d.type === "smconvert" || d.type === "sminsert") && !!d.face.name) || ((d.type === "extrude" || d.type === "revolve" || d.type === "sweep" || d.type === "loft") && d.op === "cut")) ? m.index : undefined;
     const gen = ++this.rebuildGen;
     const rolled = m.kind === "sketch" || m.kind === "plane";
     clearTimeout(this.staleTimer);
@@ -1726,6 +1855,8 @@ export class ModelController {
     if (!this.arrowDrag) this.pushFace = null;
     if (gen === this.rebuildGen) {
       this.shownDraft = d ? JSON.stringify(d) : "";
+      this.shownBase = base;
+      if (m.kind === "feature") { const ms = r.took?.[m.draft.id]; if (ms !== undefined) m.slow = ms > SLOW_COPIES ? ms : undefined; }
       this.shownRolled = rolled;
       if (m.kind === "none" && !this.instantDoc) this.fullData = r.data;
     }
@@ -1919,8 +2050,82 @@ export class ModelController {
     }
     const axes = fs.filter(g => g.type === "axis" && !g.suppressed);
     html += `<optgroup label="${esc(t("Axes"))}">${axes.map(g => o(`ax:${g.id}`, featureLabel(g.name))).join("")}${(["X", "Y", "Z"] as const).map(a => o(`std:${a}`, t("{a} axis", { a }))).join("")}</optgroup>`;
-    if (cur === "edge") html += o("edge", t("Straight edge (picked in the view)"));
+    if (cur === "edge" || cur === "face") html += o(cur, cur === "face" ? this.lineLabel(f.axisRef) : t("Edge (picked in the view)"));
     return html;
+  }
+
+  /** Whether a face reference is to a round face, whose axis is then meant. */
+  private roundRef(r: FaceRef): boolean {
+    const names = this.last?.faceNames ?? [], i = names.indexOf(r.name);
+    return i >= 0 && !!faceAxis(this.host.viewer.parts[0]?.data.faces[i]);
+  }
+
+  /** Where a direction or axis reference runs in the shown part: a point on it and its unit direction. */
+  private lineGeo(r: LineRef | undefined): { o: V3; d: V3 } | null {
+    if (!r) return null;
+    if (r.sk) {
+      const g = this.store?.feature(r.sk.sketch), l = g?.type === "sketch" ? g.ents.find(e => e.id === r.sk!.ent) : undefined;
+      if (g?.type !== "sketch" || l?.t !== "line") return null;
+      const pa = g.ents.find(e => e.id === l.a), pb = g.ents.find(e => e.id === l.b);
+      if (pa?.t !== "point" || pb?.t !== "point") return null;
+      const fr = this.frameOf(g), dx = pb.x - pa.x, dy = pb.y - pa.y, n = Math.hypot(dx, dy);
+      return n < 1e-9 ? null : { o: [0, 1, 2].map(k => fr.o[k] + fr.x[k] * pa.x + fr.y[k] * pa.y) as V3, d: [0, 1, 2].map(k => (fr.x[k] * dx + fr.y[k] * dy) / n) as V3 };
+    }
+    const g = this.planeItemGeo({ line: r, how: "coincident" });
+    if (g?.k === "axis") return { o: g.p, d: g.d };
+    const p = r.face ? this.planeItemGeo({ plane: { face: r.face }, how: "coincident" }) : null;
+    return p?.k === "plane" ? { o: p.p, d: p.n } : null;
+  }
+
+  /**
+   * What a click means where an axis is asked for, the same in every command: a sketch line near the pointer,
+   * a straight or round edge, a reference axis, a round face (its axis), and with `flat` a flat face (its normal).
+   */
+  private axisAt(e: { clientX: number; clientY: number }, before: number, own: (name: string) => boolean = () => false, flat = false): LineRef | null {
+    const sl = this.sketchLineAt(e.clientX, e.clientY, before);
+    if (sl) return { sk: sl };
+    const hit = this.host.edgeAt(e.clientX, e.clientY);
+    if (hit?.edge) {
+      const er = ["line", "circle", "arc"].includes(hit.edge.type) ? this.refOfEdge(hit.edge) : null;
+      if (er && !er.faces.some(own)) return { edge: er };
+    }
+    const ax = this.refAxisAt(e.clientX, e.clientY, before);
+    if (ax) return { axis: ax };
+    const id = hit?.faceId ?? this.host.faceAt(e.clientX, e.clientY)?.faceId;
+    const face = id != null ? this.host.viewer.parts[0]?.data.faces[id] : undefined, fr = id != null ? this.faceRef(id) : null;
+    return fr && !own(fr.name) && (faceAxis(face) || (flat && face?.type === "plane")) ? { face: fr } : null;
+  }
+
+  /** The axis the open command turns about, as a dashed line through the part, so a picked face shows which line it means. */
+  private drawAxisPick() {
+    const m = this.mode;
+    if (m.kind !== "feature") return;
+    const f = m.draft, ref = f.type === "cpattern" ? f.axis : f.type === "movebody" ? f.axis : f.type === "moveface" && f.mode === "rotate" ? f.axis : undefined, l = this.lineGeo(ref);
+    if (!l) return;
+    const box = this.host.viewer.computeBounds(), h = box.isEmpty() ? 50 : Math.max(10, box.getSize(new THREE.Vector3()).length() * 0.6);
+    const o = new THREE.Vector3(...l.o), d = new THREE.Vector3(...l.d), c = box.isEmpty() ? o : o.clone().addScaledVector(d, box.getCenter(new THREE.Vector3()).sub(o).dot(d));
+    this.lines([...c.clone().addScaledVector(d, -h).toArray(), ...c.clone().addScaledVector(d, h).toArray()], 0xf08c00, 2.2, true);
+    this.decor.children[this.decor.children.length - 1].userData.axisPick = true;
+  }
+
+  /** The reference axis drawn in the view within 8 px of the pointer. */
+  private refAxisAt(x: number, y: number, before: number): string | null {
+    if (this.host.forced?.() || !viewItemShown("axes")) return null;
+    const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
+    const scr = (p: THREE.Vector3) => { const q = p.project(v.camera); return q.z > 1 ? null : [((q.x + 1) / 2) * r.width + r.left, ((1 - q.y) / 2) * r.height + r.top]; };
+    const box = v.computeBounds(), c = box.getCenter(new THREE.Vector3()), s = Math.max(box.getSize(new THREE.Vector3()).length() * 0.5, 1);
+    let best: string | null = null, bd = 8;
+    for (const f of this.doc.features.slice(0, before)) {
+      const fr = f.type === "axis" && !f.suppressed && !f.hidden ? this.last?.frames[f.id] : undefined;
+      if (!fr) continue;
+      const o = new THREE.Vector3(...fr.o), n = new THREE.Vector3(...fr.n), m = o.clone().addScaledVector(n, c.clone().sub(o).dot(n));
+      const a = scr(m.clone().addScaledVector(n, -s)), b = scr(m.clone().addScaledVector(n, s));
+      if (!a || !b) continue;
+      const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy, u = L > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L)) : 0;
+      const d = Math.hypot(a[0] + dx * u - x, a[1] + dy * u - y);
+      if (d < bd) { bd = d; best = f.id; }
+    }
+    return best;
   }
 
   /** The straight line of a sketch drawn in the view nearest the pointer (within 8 px), among the sketches before `before`. */
@@ -2032,12 +2237,11 @@ export class ModelController {
     if (f.axis || !f.axisRef) return f.axis ? ends(sk(f.sketch), f.axis) : null;
     const a = f.axisRef;
     if (a.sk) return ends(sk(a.sk.sketch), a.sk.ent);
-    if (a.edge) { const ed = this.edgeOf(a.edge); if (!ed || ed.pts.length < 6) return null; const n = ed.pts.length; return [[ed.pts[0], ed.pts[1], ed.pts[2]], [ed.pts[n - 3], ed.pts[n - 2], ed.pts[n - 1]]]; }
+    if (a.edge && this.edgeOf(a.edge)?.type === "line") { const ed = this.edgeOf(a.edge); if (!ed || ed.pts.length < 6) return null; const n = ed.pts.length; return [[ed.pts[0], ed.pts[1], ed.pts[2]], [ed.pts[n - 3], ed.pts[n - 2], ed.pts[n - 1]]]; }
     const box = this.host.viewer.computeBounds(), h = box.isEmpty() ? 50 : Math.max(10, box.getSize(new THREE.Vector3()).length() * 0.6);
-    let o: V3 = [0, 0, 0], d: V3 = [0, 0, 1];
-    if (a.std) d = a.std === "X" ? [1, 0, 0] : a.std === "Y" ? [0, 1, 0] : [0, 0, 1];
-    else if (a.axis) { const fr = this.last?.frames[a.axis]; if (!fr) return null; o = fr.o; d = fr.n; }
-    else return null;
+    const l = this.lineGeo(a);
+    if (!l) return null;
+    const { o, d } = l;
     return [[o[0] - d[0] * h, o[1] - d[1] * h, o[2] - d[2] * h], [o[0] + d[0] * h, o[1] + d[1] * h, o[2] + d[2] * h]];
   }
 
@@ -2051,12 +2255,9 @@ export class ModelController {
       return true;
     }
     if (f.type === "revolve" && f.end === "upto") return false;
-    const hit = this.host.edgeAt(e.clientX, e.clientY);
-    if (hit?.edge?.type === "line") {
-      const er = this.refOfEdge(hit.edge);
-      if (er && !er.faces.some(n => n.startsWith(`${f.id}:`))) { f.axis = ""; f.axisRef = { edge: er }; this.draftChanged(); return true; }
-    }
-    if (hit) toast(t("Pick a line of a sketch, a straight edge or an axis as the axis."));
+    const ref = this.axisAt(e, index, n => n.startsWith(`${f.id}:`));
+    if (ref) { f.axis = ""; f.axisRef = ref; this.draftChanged(); return true; }
+    if (this.host.edgeAt(e.clientX, e.clientY)) toast(t("Pick a round face or edge, a straight edge, a sketch line or an axis."));
     return false;
   }
 
@@ -2266,8 +2467,9 @@ export class ModelController {
       const ed = sel.edge ?? (sel.edges.length === 1 ? sel.edges[0] : null);
       if (ed && (ed.type === "line" || ed.type === "circle" || ed.type === "arc")) { const r = this.refOfEdge(ed); if (r) return { edge: r }; }
       const fi = faceIds.length === 1 ? faceIds[0] : null, f = fi != null ? data.faces[fi] : undefined;
-      if (fi != null && f && (f.type === "plane" || f.type === "cylinder")) { const r = this.faceRef(fi); if (r) return { face: r }; }
-      return null;
+      if (fi != null && f && (f.type === "plane" || faceAxis(f))) { const r = this.faceRef(fi); if (r) return { face: r }; }
+      const row = this.selected ? this.store?.feature(this.selected) : undefined;
+      return !ed && !faceIds.length && row?.type === "axis" ? { axis: row.id } : null;
     };
     switch (draft.type) {
       case "fillet": case "chamfer": {
@@ -2405,7 +2607,8 @@ export class ModelController {
       const a: AxisFeature = { id, type: "axis", name: nextName(d, "axis"), mode: "edge" };
       const fr = refFace != null ? this.faceRef(refFace) : null;
       if (refEdge?.type === "line") a.edge = this.refOfEdge(refEdge) ?? undefined;
-      else if (fr && this.host.viewer.parts[0]?.data.faces[refFace!]?.type === "cylinder") { a.mode = "cylinder"; a.face = fr; }
+      else if (refEdge && (refEdge.type === "circle" || refEdge.type === "arc")) a.edge = this.refOfEdge(refEdge) ?? undefined;
+      else if (fr && faceAxis(this.host.viewer.parts[0]?.data.faces[refFace!])) { a.mode = "cylinder"; a.face = fr; }
       draft = a;
     } else if (type === "point") {
       const pt: PointFeature = { id, type: "point", name: nextName(d, "point"), mode: "vertex" };
@@ -2848,6 +3051,15 @@ export class ModelController {
     // reason, as in other CAD apps (an unchanged feature that fails because of an edit above can still be OK'd).
     const failing = this.draftFailure(f, m.isNew ? null : this.store!.feature(f.id) ?? null);
     if (failing) { this.missing(m, failing); return; }
+    // Preview off or outlines: the feature is built first, so one that cannot be made stays open with its reason.
+    const same = !m.isNew && JSON.stringify(this.store!.feature(f.id)) === JSON.stringify(f);
+    if (this.previewHow(m) !== "full" && !same && !(this.draftBuilding(m) && this.shownDraft === this.buildNow && !this.shownBase)) {
+      this.buildNow = JSON.stringify(f);
+      this.shownDraft = "";
+      void this.rebuild().then(() => { if (this.mode === m && this.draftBuilding(m) && this.shownDraft === this.buildNow) this.ok(repeat); });
+      return;
+    }
+    this.buildNow = "";
     this.mode = { kind: "none" };
     this.store!.change(m.isNew ? `Add ${f.name}` : `Edit ${f.name}`, d => {
       if (m.isNew) d.features.splice(m.index, 0, f); else d.features[m.index] = f;
@@ -4419,8 +4631,8 @@ export class ModelController {
     }
     if (l?.face) {
       const f = face(l.face);
-      if (f?.type === "cylinder" && f.axis) return { k: "axis", p: f.center, d: f.axis, r: f.radius ?? 0 };
-      return f?.cone ? { k: "axis", p: f.cone.o, d: f.cone.a, r: 0 } : null;
+      const a = faceAxis(f ?? undefined);
+      return a && { k: "axis", p: a.o, d: a.d, r: a.r };
     }
     return null;
   }
@@ -4469,7 +4681,7 @@ export class ModelController {
       }
       if (ref && near <= 4 && (ed.type === "line" || ed.type === "circle" || ed.type === "arc")) { this.takePlaneItem(f, { line: { edge: ref } }); return; }
     }
-    const h = this.host.faceAt(e.clientX, e.clientY), fi = h ? v.parts[0]?.data.faces[h.faceId] : undefined, fr = h && fi && (fi.type === "cylinder" || fi.cone) ? this.faceRef(h.faceId) : null;
+    const h = this.host.faceAt(e.clientX, e.clientY), fi = h ? v.parts[0]?.data.faces[h.faceId] : undefined, fr = h && faceAxis(fi ?? undefined) ? this.faceRef(h.faceId) : null;
     if (fr) { this.takePlaneItem(f, { line: { face: fr } }); return; }
     const p = this.pickRef(e);
     if (p) this.takePlaneItem(f, { plane: p });
@@ -4481,7 +4693,7 @@ export class ModelController {
     if (i.line?.std) return t(`${i.line.std} axis`);
     if (i.line?.axis) return featureLabel(this.store?.feature(i.line.axis)?.name ?? "?");
     const g = this.planeItemGeo(i), sh = g ? shapeOf(g) : null;
-    return i.line?.edge ? (sh === "circle" ? t("Circular edge") : t("Straight edge")) : sh === "cylinder" ? t("Cylindrical face") : t("Conical face");
+    return i.line?.edge ? (sh === "circle" ? t("Circular edge") : t("Straight edge")) : sh === "cylinder" ? t("Cylindrical face") : t("Round face");
   }
 
   /** The Plane panel's boxes: each reference with its condition, value and side, and the next empty one. */
@@ -5283,7 +5495,16 @@ export class ModelController {
   /** The sketch right-click menu (FR-SK-045): the editor's rows, then Exit sketch and Discard. */
   private sketchMenu(e: MouseEvent) {
     const m = this.mode;
-    if (m.kind !== "sketch" || m.editor.pattern) return;
+    if (m.kind !== "sketch") return;
+    // A Mirror, pattern or Move panel open: its OK and Cancel, and the chain under the cursor as more items.
+    if (m.editor.pattern) {
+      const ed = m.editor, press = (a: string) => document.querySelector<HTMLElement>(`#mc-pm [data-a=${a}]`)?.click();
+      const chain = ed.chainRow(e);
+      const items: ([string, () => void, string?] | null)[] = [[t("OK"), () => press("pok"), "✓"], [t("Cancel"), () => press("pcancel"), "✕"]];
+      if (chain.length) items.unshift(...chain, null);
+      this.showMenu(items, e.clientX, e.clientY, () => this.host.viewer.renderer.domElement.focus());
+      return;
+    }
     const rows = m.editor.contextMenu(e);
     if (!rows) return;
     // Quick snaps (FR-SK-046) while a drawing tool runs: a second menu picks the snap for the next point.
@@ -5817,10 +6038,9 @@ export class ModelController {
       return;
     }
     if (f.type === "moveface" && f.mode === "rotate" && m.focus === "axis") {
-      const hit = this.host.edgeAt(e.clientX, e.clientY);
-      const er = hit?.edge?.type === "line" ? this.refOfEdge(hit.edge) : null;
-      if (!er || er.faces.some(own)) { toast(t("Pick a straight edge.")); return; }
-      f.axis = { edge: er };
+      const ref = this.axisAt(e, m.index, own);
+      if (!ref) { toast(t("Pick a straight edge, a sketch line or an axis that lies in the face.")); return; }
+      f.axis = ref;
       m.focus = "faces";
       this.draftChanged();
       return;
@@ -5942,18 +6162,8 @@ export class ModelController {
       return;
     }
     if (m.focus === "dir" || m.focus === "dir2") {
-      const hit = this.host.edgeAt(e.clientX, e.clientY);
-      let ref: LineRef | null = null;
-      // A line of a sketch drawn in the view (a centreline as the pattern axis) comes first.
-      const sl = this.sketchLineAt(e.clientX, e.clientY, m.index);
-      if (sl) ref = { sk: sl };
-      else if (hit?.edge && (hit.edge.type === "line" || hit.edge.type === "circle" || hit.edge.type === "arc")) { const er = this.refOfEdge(hit.edge); if (er && !er.faces.some(own)) ref = { edge: er }; }
-      else if (hit?.faceId != null) {
-        const face = this.host.viewer.parts[0]?.data.faces[hit.faceId];
-        const fr = this.faceRef(hit.faceId);
-        if (fr && !own(fr.name) && face && (face.type === "plane" || face.type === "cylinder")) ref = { face: fr };
-      }
-      if (!ref) { toast(t("Pick a sketch line, a straight or round edge, or a flat or round face.")); return; }
+      const ref = this.axisAt(e, m.index, own, true);
+      if (!ref) { toast(t("Pick a round face or edge, a straight edge, a flat face, a sketch line or an axis.")); return; }
       if (f.type === "cpattern") f.axis = ref;
       else if (m.focus === "dir2" && f.type === "lpattern") f.dir2 = ref;
       else if (f.type === "lpattern") f.dir = ref;
@@ -6212,15 +6422,8 @@ export class ModelController {
       return;
     }
     if (f.type === "movebody" && m.focus === "axis") {
-      const hit = this.host.edgeAt(e.clientX, e.clientY);
-      let ref: LineRef | null = null;
-      if (hit?.edge && (hit.edge.type === "line" || hit.edge.type === "circle" || hit.edge.type === "arc")) { const er = this.refOfEdge(hit.edge); if (er) ref = { edge: er }; }
-      else if (hit?.faceId != null) {
-        const face = this.host.viewer.parts[0]?.data.faces[hit.faceId];
-        const fr = this.faceRef(hit.faceId);
-        if (fr && face && (face.type === "plane" || face.type === "cylinder")) ref = { face: fr };
-      }
-      if (!ref) { toast(t("Pick a straight or round edge, or a flat or round face.")); return; }
+      const ref = this.axisAt(e, m.index, own, true);
+      if (!ref) { toast(t("Pick a round face or edge, a straight edge, a flat face, a sketch line or an axis.")); return; }
       f.axis = ref;
       f.angle ??= { v: Math.PI / 2 };
       this.draftChanged();
@@ -6504,15 +6707,8 @@ export class ModelController {
       this.draftChanged();
       return;
     }
-    const hit = this.host.edgeAt(e.clientX, e.clientY);
-    let ref: LineRef | null = null;
-    if (hit?.edge && (hit.edge.type === "line" || hit.edge.type === "circle" || hit.edge.type === "arc")) { const er = this.refOfEdge(hit.edge); if (er) ref = { edge: er }; }
-    else if (hit?.faceId != null) {
-      const face = this.host.viewer.parts[0]?.data.faces[hit.faceId];
-      const fr = this.faceRef(hit.faceId);
-      if (fr && face && (face.type === "plane" || face.type === "cylinder")) ref = { face: fr };
-    }
-    if (!ref) { toast(t("Pick a straight or round edge, or a flat or round face.")); return; }
+    const ref = this.axisAt(e, m.index, n => n.startsWith(`${f.id}:`), true);
+    if (!ref) { toast(t("Pick a round face or edge, a straight edge, a flat face, a sketch line or an axis.")); return; }
     if (focus === "cz") { f.z = ref; if (!f.x) m.focus = "cx"; } else f.x = ref;
     this.draftChanged();
   }
@@ -6551,10 +6747,11 @@ export class ModelController {
   private lineLabel(r: LineRef | undefined): string {
     if (!r) return t("None");
     if (r.axis) { const f = this.store?.feature(r.axis); return f ? featureLabel(f.name) : t("Missing"); }
-    if (r.edge) return t("Edge picked");
+    if (r.edge) { const k = this.edgeOf(r.edge)?.type; return k === "circle" || k === "arc" ? t("Axis of a round edge") : t("Edge picked"); }
     if (r.std) return t("{a} axis", { a: r.std });
     if (r.sk) { const g = this.store?.feature(r.sk.sketch); return g ? t("Line of {name}", { name: featureLabel(g.name) }) : t("Missing"); }
     const owner = r.face ? this.store?.feature(r.face.name.split(":")[0]) : undefined;
+    if (r.face && this.roundRef(r.face)) return owner ? t("Axis of {name}", { name: featureLabel(owner.name) }) : t("Round face");
     return owner ? t("Face of {name}", { name: featureLabel(owner.name) }) : t("Face");
   }
 
@@ -6576,6 +6773,18 @@ export class ModelController {
       return;
     }
     const hit = this.host.edgeAt(e.clientX, e.clientY);
+    if (f.type === "axis") {
+      // The click says what the axis is made from: a round face, a straight or round edge, else a flat face (one of two).
+      const face = hit?.faceId != null ? this.host.viewer.parts[0]?.data.faces[hit.faceId] : undefined;
+      if (faceAxis(face)) f.mode = "cylinder";
+      else if (hit?.edge) f.mode = "edge";
+      else if (face?.type === "plane") {
+        const p = this.planeOfFace(hit!.faceId!);
+        if (p) { f.mode = "planes"; delete f.edge; delete f.face; f.planes = [p]; this.draftChanged(); return; }
+      }
+      if (f.mode === "edge") delete f.face; else delete f.edge;
+      delete f.planes;
+    }
     const wantsFace = (f.type === "axis" && f.mode === "cylinder") || (f.type === "point" && f.mode === "face");
     if (wantsFace) {
       const fr = hit?.faceId != null ? this.faceRef(hit.faceId) : null;
@@ -6584,7 +6793,7 @@ export class ModelController {
     } else {
       const ed = hit?.edge;
       if (!ed) { toast(t("Pick an edge.")); return; }
-      if (f.type === "axis" && ed.type !== "line") { toast(t("The axis needs a straight edge."), true); return; }
+      if (f.type === "axis" && ed.type !== "line" && ed.type !== "circle" && ed.type !== "arc") { toast(t("The axis needs a straight or round edge."), true); return; }
       if (f.type === "point" && f.mode === "centre" && ed.type !== "circle" && ed.type !== "arc") { toast(t("The centre needs a circle or an arc."), true); return; }
       const ref = this.refOfEdge(ed);
       if (!ref) return;
@@ -6781,8 +6990,12 @@ export class ModelController {
     this.drawPlanes(picksPlanes);
     this.drawHoles();
     this.drawThreads();
+    this.drawThreadBag();
     this.drawWeldSymbols();
     this.drawCornerCallouts();
+    this.quickSpots();
+    this.drawQuickCopies();
+    this.drawAxisPick();
     this.drawPatternSpots();
     this.drawFreePoints();
     this.drawFeatureErrors();
@@ -6853,7 +7066,7 @@ export class ModelController {
         const r = b.getBoundingClientRect();
         new ModifyBox({
           at: { x: r.right, y: r.top + r.height / 2 }, title: lab, value: inp.value,
-          step: inp.dataset.int ? 1 : stepFor(inp.dataset.q === "angle" ? "angle" : "length", units.current),
+          step: inp.dataset.int ? getPref("countStep") : stepFor(inp.dataset.q === "angle" ? "angle" : "length", units.current),
           accept: text => {
             inp.value = text;
             inp.dispatchEvent(new Event("change"));
@@ -6904,6 +7117,7 @@ export class ModelController {
       const refs = ((f as { faces?: FaceRef[] }).faces ?? []);
       for (const r of refs) { const i = names.indexOf(r.name); if (i >= 0) own.push(i); }
     }
+    if (!own.length && isCopy(f)) own.push(...this.seedFaces(f));
     if (!own.length) return null;
     const c = [0, 0, 0];
     for (const i of own) { const fc = data.faces[i]; if (!fc) continue; c[0] += fc.center[0]; c[1] += fc.center[1]; c[2] += fc.center[2]; }
@@ -7334,22 +7548,45 @@ export class ModelController {
     const end = this.doc.rollback ?? this.doc.features.length;
     const list = this.doc.features.slice(0, end).filter((f): f is ThreadFeature => f.type === "thread" && !f.suppressed);
     if (m.kind === "feature" && m.draft.type === "thread") { const i = list.findIndex(x => x.id === m.draft.id); if (i >= 0) list[i] = m.draft; else list.push(m.draft); }
-    const segs: number[] = [];
     for (const f of list) {
       if (f.modelled) continue;
       const ed = f.edge ? this.edgeOf(f.edge) : null;
       const g = ed ? this.threadGeom(ed) : null;
       if (!g) continue;
-      const L = f.upToEnd ? g.full : Math.min(f.length.v, g.full), r = f.diameter.v / 2;
-      const n = g.dir, ref: V3 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+      const L = f.upToEnd ? g.full : Math.min(f.length.v, g.full);
+      const at = this.doc.features.findIndex(x => x.id === f.id);
+      this.threadBag.push({ of: threadOwners(this.doc.features, f.edge!.faces), at: at >= 0 ? at : end, fixed: true,
+        t: { c: g.c, ax: g.dir, r: g.r, d: f.diameter.v, L, pitch: f.pitch ?? Math.max(0.25, f.diameter.v * 0.15), internal: g.internal, both: true } });
+    }
+  }
+
+  /** The cosmetic threads of the features drawn so far (`drawHoles`, `drawThreads`), before their copies are added. */
+  private threadBag: OwnedThread<ViewThread>[] = [];
+
+  /** Every cosmetic thread, those of pattern, mirror and body copies included: dashed rings and the thread's shading. */
+  private drawThreadBag() {
+    const own = this.threadBag;
+    this.threadBag = [];
+    if (!own.length) return;
+    const m = this.mode, feats = [...this.doc.features];
+    // The open pattern or mirror copies threads as it copies the holes.
+    if (m.kind === "feature") { if (m.isNew) feats.splice(m.index, 0, m.draft); else feats[m.index] = m.draft; }
+    if (m.kind === "feature" && m.isNew) for (const o of own) if (o.at >= m.index) o.at++;
+    const walls = (this.host.viewer.parts[0]?.data.faces ?? []).filter(f => f.type === "cylinder" && f.axis && f.radius).map(f => ({ o: f.center, d: f.axis!, r: f.radius! }));
+    const segs: number[] = [];
+    // Outlined copies carry their threads too, before there is a wall to find them by.
+    const f = m.kind === "feature" && isCopy(m.draft) && this.previewHow(m) === "quick" && !this.draftBuilding(m) ? m.draft : null, at = f && this.quickPlaces(f);
+    const copies = f && at ? { ...this.last?.copies, [f.id]: { tf: at.map(q => q.m), of: f.copy === "bodies" ? [] : f.copy === "faces" ? [] : f.features.length ? f.features : ["*"], ...(f.copy === "faces" ? { faces: f.faces ?? [] } : {}) } } : this.last?.copies;
+    for (const g of carryThreads(feats, own, copies, f && at ? undefined : onWall(walls))) {
+      const n = g.ax, r = g.d / 2, ref: V3 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
       const u = (() => { const x: V3 = [n[1] * ref[2] - n[2] * ref[1], n[2] * ref[0] - n[0] * ref[2], n[0] * ref[1] - n[1] * ref[0]]; const l = Math.hypot(...x); return [x[0] / l, x[1] / l, x[2] / l] as V3; })();
       const v: V3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
       const at = (a: number, s: number) => [0, 1, 2].map(i => g.c[i] + n[i] * s + r * (u[i] * Math.cos(a) + v[i] * Math.sin(a)));
-      for (const s of [0, L]) for (let k = 0; k < 48; k++) segs.push(...at((k / 48) * Math.PI * 2, s), ...at(((k + 1) / 48) * Math.PI * 2, s));
-      for (let k = 0; k < 4; k++) segs.push(...at((k * Math.PI) / 2, 0), ...at((k * Math.PI) / 2, L));
-      this.threadShade(g.c, n, g.r, L, f.pitch ?? Math.max(0.25, f.diameter.v * 0.15), g.internal);
+      for (const s of g.both ? [0, g.L] : [0]) for (let k = 0; k < 48; k++) segs.push(...at((k / 48) * Math.PI * 2, s), ...at(((k + 1) / 48) * Math.PI * 2, s));
+      if (g.both) for (let k = 0; k < 4; k++) segs.push(...at((k * Math.PI) / 2, 0), ...at((k * Math.PI) / 2, g.L));
+      if (g.L > 0) this.threadShade(g.c, n, g.r, g.L, g.pitch, g.internal);
     }
-    if (segs.length) { const before = this.decor.children.length; this.lines(segs, 0x2b8a3e, 1.6, true); for (const o of this.decor.children.slice(before)) o.userData.thread = true; }
+    if (segs.length) { const before = this.decor.children.length; this.lines(segs, 0x2b8a3e, 1.6, true); for (const o of this.decor.children.slice(before)) { o.userData.thread = true; o.userData.rings = segs.length; } }
   }
 
   /** Diagonal stripes, one per tile: repeated a turn around by a pitch along, they read as a helix. */
@@ -7392,10 +7629,12 @@ export class ModelController {
     const end = this.doc.rollback ?? this.doc.features.length;
     const list = this.doc.features.slice(0, end).filter((f): f is HoleFeature => f.type === "hole" && !f.suppressed);
     if (m.kind === "feature" && m.draft.type === "hole") { const i = list.findIndex(x => x.id === m.draft.id); if (i >= 0) list[i] = m.draft; else list.push(m.draft); }
-    const thread: number[] = [], marks: number[] = [];
+    const marks: number[] = [];
     for (const h of list) {
       const fr = this.last?.frames[h.id];
       if (!fr) continue;
+      const place = this.doc.features.findIndex(x => x.id === h.id), into = (h.flip ? fr.n : [-fr.n[0], -fr.n[1], -fr.n[2]]) as V3;
+      const put = (c: V3, ax: V3, r: number, d: number, L: number, pitch: number) => this.threadBag.push({ of: [h.id], at: place >= 0 ? place : end, t: { c, ax, r, d, L, pitch, internal: true } });
       const at = (p: [number, number], dx: number, dy: number) => [0, 1, 2].map(i => fr.o[i] + fr.x[i] * (p[0] + dx) + fr.y[i] * (p[1] + dy));
       h.pts.forEach((p, i) => {
         // Advanced Hole: each tapped element's thread from its own depth down.
@@ -7404,26 +7643,15 @@ export class ModelController {
           const exits = holeExits(h), D = exits ? fr.len?.[i] ?? 1e5 : h.depth.v;
           let threads: ReturnType<typeof advProfile>["threads"] = [];
           try { threads = advProfile(stack.near, stack.far, D, exits).threads; } catch { /* the panel says what is wrong */ }
-          const dir = (h.flip ? fr.n : [-fr.n[0], -fr.n[1], -fr.n[2]]) as V3;
+          const dir = into;
           for (const th of threads) {
             const o = at(p, 0, 0).map((x, k) => x + dir[k] * th.z0) as V3;
-            this.threadShade(o, dir, th.r, th.z1 - th.z0, th.pitch ?? Math.max(0.25, th.R * 0.3), true);
-            const n = 48;
-            for (let k = 0; k < n; k++) {
-              const a0 = (k / n) * Math.PI * 2, a1 = ((k + 1) / n) * Math.PI * 2;
-              thread.push(...at(p, th.R * Math.cos(a0), th.R * Math.sin(a0)).map((x, j) => x + dir[j] * th.z0), ...at(p, th.R * Math.cos(a1), th.R * Math.sin(a1)).map((x, j) => x + dir[j] * th.z0));
-            }
+            put(o, dir, th.r, 2 * th.R, th.z1 - th.z0, th.pitch ?? Math.max(0.25, th.R * 0.3));
           }
         }
         if (h.kind === "tapped" && h.major && !h.threadMode) {
           const td = threadThrough(h) ? fr.len?.[i] ?? 0 : h.threadDepth?.v ?? (h.end === "through" ? 0 : h.depth.v);
-          const o = at(p, 0, 0) as V3;
-          if (td > 0) this.threadShade(o, (h.flip ? fr.n : [-fr.n[0], -fr.n[1], -fr.n[2]]) as V3, h.diameter.v / 2, td, h.pitch ?? Math.max(0.25, h.major * 0.15), true);
-          const r = h.major / 2, n = 48;
-          for (let k = 0; k < n; k++) {
-            const a0 = (k / n) * Math.PI * 2, a1 = ((k + 1) / n) * Math.PI * 2;
-            thread.push(...at(p, r * Math.cos(a0), r * Math.sin(a0)), ...at(p, r * Math.cos(a1), r * Math.sin(a1)));
-          }
+          put(at(p, 0, 0) as V3, into, h.diameter.v / 2, h.major, td, h.pitch ?? Math.max(0.25, h.major * 0.15));
         }
         if (m.kind === "feature" && m.draft === h) {
           const c = Math.max(h.diameter.v * 0.8, 1.5);
@@ -7437,14 +7665,11 @@ export class ModelController {
         const P = (dx: number, dy: number) => [0, 1, 2].map(k => o[k] + xr.getComponent(k) * dx + yr.getComponent(k) * dy);
         if (h.kind === "tapped" && h.major && !h.threadMode) {
           const td = h.threadDepth?.v ?? (h.end === "through" ? 0 : h.depth.v);
-          if (td > 0) this.threadShade(o, [-n[0], -n[1], -n[2]], h.diameter.v / 2, td, h.pitch ?? Math.max(0.25, h.major * 0.15), true);
-          const r = h.major / 2, k = 48;
-          for (let j = 0; j < k; j++) { const a0 = (j / k) * Math.PI * 2, a1 = ((j + 1) / k) * Math.PI * 2; thread.push(...P(r * Math.cos(a0), r * Math.sin(a0)), ...P(r * Math.cos(a1), r * Math.sin(a1))); }
+          put(o as V3, [-n[0], -n[1], -n[2]], h.diameter.v / 2, h.major, td, h.pitch ?? Math.max(0.25, h.major * 0.15));
         }
         if (m.kind === "feature" && m.draft === h) { const c = Math.max(h.diameter.v * 0.8, 1.5); marks.push(...P(-c, 0), ...P(c, 0), ...P(0, -c), ...P(0, c)); }
       });
     }
-    if (thread.length) this.lines(thread, 0x2b8a3e, 1.6, true);
     if (marks.length) this.lines(marks, 0xf08c00, 2);
   }
 
@@ -8187,8 +8412,8 @@ export class ModelController {
   /** The faces made by the feature selected in the tree (FR-HIS-003). */
   private drawFeatureFaces() {
     const m = this.mode;
-    // While an extrude or revolve is open, its faces are tinted yellow like a CAD app preview.
-    const draft = m.kind === "feature" && (m.draft.type === "extrude" || m.draft.type === "revolve" || isSheet(m.draft)) ? m.draft.id : null;
+    // While an extrude, a pattern or another feature that adds faces is open, they are tinted yellow like a CAD app preview.
+    const draft = m.kind === "feature" && (m.draft.type === "extrude" || m.draft.type === "revolve" || isSheet(m.draft) || TINTED.has(m.draft.type)) ? m.draft.id : null;
     const id = draft ?? (m.kind === "none" ? this.selected : null);
     if (!id) return;
     const mesh = this.featureFaceMesh(id, draft ? 0xffd43b : 0x4dabf7, draft ? 0.5 : 0.45);
@@ -9133,7 +9358,7 @@ export class ModelController {
       at: { x: r.right, y: r.top + r.height / 2 },
       title,
       value,
-      step: q === "count" ? 1 : stepFor(q, units.current),
+      step: q === "count" ? getPref("countStep") : stepFor(q, units.current),
       incKey: q,
       // Reverse direction (FR-UI-114) for features that have one: previewed with the value, kept by ✓.
       ...(canFlip ? { reverse: () => { flipped = !flipped; } } : {}),
@@ -9753,6 +9978,12 @@ export class ModelController {
         if (mm.kind === "feature" && (mm.draft.type === "lpattern" || mm.draft.type === "cpattern") && (mm.focus === "dir" || mm.focus === "dir2") && this.store!.feature(id)?.type === "axis") {
           const ref: LineRef = { axis: id };
           if (mm.draft.type === "cpattern") mm.draft.axis = ref; else if (mm.focus === "dir2") mm.draft.dir2 = ref; else mm.draft.dir = ref;
+          this.draftChanged();
+          return;
+        }
+        if (mm.kind === "feature" && this.store!.feature(id)?.type === "axis" && mm.focus === "axis" && (mm.draft.type === "movebody" || mm.draft.type === "moveface")) {
+          mm.draft.axis = { axis: id };
+          if (mm.draft.type === "movebody") mm.draft.angle ??= { v: Math.PI / 2 }; else mm.focus = "faces";
           this.draftChanged();
           return;
         }
@@ -10497,17 +10728,17 @@ export class ModelController {
     if (f.type === "axis" || f.type === "point") {
       title = f.type === "axis" ? t("Axis") : t("Point");
       const opts: [string, string][] = f.type === "axis"
-        ? [["edge", t("Straight edge")], ["cylinder", t("Cylindrical or conical face")], ["planes", t("Two planes")]]
+        ? [["edge", t("Straight or round edge")], ["cylinder", t("Round face")], ["planes", t("Two planes")]]
         : [["vertex", t("Vertex")], ["centre", t("Arc centre")], ["face", t("Centre of face")], ["mid", t("Midpoint of edge")]];
       const picked = f.type === "axis" && f.mode === "planes" ? (f.planes ?? []).map(p => this.refLabel(p)).join(", ") || t("None")
         : (f.type === "axis" && f.mode === "cylinder") || (f.type === "point" && f.mode === "face") ? (f.face ? t("Face picked") : t("None"))
         : f.edge ? t("Edge picked") : t("None");
       const help = f.type === "axis" && f.mode === "planes" ? t("Click two planes or flat faces in the view or the tree.")
-        : (f.type === "axis" && f.mode === "cylinder") || (f.type === "point" && f.mode === "face") ? t("Click a face of the model.")
-        : f.type === "point" && f.mode === "vertex" ? t("Click an edge near the end you want.") : t("Click an edge of the model.");
+        : (f.type === "axis" && f.mode === "cylinder") || (f.type === "point" && f.mode === "face") ? t(f.type === "axis" ? "Click a round face, a straight or round edge, or two flat faces: the type follows the click." : "Click a face of the model.")
+        : f.type === "point" && f.mode === "vertex" ? t("Click an edge near the end you want.") : t(f.type === "axis" ? "Click a round face, a straight or round edge, or two flat faces: the type follows the click." : "Click an edge of the model.");
       body = group(t("Selections"), `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="mode">${opts.map(([v, l]) => `<option value="${v}"${f.mode === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
         + `<div class="pm-field"><span>${esc(t("Reference"))}</span><button class="pm-box focus" data-k="focus-ref" translate="no">${esc(picked)}</button></div>`)
-        + `<p class="pm-help muted">${esc(help)}</p>`;
+        + `<p class="pm-help muted pm-ask">${esc(help)}</p>`;
     }
     if (f.type === "csys") {
       title = t("Coordinate system");
@@ -10762,7 +10993,7 @@ export class ModelController {
             + (f.dir2 || m.focus === "dir2" ? box("dir2", t("Direction"), this.lineLabel(f.dir2)) + how("total2", mode2) + (mode2 === "ref" ? refPart(true) : numField("spacing2", f.total2 ? t("Distance") : t("Spacing"), f.spacing2 ?? { v: f.spacing.v }, "length")) + intField("count2", t("Instances"), f.count2 ?? 2) + chk("flip2", f.flip2, t("Reverse direction"))
               + chk("seedOnly", f.seedOnly, t("Pattern seed only")) : ""))
           + seedGroup + skip
-          + `<p class="pm-help muted pm-ask">${esc(t("For a direction, click a straight edge, a flat face (its normal) or a reference axis in the tree."))}</p>`;
+          + `<p class="pm-help muted pm-ask">${esc(t("For a direction, click a straight or round edge, a flat face (its normal), a round face (its axis) or a reference axis."))}</p>`;
       } else if (f.type === "spattern") {
         title = f.src === "table" ? t("Table driven pattern") : f.src === "curve" ? t("Curve driven pattern") : f.src === "fill" ? t("Fill pattern") : t("Sketch driven pattern");
         if (f.src === "fill") {
@@ -10807,7 +11038,7 @@ export class ModelController {
         }
       } else {
         title = t("Circular pattern");
-        body = group(t("Parameters"), box("dir", t("Axis"), this.lineLabel(f.axis)) + numField("angle", t("Angle"), f.angle, "angle") + intField("count", t("Instances"), f.count)
+        body = group(t("Parameters"), box("dir", t("Axis"), this.lineLabel(f.axis)) + numField("angle", f.equal ? t("Total angle") : t("Angle between copies"), f.angle, "angle") + intField("count", t("Instances"), f.count)
           + chk("equal", f.equal, t("Equal spacing")) + chk("flip", f.flip, t("Reverse direction")))
           + group(t("Direction 2"), chk("cdir2", f.dir2, t("Direction 2"))
             + (f.dir2 ? chk("sym", f.sym, t("Symmetric"))
@@ -10846,16 +11077,16 @@ export class ModelController {
     // CAD app habit: ✓ and ✕ at the top of the panel, then the message box, then the groups.
     // A rebuild re-renders the panel; keep what is being typed (and the caret) instead of the stored value.
     const typing = new Map<string, { value: string; focus: boolean; a: number | null; b: number | null }>();
-    pm.querySelectorAll<HTMLInputElement>("input[data-num], input[type=text][data-k], input[data-hp]").forEach(inp => {
-      const key = inp.dataset.num ? `n:${inp.dataset.num}` : inp.dataset.hp ? `h:${inp.dataset.hp}` : `k:${inp.dataset.k}`;
+    pm.querySelectorAll<HTMLInputElement>("input[data-num], input[data-int], input[type=text][data-k], input[data-hp]").forEach(inp => {
+      const key = inp.dataset.num ? `n:${inp.dataset.num}` : inp.dataset.int ? `i:${inp.dataset.int}` : inp.dataset.hp ? `h:${inp.dataset.hp}` : `k:${inp.dataset.k}`;
       const focus = document.activeElement === inp;
       if (focus || inp.value !== inp.defaultValue) typing.set(key, { value: inp.value, focus, a: inp.selectionStart, b: inp.selectionEnd });
     });
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(title)}</h3><span class="pm-okc"><button class="pm-pin${this.pinned ? " on" : ""}" data-k="pin" aria-pressed="${this.pinned}" title="${esc(t("Keep visible: OK starts the same command again (Ctrl+Enter does it once)"))}" aria-label="${esc(t("Keep visible"))}">${icon("pushpin")}</button><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + err + `<p class="pm-help muted pm-step">${esc(m.draft.type === "sketch3d" ? t("Set the values; the view shows the result.") : $("#mc-status").textContent ?? "")}</p>`
-      + name + body;
+      + name + this.previewField(m) + body;
     typing.forEach((st, key) => {
-      const inp = pm.querySelector<HTMLInputElement>(key.startsWith("n:") ? `input[data-num="${key.slice(2)}"]` : key.startsWith("h:") ? `input[data-hp="${key.slice(2)}"]` : `input[type=text][data-k="${key.slice(2)}"]`);
+      const inp = pm.querySelector<HTMLInputElement>(key.startsWith("n:") ? `input[data-num="${key.slice(2)}"]` : key.startsWith("i:") ? `input[data-int="${key.slice(2)}"]` : key.startsWith("h:") ? `input[data-hp="${key.slice(2)}"]` : `input[type=text][data-k="${key.slice(2)}"]`);
       if (!inp) return;
       inp.value = st.value;
       if (st.focus) { inp.focus(); try { inp.setSelectionRange(st.a, st.b); } catch { /* not a text input */ } }
@@ -10908,14 +11139,6 @@ export class ModelController {
       inp.addEventListener("keydown", e => {
         if (e.key === "Enter") { e.preventDefault(); apply(); this.ok(); }
         else if (e.key === "Escape") { e.preventDefault(); void this.cancel(); }
-        else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-          // Arrow keys step the value (Shift: ×10).
-          e.preventDefault();
-          const q = inp.dataset.q;
-          const step = stepFor(q === "angle" ? "angle" : "length", units.current) * (e.shiftKey ? 10 : 1) * (e.key === "ArrowUp" ? 1 : -1);
-          const cur = parseFloat(inp.value.replace(",", "."));
-          if (Number.isFinite(cur) && cur + step > 0) { inp.value = trimNum(cur + step, 6); apply(); }
-        }
       });
     });
     pm.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-k]").forEach(el => {
@@ -10924,6 +11147,7 @@ export class ModelController {
       el.addEventListener("change", () => {
         const val = el instanceof HTMLInputElement && el.type === "checkbox" ? el.checked : el.value;
         const g = f as unknown as Record<string, unknown>;
+        if (k === "livePreview") { setPrefs({ livePreview: String(val) as Prefs["livePreview"] }); this.shownBase = ""; this.draftChanged(); return; }
         if (k === "name") { const s = String(val).trim(); if (s) f.name = s === featureLabel(f.name) ? f.name : s; this.renderPanel(); return; }
         if (k === "mode" && (f.type === "axis" || f.type === "point")) { upd(() => { (f as { mode: string }).mode = String(val); delete f.edge; delete f.face; if (f.type === "axis") delete f.planes; if (f.type === "point") delete f.at; }, true); return; }
         if (f.type === "flex" && /^o[xyz]$/.test(k)) {
@@ -11668,11 +11892,6 @@ export class ModelController {
       inp.addEventListener("keydown", e => {
         if (e.key === "Enter") { e.preventDefault(); apply(); this.ok(); }
         else if (e.key === "Escape") { e.preventDefault(); void this.cancel(); }
-        else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-          e.preventDefault();
-          const cur = Math.round(Number(inp.value)) + (e.key === "ArrowUp" ? 1 : -1);
-          if (cur >= 1 && cur <= 500) { inp.value = String(cur); apply(); }
-        }
       });
     });
     pm.querySelector("[data-k=ok]")!.addEventListener("click", () => this.ok());
