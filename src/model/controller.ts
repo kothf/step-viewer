@@ -5487,7 +5487,16 @@ export class ModelController {
   /** The sketch right-click menu (FR-SK-045): the editor's rows, then Exit sketch and Discard. */
   private sketchMenu(e: MouseEvent) {
     const m = this.mode;
-    if (m.kind !== "sketch" || m.editor.pattern) return;
+    if (m.kind !== "sketch") return;
+    // A Mirror, pattern or Move panel open: its OK and Cancel, and the chain under the cursor as more items.
+    if (m.editor.pattern) {
+      const ed = m.editor, press = (a: string) => document.querySelector<HTMLElement>(`#mc-pm [data-a=${a}]`)?.click();
+      const chain = ed.chainRow(e);
+      const items: ([string, () => void, string?] | null)[] = [[t("OK"), () => press("pok"), "✓"], [t("Cancel"), () => press("pcancel"), "✕"]];
+      if (chain.length) items.unshift(...chain, null);
+      this.showMenu(items, e.clientX, e.clientY, () => this.host.viewer.renderer.domElement.focus());
+      return;
+    }
     const rows = m.editor.contextMenu(e);
     if (!rows) return;
     // Quick snaps (FR-SK-046) while a drawing tool runs: a second menu picks the snap for the next point.
