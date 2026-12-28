@@ -25171,6 +25171,34 @@ return res.maxDisplacement;`);
     await ctx.close();
   }
   // ---------- planes of an assembly: made from a face, followed by a mate, mirrored about, kept in the file ----------
+  // One name per document: the tree, the tab, the window title and the view call it after its file, on Save as, on Undo and on open.
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const dp = await ctx.newPage();
+    await dp.addInitScript(() => { delete window.showSaveFilePicker; delete window.showOpenFilePicker; delete window.showDirectoryPicker; });
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    const said = () => dp.evaluate(() => { const a = document.querySelector("#app").classList.contains("asm"), n = s => document.querySelector(s)?.textContent.trim() ?? ""; return { tree: n(a ? "#asm-tree .ft-root .ft-name" : "#mc-tree .ft-root .ft-name"), tab: n("#doc-tabs .dt.on .dt-l"), title: document.title, doc: (a ? window.__sv.asm.doc : window.__sv.modeller.store.doc).name, dirty: a ? window.__sv.asm.dirty : window.__sv.modeller.store.dirty }; });
+    const saveAs = async name => { await dp.keyboard.press("Control+Shift+S"); await dp.waitForSelector("#name-dlg[open]"); await dp.fill("#name-dlg-in", name); const [dl] = await Promise.all([dp.waitForEvent("download"), dp.keyboard.press("Enter")]); await dp.waitForTimeout(400); return dl.path(); };
+    // a file whose own name is another one (saved by an older version, or renamed in the file manager)
+    const { mkdtempSync, copyFileSync } = await import("node:fs"), dir = mkdtempSync(`${tmpdir()}/names-`);
+    copyFileSync("tests/fixtures/ai/planes.mcadasm", `${dir}/FAN_Assy.mcadasm`);
+    await dp.setInputFiles("#file-input", `${dir}/FAN_Assy.mcadasm`);
+    await dp.waitForFunction(() => window.__sv.viewer.parts.length === 2 && !window.__sv.asm.building, null, { timeout: 90000 });
+    const opened = await said();
+    await dp.locator("#viewport canvas").first().focus().catch(() => {});
+    const file = await saveAs("Cooler");
+    const saved = await said();
+    // a new part saved under another name, and its Name field
+    await dp.click("#new-part");
+    await dp.waitForFunction(() => window.__sv.modeller.active);
+    await dp.waitForTimeout(500);
+    await saveAs("Hub");
+    const part = await said();
+    await ctx.close();
+    const same = (x, n) => x.tree === n && x.tab.startsWith(`${n}.`) && x.title.startsWith(`${n} `) && !x.dirty;
+    check(file && same(opened, "FAN_Assy") && same(saved, "Cooler") && saved.doc === "Cooler" && same(part, "Hub") && part.doc === "Hub", "document name 1.1061: tree, tab and window title show the file's name after opening, Save as and a part's first save", JSON.stringify({ opened, saved, part }));
+  }
   if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const dp = await ctx.newPage();
