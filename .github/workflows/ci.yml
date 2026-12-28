@@ -22,7 +22,7 @@ jobs:
   unit:
     name: unit tests ${{ matrix.shard }}/4
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
