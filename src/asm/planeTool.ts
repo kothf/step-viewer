@@ -151,6 +151,11 @@ export class PlaneTool {
       // The selected plane's corners resize it.
       if (w && sel === p.id && !this.draft) { this.sized = { id: p.id, frame: w, centre: onPlane(w), half: this.resizing?.id === p.id ? this.resizing.half : p.size ?? S }; this.group.add(cornerArt(this.sized)); }
     }
+    if (sel === "origin" || this.hover === "origin") {
+      const dot = new THREE.Points(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0], 3)), new THREE.PointsMaterial({ color: PLANE_COLORS.on, size: 13, sizeAttenuation: false, depthTest: false, transparent: true }));
+      dot.renderOrder = 2600;
+      this.group.add(dot);
+    }
     // A component's own planes show only while their row is selected, hovered or picked; sized to the component.
     for (const key of new Set([sel, this.hover, ...marks.keys()])) {
       const r = key?.startsWith("cp:") ? rowRef(doc, key) : null;

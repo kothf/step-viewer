@@ -53,7 +53,7 @@ await row("Right (YZ)").locator('[data-a="peye"]').click(); await settle();
 const onRight = await screenOf(pg, [0, 28, 22]);
 await clickAt(pg, onRight); await pg.waitForTimeout(300); s = await S(); img = await snap(pg, "picked-in-view");
 check("A4", s.sel === "std:YZ" && await row("Right (YZ)").getAttribute("aria-selected") === "true", "a click on a shown plane selects its row", s.sel, img);
-await esc(); await row("Right (YZ)").locator('[data-a="peye"]').click(); await settle(); await clickAt(pg, [1000, 820]);
+await esc(); await row("Right (YZ)").hover(); await row("Right (YZ)").locator('[data-a="peye"]').click(); await settle(); await clickAt(pg, [1000, 820]);
 
 // ---- A5 offset from a face, live, ✓, undo
 await btn("plane").click(); await pg.waitForTimeout(300);

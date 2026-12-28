@@ -10,6 +10,7 @@ import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from "three-mesh-bvh";
 import type { PartData, TreeNode, V3 } from "../topology";
+import { PartTint } from "./PartTint";
 import { PartBatch } from "./batch";
 import { GroundShadow } from "./Ground";
 import { lookColors } from "../model/looks";
@@ -172,6 +173,11 @@ export class Viewer {
   }
 
   onRender(fn: () => void) { this.listeners.push(fn); }
+  private before: (() => void)[] = [];
+  /** Runs at the start of every picture: for things drawn beside the parts that must stay on them while they move. */
+  beforeDraw(fn: () => void) { this.before.push(fn); }
+  /** The light on the parts selected in a tree. */
+  readonly tint = new PartTint(this);
 
   /** World size of one screen pixel at a point, for the current camera. */
   pxWorld(p: THREE.Vector3) {
@@ -267,6 +273,7 @@ export class Viewer {
   }
 
   private draw() {
+    for (const fn of this.before) fn();
     this.batch.sync();
     const useAO = this.aoEnabled && this.clipPlanes.length === 0 && this.mode !== "xray" && this.mode !== "wireframe";
     this.ground.sync(!useAO && !this.bareKeep && this.clipPlanes.length === 0 && (this.mode === "shaded" || this.mode === "shadedEdges") && !this.groundOff?.());
@@ -305,6 +312,7 @@ export class Viewer {
   setGroundShadow(on: boolean) { this.ground.enabled = on; this.invalidate(); }
 
   clear() {
+    this.tint.clear();
     for (const p of this.parts) {
       p.mesh.geometry.disposeBoundsTree();
       p.mesh.geometry.dispose();

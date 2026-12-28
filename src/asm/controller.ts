@@ -190,7 +190,7 @@ let compClip: { comps: Component[]; parts: Record<string, AsmDoc["parts"][string
 /** Why a part file's copy is shown: its file holds another part, or could not be read. */
 type RefWhy = "foreign" | "damaged";
 
-export interface AsmTab { doc: AsmDoc; fileName: string; handle: FileSystemFileHandle | null; undo: Snap[]; redo: Snap[]; savedAt: Snap; sel: string | null; vault: VaultTie | null; folder: FileSystemDirectoryHandle | null; refBase: RefBase; light?: Map<string, Uint8Array> | null; preview?: Uint8Array | null;
+export interface AsmTab { doc: AsmDoc; fileName: string; handle: FileSystemFileHandle | null; undo: Snap[]; redo: Snap[]; savedAt: Snap; sel: string | null; whole?: boolean; vault: VaultTie | null; folder: FileSystemDirectoryHandle | null; refBase: RefBase; light?: Map<string, Uint8Array> | null; preview?: Uint8Array | null;
   /** Counts edits (docLinks.ts). */
   rev: number;
   /** Face geometry of the parts as last built, so mates can follow a face an edit renames. */
@@ -227,7 +227,23 @@ export class AsmController {
   private shownIds: string[] = [];
   private statuses: AsmComponentStatus[] = [];
   props: BodyProps | null = null;
-  private selected: string | null = null;
+  /**
+   * The selected tree row. Whatever sets it, the view shows the same thing: a component, a pattern's copies, a mate's
+   * faces or a feature's cut lights up (`drawPicked`), so no caller has to remember to draw it.
+   */
+  private selectedId: string | null = null;
+  private get selected() { return this.selectedId; }
+  private set selected(id: string | null) { this.selectedId = id; this.whole = true; this.tintSoon(); }
+  /** The selected component lights up as a whole; not after a click in the view, which marks the face clicked, nor when just inserted or coloured. */
+  private whole = true;
+  /** Keeps the row selected without its light in the view. */
+  private unlit() { this.whole = false; this.tintSoon(); }
+  private tintAsked = false;
+  private tintSoon() {
+    if (this.tintAsked) return;
+    this.tintAsked = true;
+    queueMicrotask(() => { this.tintAsked = false; this.drawPicked(); });
+  }
   /** View mates: the Mates folder shows only this top-level component's mates (view only). */
   private viewMates: string | null = null;
   /** The move panel's component, when open. */
@@ -744,7 +760,7 @@ export class AsmController {
     if (!this.doc) return null;
     this.closeTools();
     this.hideCrumbs();
-    const tab: AsmTab = { doc: this.doc, fileName: this.fileName, handle: this.handle, undo: this.undoStack, redo: this.redoStack, savedAt: this.savedAt, sel: this.selected, vault: this.vault, folder: this.folder, refBase: this.refBase, light: this.light, preview: this.light ? this.filePreview : null, rev: this.rev, geo: new Map(this.geo) };
+    const tab: AsmTab = { doc: this.doc, fileName: this.fileName, handle: this.handle, undo: this.undoStack, redo: this.redoStack, savedAt: this.savedAt, sel: this.selected, whole: this.whole, vault: this.vault, folder: this.folder, refBase: this.refBase, light: this.light, preview: this.light ? this.filePreview : null, rev: this.rev, geo: new Map(this.geo) };
     this.close();
     return tab;
   }
@@ -759,6 +775,7 @@ export class AsmController {
     this.redoStack = tab.redo;
     this.savedAt = tab.savedAt;
     this.selected = tab.sel;
+    if (tab.whole === false) this.unlit();
     this.vault = tab.vault;
     this.renderAll();
     // parts saved in their own tabs meanwhile come in
@@ -798,8 +815,7 @@ export class AsmController {
     this.vault = null;
     this.selected = null;
     this.picked = [];
-    this.boxed = false;
-    this.selGroup.clear();
+    this.host.viewer.tint.clear();
     this.moving = null;
     this.mating = null;
     this.interfere = null;
@@ -850,8 +866,7 @@ export class AsmController {
     for (const o of [...this.ghostGroup.children]) this.dropGhost(o.userData.ghost);
     this.ghostGroup.visible = false;
     this.picked = [];
-    this.boxed = false;
-    this.selGroup.clear();
+    this.host.viewer.tint.clear();
     this.motion?.close();
     this.doc = null;
     this.simHook?.changed();
@@ -1426,6 +1441,7 @@ export class AsmController {
     if (hole) this.autoMates.push({ comp: id, hole });
     f.placed++;
     this.selected = id;
+    this.unlit();
     this.renderAll();
   }
 
@@ -2365,6 +2381,7 @@ export class AsmController {
       doc.components.push({ id, name: `${name}<1>`, part: key, tf: IDENTITY, fixed: true });
     });
     this.selected = id;
+    this.unlit();
     this.renderAll();
     toast(t("{name} added. Right-click it for Edit route, Edit path and Cut list.", { name }));
   }
@@ -2609,6 +2626,7 @@ export class AsmController {
       }
     });
     this.selected = id;
+    this.unlit();
     this.renderAll();
     if (!edit) toast(t("{name} added. Right-click it for Edit cable and Cut list.", { name }));
   }
@@ -3811,7 +3829,9 @@ export class AsmController {
     }
     const rf = this.refing, refAt = (i: number) => (rf?.faces[i] ? { comp: rf.comp, face: rf.faces[i] } : undefined);
     const pr = this.planes.draft?.refs;
-    const m = this.mating ?? (pr ? { a: pr[0] ?? undefined, b: pr[1] ?? undefined, c: pr[2] ?? undefined, d: undefined } : this.patterning?.dir ? { a: undefined, b: this.patterning.dir } : rf ? { a: refAt(0), b: refAt(1), c: refAt(2), d: undefined } : null);
+    const row = this.picking ? null : this.selected, mate = row ? this.doc?.mates?.find(x => x.id === row) : undefined;
+    if (row && this.doc?.features?.some(x => x.id === row)) this.faceNames.forEach((names, i) => names.forEach((n, j) => { if (n.startsWith(`${row}:`)) this.lightFace(i, j, 0x1c7ed6, true); }));
+    const m = mate ?? this.mating ?? (pr ? { a: pr[0] ?? undefined, b: pr[1] ?? undefined, c: pr[2] ?? undefined, d: undefined } : this.patterning?.dir ? { a: undefined, b: this.patterning.dir } : rf ? { a: refAt(0), b: refAt(1), c: refAt(2), d: undefined } : null);
     this.planes.draw();
     if (!m) { this.host.viewer.invalidate(); return; }
     const more = "c" in m ? [[m.c, 0x2fb344], [m.d, 0xf08c00]] : [];
@@ -3819,25 +3839,33 @@ export class AsmController {
       if (!ref || this.isPlaneMark(ref)) return;
       const i = this.shownIds.indexOf(ref.comp), part = this.host.viewer.parts[i];
       if (part && refKind(ref.face) !== "face") { this.drawRefMark(part, ref, color); return; }
-      const j = this.faceNames[i]?.indexOf(ref.face) ?? -1;
-      const f = part?.data.faces[j];
-      if (!part || !f) return;
-      const P = part.data.positions, I = part.data.index, pos: number[] = [];
-      for (let tr = f.triStart; tr < f.triStart + f.triCount; tr++) for (let k = 0; k < 3; k++) { const v = I[tr * 3 + k]; pos.push(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]); }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-      const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false }));
-      mesh.userData.matePick = true;
-      mesh.renderOrder = 5;
-      part.group.add(mesh);
+      this.lightFace(i, this.faceNames[i]?.indexOf(ref.face) ?? -1, color, !!mate);
     });
     this.host.viewer.invalidate();
+  }
+
+  /** Colours face j of shown part i, on the part's group; `through` also shows it faintly where other parts cover it (mated faces lie on each other). */
+  private lightFace(i: number, j: number, color: number, through = false) {
+    const part = this.host.viewer.parts[i], f = part?.data.faces[j];
+    if (!part || !f) return;
+    const P = part.data.positions, I = part.data.index, pos: number[] = [];
+    for (let tr = f.triStart; tr < f.triStart + f.triCount; tr++) for (let k = 0; k < 3; k++) { const v = I[tr * 3 + k]; pos.push(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]); }
+    const add = (o: THREE.MeshBasicMaterialParameters, order: number) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, side: THREE.DoubleSide, depthWrite: false, ...o }));
+      mesh.userData.matePick = true;
+      mesh.renderOrder = order;
+      part.group.add(mesh);
+    };
+    add({ opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }, 5);
+    if (through) add({ opacity: 0.3, depthTest: false }, 2210);
   }
 
   /** A plane or origin of the assembly, or a component's own plane: drawn by the plane tool. */
   private isPlaneMark(ref: MateRef) { return ref.comp === ASM_HOME || refKind(ref.face) === "plane" || (refKind(ref.face) === "origin" && this.worldGeo(ref)?.k === "plane"); }
   private planeMarks(): [MateRef, number][] {
-    const m = this.mating, pr = this.planes.draft?.refs, BLUE = 0x1f78ff, VIOLET = 0xa23cff;
+    const m = this.mating ?? (this.picking ? undefined : this.doc?.mates?.find(x => x.id === this.selected)), pr = this.planes.draft?.refs, BLUE = 0x1f78ff, VIOLET = 0xa23cff;
     const all: [MateRef | null | undefined, number][] = m ? [[m.a, BLUE], [m.b, VIOLET], [m.c, 0x2fb344], [m.d, 0xf08c00]] : pr ? [[pr[0], BLUE], [pr[1], VIOLET], [pr[2], 0x2fb344]] : this.patterning ? [[this.patterning.dir, VIOLET]] : [];
     return all.filter((x): x is [MateRef, number] => !!x[0] && this.isPlaneMark(x[0]));
   }
@@ -3972,6 +4000,7 @@ export class AsmController {
       // Mate references (FR-MATE-011): a reference of the same name on another component mates it at once.
       this.queueRefMates(id, pd);
       this.selected = id;
+      this.unlit();
       this.renderTree();
       this.renderStatus();
     }
@@ -4494,6 +4523,8 @@ export class AsmController {
 
   /** Shows or hides a plane of the assembly in the view (one undo step). */
   private togglePlane(id: string) {
+    // what is hidden does not stay lit as the selected row
+    if (this.selected === id && !this.planeHidden(id)) this.selected = null;
     this.change(d => {
       if (id.startsWith("std:")) {
         const k = id.slice(4) as StdPlane, l = (d.stdShown ?? []).filter(x => x !== k);
@@ -4583,7 +4614,6 @@ export class AsmController {
 
   /** Selects a plane's row and shows its toolbar. */
   private selectPlane(id: string, at?: { x: number; y: number }) {
-    this.boxed = false;
     this.clearPicked();
     this.selected = id;
     this.renderTree();
@@ -4678,6 +4708,8 @@ export class AsmController {
   /** Colours the components (null = back to their parts' own colours) as one undo step. */
   setColors(ids: string[], color: V3 | null) {
     this.change(d => { for (const c of d.components) if (ids.includes(c.id)) { if (color) c.color = [...color]; else delete c.color; } });
+    // still selected, but the new colour is what there is to see now
+    this.unlit();
   }
 
   private pickColor(cs: Component[]) {
@@ -4832,8 +4864,6 @@ export class AsmController {
    * it touches; Ctrl adds). Empty = the one `selected` component, as before. Picked components are tinted blue.
    */
   private picked: string[] = [];
-  private selGroup = new THREE.Group();
-  private selMat = new THREE.MeshBasicMaterial({ color: 0x1c7ed6, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   private boxDrag: SelDrag | null = null;
 
   /** The components a command acts on: the picked ones, else the selected one. */
@@ -4895,9 +4925,16 @@ export class AsmController {
     this.renderBar();
   }
 
+  /** Nothing selected, in the tree and in the view (Esc, a click on empty space). */
+  private unselect() {
+    if (!this.picked.length && !this.selected) return;
+    this.selected = null;
+    hideCtxBar();
+    this.setPicked([]);
+  }
+
   /** Ctrl+click: adds the component to the selection, or takes it out. */
   private togglePick(id: string) {
-    this.boxed = false;
     const cur = this.selection();
     this.setPicked(cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]);
   }
@@ -4958,27 +4995,21 @@ export class AsmController {
     this.drawPicked();
   }
 
-  /** Tints the shown meshes of the picked components (they share the meshes' geometry, so nothing is copied). */
+  /** Whether a shown component belongs to a tree row: itself, a child of a sub-assembly, or a copy a pattern made. */
+  private lit(sid: string, row: string) { return sid === row || sid.startsWith(`${row}/`) || sid.startsWith(`${row}~`); }
+
+  /**
+   * Shows the selected tree rows in the view: components, a pattern's copies and what an exploded view moves tinted, the
+   * faces of a mate in the Mate panel's colours, the faces an assembly feature cut.
+   */
   private drawPicked() {
-    const v = this.host.viewer, g = this.selGroup;
-    if (!g.parent) v.scene.add(g);
-    g.clear();
-    const on = new Set(this.picked.length > 1 || this.boxed ? this.picked : []);
-    if (on.size) this.shownIds.forEach((sid, i) => {
-      const p = v.parts[i];
-      if (!p || !on.has(topOf(sid)) || !p.group.visible) return;
-      p.mesh.updateMatrixWorld(true);
-      const m = new THREE.Mesh(p.mesh.geometry, this.selMat);
-      m.matrixAutoUpdate = false;
-      m.matrix.copy(p.mesh.matrixWorld);
-      m.renderOrder = 2200;
-      m.userData.picked = topOf(sid);
-      g.add(m);
-    });
-    v.invalidate();
+    const v = this.host.viewer, d = this.doc;
+    if (!d) return;
+    const picked = this.whole ? this.picked : [], row = this.whole && !picked.length ? this.selected : null;
+    const on = picked.length ? picked : row && (this.anyComp(row) || d.patterns?.some(p => p.id === row)) ? [row] : d.explodes?.find(x => x.id === row)?.steps.flatMap(x => x.comps) ?? [];
+    v.tint.show(on.length ? this.shownIds.flatMap((sid, i) => { const name = on.find(r => this.lit(sid, r)), part = v.parts[i]; return name && part ? [{ part, name }] : []; }) : []);
+    if (!this.picking) this.drawPicks();
   }
-  /** The last selection came from a box: one boxed component is tinted too. */
-  private boxed = false;
 
   /** Left press on empty space with Smart measure and no tool open: the orbit controls sit this drag out. */
   private boxDown(e: PointerEvent) {
@@ -5014,7 +5045,7 @@ export class AsmController {
       return;
     }
     // A click on empty space ends a selection of several components.
-    if (!b.drawn) { if (!b.add && this.picked.length) { this.boxed = false; this.setPicked([]); } return; }
+    if (!b.drawn) { if (!b.add) this.unselect(); return; }
     const got = b.end(e.clientX, e.clientY);
     e.stopPropagation();
     if (got) this.boxSelect(got.area, got.crossing, b.add);
@@ -5052,7 +5083,6 @@ export class AsmController {
 
   boxSelect(r: Rect | SelArea, crossing: boolean, add: boolean) {
     const ids = this.boxComponents(r, crossing);
-    this.boxed = true;
     this.setPicked(mergeSel(add ? this.selection() : [], ids, add));
     if (!ids.length && !add) toast(t("Nothing in the box"));
   }
@@ -5102,7 +5132,6 @@ export class AsmController {
     if (pl) { this.selectPlane(pl); this.popup(this.planeItems(pl), x, y); return; }
     if (!c) return;
     if (this.picked.length > 1 && this.picked.includes(id)) { this.multiMenu(this.selection(), x, y); return; }
-    this.boxed = false;
     this.clearPicked();
     this.selected = id;
     this.renderTree();
@@ -5676,7 +5705,7 @@ export class AsmController {
         // Breadcrumbs (FR-SEL-009): Esc hides them, Shift+D brings them to the cursor.
         if (e.key === "Escape" && document.getElementById("asm-crumbs") && !document.querySelector(".mag-lens")) this.hideCrumbs();
         if (e.key === "Escape" && this.viewMates && !document.querySelector(".mag-lens, #asm-menu")) this.showMatesOf(null);
-        if (e.key === "Escape" && this.picked.length && !document.querySelector(".mag-lens, #asm-menu")) { this.boxed = false; this.setPicked([]); }
+        if (e.key === "Escape" && !this.moving && (this.picked.length || this.selected) && !document.querySelector(".mag-lens, #asm-menu")) this.unselect();
         else if (e.key === "Escape" && this.isolated && !document.querySelector(".mag-lens, #asm-menu")) this.isolate(null);
         if (e.key.toLowerCase() === "d" && e.shiftKey && this.pointer && document.getElementById("asm-crumbs")) { e.preventDefault(); e.stopImmediatePropagation(); this.crumbAt = { ...this.pointer }; this.placeCrumbs(); return; }
       }
@@ -5716,9 +5745,9 @@ export class AsmController {
       if (!c) return;
       // Ctrl+click adds the component to the selection, or takes it out (FR-SEL-007); it never drags.
       if ((e.ctrlKey || e.metaKey) && !e.altKey) { e.stopPropagation(); e.preventDefault(); this.ctrlDown(e, id, new THREE.Vector3(...hit.point), ray); return; }
-      this.boxed = false;
       this.clearPicked();
       this.selected = id;
+      this.unlit();
       this.showCrumbs(hit);
       this.renderStatus();
       if (c.fixed || this.host.forced?.()) { this.renderTree(); return; }
@@ -5918,6 +5947,7 @@ export class AsmController {
   }
 
   renderAll() {
+    this.tintSoon();
     this.renderVaultBar();
     this.renderLightBar();
     if (!this.doc) return;
@@ -6183,7 +6213,7 @@ export class AsmController {
         const c = this.comp(id), mt = this.doc?.mates?.find(x => x.id === id), pt = this.doc?.patterns?.find(x => x.id === id), xv = this.doc?.explodes?.find(x => x.id === id);
         // Ctrl+click adds a component to the selection, or takes it out (FR-SEL-007).
         if (c && !a && (e.ctrlKey || e.metaKey)) { this.togglePick(id); return; }
-        if (!a || !c) { this.boxed = false; this.clearPicked(); }
+        if (!a || !c) { this.clearPicked(); }
         const ds = this.doc?.states?.find(x => x.id === id);
         if (ds) { if (a === "del") this.deleteDisplayState(id); else this.activateDisplayState(id); return; }
         const cf = this.doc?.configs?.find(x => x.id === id);
@@ -6217,6 +6247,13 @@ export class AsmController {
         const items = this.doc && rowRef(this.doc, id) ? this.planeItems(id) : [];
         if (items.length) { if (!this.picking) { this.selectPlane(id); hideCtxBar(); } this.popup(items, e.clientX, e.clientY); return; }
         if (c && this.picked.length > 1 && this.picked.includes(id)) { this.multiMenu(this.selection(), e.clientX, e.clientY); return; }
+        // The menu acts on this row, so the row is the selection now, here and in the view.
+        if (!this.picking && (this.anyComp(id) || mt || [this.doc?.features, this.doc?.patterns, this.doc?.explodes].some(l => l?.some(x => x.id === id)))) {
+          this.clearPicked();
+          this.selected = id;
+          this.renderTree();
+          this.renderBar();
+        }
         if (c) this.menu(c, e.clientX, e.clientY);
         // a component of a sub-assembly or a pattern copy: its document opens too
         const inner = c ? null : this.entryOf(id);
