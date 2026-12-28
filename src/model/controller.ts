@@ -3550,6 +3550,8 @@ export class ModelController {
   }
 
   toggleHidden(id: string) {
+    // what is hidden does not stay lit as the selected row
+    if (this.selected === id && (id.startsWith("std:") ? this.stdOn(id.slice(4) as "XY") : this.shownRow(id))) { this.selected = null; this.instant = null; }
     if (id.startsWith("std:")) {
       const k = id.slice(4) as "XY" | "XZ" | "YZ";
       const show = !this.stdOn(k), body = this.hasBody();
@@ -3573,6 +3575,22 @@ export class ModelController {
       const g = d.features.find(x => x.id === id) as PlaneFeature | AxisFeature | PointFeature | CsysFeature | HelixFeature | CurveFeature | Sketch3dFeature;
       if (g.hidden) delete g.hidden; else g.hidden = true;
     });
+  }
+
+  private shownRow(id: string) {
+    const f = this.store?.feature(id);
+    return f?.type === "sketch" ? this.sketchShown(f) : !(f as { hidden?: boolean } | undefined)?.hidden;
+  }
+
+  /** Nothing selected in the tree, nothing lit in the view (Esc, a click on empty space); the keyboard stays on its row. */
+  private letGo() {
+    if (!this.selected && !this.treePicks.size) return;
+    const row = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("#mc-tree .ft-row")?.dataset.id;
+    this.selected = null;
+    this.treePicks.clear();
+    this.renderTree();
+    this.drawDecor();
+    if (row) $("#mc-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(row)}"]`)?.focus({ preventScroll: true });
   }
 
   /** Part properties and material (FR-DOC-007, FR-MAT-001/003). */
@@ -4486,6 +4504,7 @@ export class ModelController {
     if (k === "m" && this.mode.kind === "feature" && !e.repeat) { stop(); this.setMeasuring(!this.measuring); return; }
     // Shift+D: breadcrumbs and the confirmation corner to the cursor (FR-SEL-009; D stays the distance tool).
     if (k === "d" && e.shiftKey && this.pointerIn && (document.getElementById("mc-crumbs") || this.mode.kind !== "none")) { stop(); this.crumbsToCursor(); return; }
+    if (k === "escape" && this.mode.kind === "none" && !document.querySelector("#mc-menu:not([hidden])")) this.letGo();
     if (k === "escape" && this.mode.kind === "none") { this.hideCrumbs(); if (this.multi || this.pushFace != null) { this.multi = null; this.pushFace = null; this.drawDecor(); } }
     if (k === "escape" && document.querySelector("#mc-sbar")) { stop(); this.hideShortcutBar(); return; }
     // The context bar belongs to the face or edge just picked: one Esc drops both, so Smart measure's result clears too.
@@ -5713,7 +5732,7 @@ export class ModelController {
     if (!b || e.button !== 0) return;
     this.boxDrag = null;
     this.host.viewer.controls.enabled = true;
-    if (!b.drawn) return; // a click: the usual empty-space click clears the selection
+    if (!b.drawn) { if (!b.add) this.letGo(); return; } // a click: the usual empty-space click clears the selection
     const got = b.end(e.clientX, e.clientY);
     // The click handlers must not take the end of a drag.
     e.stopPropagation();
@@ -7600,15 +7619,16 @@ export class ModelController {
     const f = m.kind === "feature" && isCopy(m.draft) && this.previewHow(m) === "quick" && !this.draftBuilding(m) ? m.draft : null, at = f && this.quickPlaces(f);
     const copies = f && at ? { ...this.last?.copies, [f.id]: { tf: at.map(q => q.m), of: f.copy === "bodies" ? [] : f.copy === "faces" ? [] : f.features.length ? f.features : ["*"], ...(f.copy === "faces" ? { faces: f.faces ?? [] } : {}) } } : this.last?.copies;
     for (const g of carryThreads(feats, own, copies, f && at ? undefined : onWall(walls))) {
-      const n = g.ax, r = g.d / 2, ref: V3 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-      const u = (() => { const x: V3 = [n[1] * ref[2] - n[2] * ref[1], n[2] * ref[0] - n[0] * ref[2], n[0] * ref[1] - n[1] * ref[0]]; const l = Math.hypot(...x); return [x[0] / l, x[1] / l, x[2] / l] as V3; })();
-      const v: V3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
-      const at = (a: number, s: number) => [0, 1, 2].map(i => g.c[i] + n[i] * s + r * (u[i] * Math.cos(a) + v[i] * Math.sin(a)));
-      for (const s of g.both ? [0, g.L] : [0]) for (let k = 0; k < 48; k++) segs.push(...at((k / 48) * Math.PI * 2, s), ...at(((k + 1) / 48) * Math.PI * 2, s));
-      if (g.both) for (let k = 0; k < 4; k++) segs.push(...at((k * Math.PI) / 2, 0), ...at((k * Math.PI) / 2, g.L));
-      if (g.L > 0) this.threadShade(g.c, n, g.r, g.L, g.pitch, g.internal);
+      segs.push(...threadRings(g));
+      if (g.L > 0) this.threadShade(g.c, g.ax, g.r, g.L, g.pitch, g.internal);
     }
     if (segs.length) { const before = this.decor.children.length; this.lines(segs, 0x2b8a3e, 1.6, true); for (const o of this.decor.children.slice(before)) { o.userData.thread = true; o.userData.rings = segs.length; } }
+  }
+
+  /** The outline of one thread feature's thread; empty for a modelled one or with its edge gone. */
+  private threadLines(f: ThreadFeature): number[] {
+    const ed = f.edge && !f.modelled ? this.edgeOf(f.edge) : null, g = ed ? this.threadGeom(ed) : null;
+    return g ? threadRings({ c: g.c, ax: g.dir, d: f.diameter.v, L: f.upToEnd ? g.full : Math.min(f.length.v, g.full), both: true }) : [];
   }
 
   /** Diagonal stripes, one per tile: repeated a turn around by a pitch along, they read as a helix. */
@@ -7739,7 +7759,7 @@ export class ModelController {
     const end = this.doc.rollback ?? this.doc.features.length;
     const draftId = m.kind === "feature" && m.draft.type === "plane" ? m.draft.id : null;
     this.doc.features.slice(0, end).forEach(f => {
-      if (f.type !== "plane" || f.suppressed || f.hidden || f.id === draftId || (!std && (plot || !viewItemShown("planes")) && this.selected !== f.id)) return;
+      if (f.type !== "plane" || f.suppressed || (f.hidden && this.selected !== f.id) || f.id === draftId || (!std && (plot || !viewItemShown("planes")) && this.selected !== f.id)) return;
       const fr = this.last?.frames[f.id];
       if (!fr) return;
       const sel = this.selected === f.id, at = onPlane(fr), half = this.resizing?.id === f.id ? this.resizing.half : f.size ?? s;
@@ -7758,7 +7778,7 @@ export class ModelController {
     }
     // Coordinate systems: a red/green/blue triad.
     const openCs = m.kind === "feature" && m.draft.type === "csys" ? m.draft.id : null;
-    const css = this.doc.features.slice(0, end).filter(f => f.type === "csys" && !f.suppressed && !f.hidden && (viewItemShown("csys") || this.selected === f.id) && f.id !== openCs).map(f => f.id);
+    const css = this.doc.features.slice(0, end).filter(f => f.type === "csys" && !f.suppressed && ((viewItemShown("csys") && !f.hidden) || this.selected === f.id) && f.id !== openCs).map(f => f.id);
     if (openCs) css.push(openCs);
     for (const id of css) {
       const fr = this.last?.frames[id];
@@ -7769,7 +7789,7 @@ export class ModelController {
     }
     // Reference axes (dash-dot lines through the model) and points (small crosses).
     const open = m.kind === "feature" && (m.draft.type === "axis" || m.draft.type === "point") ? m.draft.id : null;
-    const list = this.doc.features.slice(0, end).filter(f => (f.type === "axis" || f.type === "point") && !f.suppressed && !f.hidden && (viewItemShown(f.type === "axis" ? "axes" : "points") || this.selected === f.id) && f.id !== open);
+    const list = this.doc.features.slice(0, end).filter(f => (f.type === "axis" || f.type === "point") && !f.suppressed && ((viewItemShown(f.type === "axis" ? "axes" : "points") && !f.hidden) || this.selected === f.id) && f.id !== open);
     if (open) list.push(m.kind === "feature" ? m.draft : list[0]);
     for (const f of list) {
       const fr = this.last?.frames[f.id];
@@ -8438,25 +8458,63 @@ export class ModelController {
     const draft = m.kind === "feature" && (m.draft.type === "extrude" || m.draft.type === "revolve" || isSheet(m.draft) || TINTED.has(m.draft.type)) ? m.draft.id : null;
     const id = draft ?? (m.kind === "none" ? this.selected : null);
     if (!id) return;
-    const mesh = this.featureFaceMesh(id, draft ? 0xffd43b : 0x4dabf7, draft ? 0.5 : 0.45);
-    if (mesh) this.decor.add(mesh);
-    if (!draft) for (const p of this.treePicks) { const x = this.featureFaceMesh(p, 0x4dabf7, 0.45); if (x) this.decor.add(x); }
+    if (draft) { const mesh = this.featureFaceMesh(id, 0xffd43b, 0.5); if (mesh) this.decor.add(mesh); return; }
+    for (const p of new Set([id, ...this.treePicks])) for (const o of this.rowLight(p, 0x4dabf7, 0.45, 3.5)) this.decor.add(o);
+  }
+
+  /**
+   * What a row of the Features tree lights up in the view: the faces the feature made; a sketch, helix, curve or thread
+   * its lines, also while it is hidden; the origin its point; a command that makes no faces of its own (Move/Copy Body,
+   * Scale, Combine) the bodies or faces it works on. (Planes and axes are drawn by drawPlanes.)
+   */
+  private rowLight(id: string, color: number, opacity: number, width: number): THREE.Object3D[] {
+    const mesh = this.featureFaceMesh(id, color, opacity);
+    if (mesh) return [mesh];
+    if (id === "origin") {
+      const g = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0], 3));
+      const dot = new THREE.Points(g, new THREE.PointsMaterial({ color: 0x1c7ed6, size: 13, sizeAttenuation: false, depthTest: false, transparent: true }));
+      dot.renderOrder = 2600;
+      return [dot];
+    }
+    const i = this.doc.features.findIndex(x => x.id === id), f = this.doc.features[i];
+    if (!f || f.suppressed || i >= (this.doc.rollback ?? this.doc.features.length)) return [];
+    const line = (pos: number[], dashed = false) => (pos.length ? [this.mkLines(pos, 0x1c7ed6, width, dashed)] : []);
+    if (f.type === "sketch") { const fr = this.frameOf(f); return [...line(sketchSegments(f, fr)), ...line(sketchSegments(f, fr, true), true)]; }
+    if (f.type === "thread") return line(this.threadLines(f));
+    const pts = this.last?.curves?.[id];
+    if (pts) return line(pts.slice(1).flatMap((p, k) => [...pts[k], ...p]));
+    const refs = f as unknown as { bodies?: FaceRef[]; main?: FaceRef; tools?: FaceRef[]; faces?: FaceRef[] };
+    const bodies = [...(refs.main ? [refs.main] : []), ...(refs.bodies ?? []), ...(refs.main ? refs.tools ?? [] : [])].map(x => x.name);
+    const on = bodies.length || refs.bodies ? this.facesMesh(this.facesOfBodies(bodies), color, opacity) : refs.faces?.length ? this.facesMesh((_, name) => refs.faces!.some(x => x.name === name), color, opacity) : null;
+    return on ? [on] : [];
+  }
+
+  /** Whether a face lies on one of the bodies these faces name; no names = every body. */
+  private facesOfBodies(names: string[]): (i: number) => boolean {
+    const bodies = this.last?.bodies ?? [], all = this.last?.faceNames ?? [];
+    if (!names.length || bodies.length < 2) return () => true;
+    const at = names.map(n => all.indexOf(n)).filter(i => i >= 0);
+    return bodyFaces(bodies, bodies.filter(b => { const on = bodyFaces(bodies, [b.key]); return at.some(on); }).map(b => b.key));
   }
 
   /** A see-through overlay of the faces a feature made (or a body / cut list item's faces), in world space; null when it has none. */
   private featureFaceMesh(id: string, color: number, opacity: number): THREE.Mesh | null {
-    const part = this.host.viewer.parts[0];
-    const names = this.last?.faceNames;
-    if (!part || !names) return null;
     const pre = `${id}:`;
     // A body or a cut list item selected in the tree lights up its bodies' faces.
     const keys = id.startsWith("body:") ? [id.slice(5)] : id.startsWith("cut:") || id.startsWith("wsub:") ? this.cutBodies(id) : null;
-    const inBody = keys ? bodyFaces(this.last?.bodies ?? [], keys) : null;
+    return this.facesMesh(keys ? bodyFaces(this.last?.bodies ?? [], keys) : (_, name) => name.startsWith(pre), color, opacity);
+  }
+
+  /** A see-through overlay of the faces `on` picks, in world space; null when it picks none. */
+  private facesMesh(on: (i: number, name: string) => boolean, color: number, opacity: number): THREE.Mesh | null {
+    const part = this.host.viewer.parts[0];
+    const names = this.last?.faceNames;
+    if (!part || !names) return null;
     const geo = part.mesh.geometry as THREE.BufferGeometry;
     const pos = geo.getAttribute("position"), idx = geo.getIndex();
     const out: number[] = [];
     part.data.faces.forEach((fc, i) => {
-      if (inBody ? !inBody(i) : !names[i]?.startsWith(pre)) return;
+      if (!on(i, names[i] ?? "")) return;
       for (let tri = fc.triStart; tri < fc.triStart + fc.triCount; tri++) for (let k = 0; k < 3; k++) {
         const vi = idx ? idx.getX(tri * 3 + k) : tri * 3 + k;
         out.push(pos.getX(vi), pos.getY(vi), pos.getZ(vi));
@@ -8527,8 +8585,7 @@ export class ModelController {
     if (id && this.hoverFrom === "view") tree?.querySelector(`.ft-row[data-id="${CSS.escape(id)}"]`)?.classList.add("hover");
     // Geometry under the pointer only marks its row; the view itself already shows what is hovered.
     if (id && this.hoverFrom === "tree" && id !== this.selected) {
-      const mesh = this.featureFaceMesh(id, 0x74c0fc, 0.3);
-      if (mesh) this.hoverGroup.add(mesh);
+      for (const o of this.rowLight(id, 0x74c0fc, 0.3, 2.2)) this.hoverGroup.add(o);
       // A plane's row shows the plane faintly with its name, also while it is hidden.
       const pl = this.planeOf(id);
       if (pl) { const art = planeArt(this.host.viewer, pl.frame, { centre: pl.centre, half: [pl.half, pl.half], color: 0x74c0fc, opacity: 0.12, name: pl.name }); art.userData.planeArt = true; this.hoverGroup.add(art); }
@@ -13746,6 +13803,17 @@ function sketchSegments(sk: SketchFeature, f: Frame, cons = false): number[] {
     else if (e.t === "text") for (const line of textPolys(e, pts.get(e.p)!, textPath(sk.ents, e))) for (let i = 0; i + 1 < line.length; i++) seg(line[i], line[i + 1]);
   }
   return out;
+}
+
+/** A cosmetic thread's rings as line segments: one at the start, and with `both` one at the end and four lines along it. */
+function threadRings(g: { c: V3; ax: V3; d: number; L: number; both?: boolean }): number[] {
+  const n = g.ax, r = g.d / 2, segs: number[] = [], ref: V3 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const x: V3 = [n[1] * ref[2] - n[2] * ref[1], n[2] * ref[0] - n[0] * ref[2], n[0] * ref[1] - n[1] * ref[0]], l = Math.hypot(...x);
+  const u: V3 = [x[0] / l, x[1] / l, x[2] / l], v: V3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+  const at = (a: number, s: number) => [0, 1, 2].map(i => g.c[i] + n[i] * s + r * (u[i] * Math.cos(a) + v[i] * Math.sin(a)));
+  for (const s of g.both ? [0, g.L] : [0]) for (let k = 0; k < 48; k++) segs.push(...at((k / 48) * Math.PI * 2, s), ...at(((k + 1) / 48) * Math.PI * 2, s));
+  if (g.both) for (let k = 0; k < 4; k++) segs.push(...at((k * Math.PI) / 2, 0), ...at((k * Math.PI) / 2, g.L));
+  return segs;
 }
 
 /** Whether view face i belongs to one of the bodies `keys` (the worker lists shown faces body by body). */

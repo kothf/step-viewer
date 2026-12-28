@@ -8966,6 +8966,14 @@ try {
     // 1.541 (FR-SEL-007/008): Ctrl+click rows picks several components; their menu hides them all as one step;
     // a window box over the whole view takes every component, a crossing box the ones it touches; the view stays put.
     await mp.click("#asm-tree .ft-comp >> nth=0");
+    // A component clicked in the tree lights up in the view (Andrey 2026-12-28); Esc lets it go.
+    const lamp = () => mp.evaluate(() => ({ lit: [...new Set(window.__sv.viewer.tint.group.children.map(m => m.userData.picked))], sel: [...document.querySelectorAll("#asm-tree .ft-row.sel")].map(r => r.dataset.id), first: document.querySelector("#asm-tree .ft-comp").dataset.id }));
+    const lamp1 = await lamp();
+    await mp.keyboard.press("Escape");
+    await mp.keyboard.press("Escape");
+    const lamp0 = await lamp();
+    check(lamp1.lit.join() === lamp1.first && lamp1.sel.join() === lamp1.first && !lamp0.lit.length && !lamp0.sel.length, `asm: a component clicked in the tree lights up in the view, Esc lets it go (${JSON.stringify({ lamp1, lamp0 })})`);
+    await mp.click("#asm-tree .ft-comp >> nth=0");
     await mp.click("#asm-tree .ft-comp >> nth=2", { modifiers: ["ControlOrMeta"] });
     const pk = await mp.evaluate(() => ({ sel: window.__sv.asm.selection(), rows: document.querySelectorAll("#asm-tree .ft-comp.sel").length, status: document.querySelector("#asm-status")?.textContent ?? "", tint: window.__sv.viewer.scene.children.some(o => o.children?.some(m => m.userData?.picked)) }));
     await mp.click("#asm-tree .ft-comp >> nth=2", { button: "right" });

@@ -17,7 +17,7 @@ const menu = async (name, item, nth = 0) => { await row(name, nth).click({ butto
 const where = () => pg.evaluate(() => { const c = document.getElementById("app").classList, m = window.__sv.modeller; return { asm: c.contains("asm"), part: c.contains("model"), sketch: c.contains("sketching"), panel: document.querySelector("#mc-pm:not([hidden]) h3") ? document.querySelector("#mc-tree .editing .ft-name")?.textContent : "", part_: m.store?.doc.name, ctx: !!document.querySelector(".mc-ctxlook") }; });
 const part = n => pg.evaluate(n => { const d = window.__sv.asm.doc, f = a => { for (const p of Object.values(a.parts)) { if (p.asm) { const r = f(p.asm); if (r) return r; } else if (p.name === n) return p.doc; } }; return f(d)?.features.map(f => ({ id: f.id, name: f.name, type: f.type, sup: !!f.suppressed, depth: f.depth?.v })); }, n);
 const heights = () => pg.evaluate(() => window.__sv.viewer.parts.map(p => Math.round((p.data.bboxMax[2] - p.data.bboxMin[2]) * 100) / 100));
-const lit = () => pg.evaluate(() => { let n = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.feature) n += o.geometry.index.count / 3; }); return n; });
+const lit = () => pg.evaluate(() => { let n = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.feature) n += o.geometry.attributes.position.count / 3; }); return n; });
 /** The see-through assembly around a part edited in context, left in the scene. */
 const ghosts = () => pg.evaluate(() => { let n = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.ctx) n++; }); return n; });
 const steps = () => pg.evaluate(() => window.__sv.asm.undoStack.length);
