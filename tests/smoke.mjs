@@ -18336,7 +18336,7 @@ try {
       && !n1.error && n1.reactions.length === 2 && n1.reactions[1].force[2] < -1 && Math.hypot(...rsum) < 0.01 * Math.abs(n1.reactions[1].force[2]) && n1.maxU > 0.05 && n1.plot.shown
       && /Axis X/.test(cfRow) && !n2.error && Math.abs(n2.applied.force[1] / 24792 - 1) < 0.01 && Math.abs(n2.applied.force[2] / 2479 - 1) < 0.01 && Math.abs(n2.applied.force[0]) < 1,
       `sim 1.621: an elastic support and an enforced displacement solve without a load and balance each other; a centrifugal load throws the bar outwards (${JSON.stringify({ elPanel, dvPanel, nSet, e1: n1.error, r: n1.reactions.map(r => r.force), maxU: n1.maxU, cfRow, e2: n2.error, applied: n2.applied?.force })})`);
-    // 1.622: Torque and Bearing load take cylindrical faces only (the bar has none: a flat face is refused with a hint);
+    // 1.622: Torque and Bearing load take round faces only, the bearing load cylinders (the bar has none: a flat face is refused with a hint);
     // Hydrostatic pressure: water 1 m above the bar's top face (20 × 200 mm) presses 1000 × 9.80665 × 1 Pa × 4000 mm² = 39.2 N down.
     await simCmd(mp, "torque");
     await mp.waitForTimeout(200);
@@ -18371,14 +18371,14 @@ try {
     await mp.click("#lang-btn");
     await simCmd(mp, "torque");
     await mp.waitForTimeout(200);
-    const tqRu = await mp.evaluate(() => { const en = /^(Torque|Reverse direction|About the faces|Click cylindrical)/; return [...document.querySelectorAll("#sim-pm h3, #sim-pm legend, #sim-pm label, #sim-pm p, #sim-pm .sim-faces")].map(e => e.textContent.trim()).filter(x => en.test(x)); });
+    const tqRu = await mp.evaluate(() => { const en = /^(Torque|Reverse direction|About the faces|Click round)/; return [...document.querySelectorAll("#sim-pm h3, #sim-pm legend, #sim-pm label, #sim-pm p, #sim-pm .sim-faces")].map(e => e.textContent.trim()).filter(x => en.test(x)); });
     await mp.click("#sim-pm .pm-cancel");
     await mp.click("#lang-btn");
-    check(tqPanel.title === "Torque" && tqPanel.value === "10" && /cylindrical/.test(tqPanel.toast) && /Click cylindrical faces/.test(String(tqPanel.faces)) && brPanel.title === "Bearing load" && brPanel.inputs === 3
+    check(tqPanel.title === "Torque" && tqPanel.value === "10" && /round face/.test(tqPanel.toast) && /Click round faces/.test(String(tqPanel.faces)) && brPanel.title === "Bearing load" && brPanel.inputs === 3
       && hyPanel.title === "Hydrostatic pressure" && hyPanel.density === "1000" && hyPanel.up === "z" && hyPanel.wide <= 0
       && JSON.stringify(hySet.at(-1)) === JSON.stringify(["hydro", 1000, "z", 1020])
       && !n3.error && Math.abs(n3.applied.force[2] / -39.23 - 1) < 0.01 && Math.abs(n3.applied.force[0]) < 0.01 && Math.abs(n3.applied.force[1]) < 0.01 && tqRu.length === 0,
-      `sim 1.622: Torque and Bearing load ask for cylindrical faces; Hydrostatic pressure of a fluid above the face presses it with ρ g h A; the panel is translated (${JSON.stringify({ tqPanel, brPanel, hyPanel, hySet, e3: n3.error, applied: n3.applied?.force, tqRu })})`);
+      `sim 1.622: Torque asks for round faces; Hydrostatic pressure of a fluid above the face presses it with ρ g h A; the panel is translated (${JSON.stringify({ tqPanel, brPanel, hyPanel, hySet, e3: n3.error, applied: n3.applied?.force, tqRu })})`);
     // 1.623: Remote load: 50 N along Y at a point 100 mm above the top face's centre, carried to the face.
     // Its resultant is the force at the point: about the origin the moment is (0, 100, 120) × (0, 50, 0) = (−6000, 0, 0) N·mm.
     await mp.locator('#sim-tree .sim-row [data-a="toggle"]').last().click();
@@ -20789,6 +20789,60 @@ try {
     check(on.tags.length === 6 && on.tags.every(x => x.shown) && on.inside && by("heat")?.text === "15 W" && by("temp")?.text === "40 °C" && by("hflux")?.text === "2000 W/m²"
       && by("rad")?.text === "ε 0.8" && by("conv")?.text === "10 W/(m²·K)" && by("insul")?.text === "" && on.rays === 1 && on.arrows === 1 && off === 0,
       `thermal marks 1.692: each thermal condition gets a callout with its glyph and value, radiation dashed rays, a heat flux arrows; gone outside the Simulation tab (${JSON.stringify({ on, off })})`);
+    await ctx.close();
+  }
+
+  // --- studies on round faces and beside small holes (1.1063.0): a torque on a cone, and the peak stress beside a hole ---
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const hp = await ctx.newPage();
+    hp.on("pageerror", e => errors.push(e.message));
+    hp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await hp.goto(`${origin}/index.html?debug`);
+    await hp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.setItem("mc:simFold", "[]"); });
+    await hp.goto(`${origin}/index.html?debug`);
+    await hp.waitForFunction(() => window.__sv);
+    await hp.click("#new-part");
+    await hp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    const built = async () => { await hp.waitForTimeout(150); await hp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 }); };
+    const solve = async () => {
+      await hp.click('#sim-tools [data-s="solve"]');
+      await hp.waitForTimeout(200);
+      await hp.waitForFunction(() => { const s = window.__sv.sim.state(); return !s.running && (s.done || s.error); }, null, { timeout: 300000 });
+      return hp.evaluate(() => { const s = window.__sv.sim.state(); return { error: s.error, vm: s.maxVm, u: s.maxU, moment: s.applied?.moment, cells: s.passes.at(-1)?.cells, peak: document.querySelector("#sim-probes .sim-peak")?.textContent.trim() ?? "" }; });
+    };
+    // a strip 100 x 40 x 10 with a 10 mm hole, 10 MPa pulled at both ends and held by nothing: CalculiX gives 32.35 MPa
+    await hp.evaluate(() => window.__sv.model.store.change("Part", d => {
+      const P = (k, x, y) => ({ id: `s1p${k}`, t: "point", x, y }), L = (k, a, b) => ({ id: `s1l${k}`, t: "line", a: `s1p${a}`, b: `s1p${b}` });
+      d.features.push({ id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P(1, -50, -20), P(2, 50, -20), P(3, 50, 20), P(4, -50, 20), L(1, 1, 2), L(2, 2, 3), L(3, 3, 4), L(4, 4, 1), P(5, 0, 0), { id: "s1c", t: "circle", c: "s1p5", r: 5 }] },
+        { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 10 } });
+      d.material = { name: "Test steel", density: 7.85, E: 210, nu: 0.3, sy: 235 };
+      const pull = (id, f) => ({ id, name: id, type: "force", faces: [{ name: f }], normal: true, flip: true, value: { v: 4000 } });
+      d.studies = [{ id: "st1", name: "Static 1", kind: "static", supports: [], loads: [pull("l1", "f1:side:s1l2"), pull("l2", "f1:side:s1l4")], settings: { passes: 2, energyTol: 0, relief: true } }];
+    }));
+    await built();
+    await hp.click("#cm-t-simulation");
+    await hp.waitForTimeout(300);
+    const row = await hp.evaluate(() => document.querySelector("#sim-tree .sim-loads .sim-meta")?.textContent.trim() ?? "");
+    const hole = await solve();
+    check(!hole.error && Math.abs(hole.vm / 32.35 - 1) < 0.06 && /^Max /.test(hole.peak) && /4000 N, pull/.test(row),
+      `sim 1.1063: the peak stress beside a small hole is within 6 % of CalculiX's 32.35 MPa on the second pass, labelled Max; a reversed force says pull in the tree (${JSON.stringify({ hole, row })})`);
+    // a shaft of 20 mm with a 5 mm chamfer: 50 N·m on the chamfer's cone
+    await hp.evaluate(() => window.__sv.model.store.change("Shaft", d => {
+      d.features = [{ id: "s2", type: "sketch", name: "Sketch2", plane: { std: "XZ" }, rels: [], dims: [], ents: [[0, 0], [10, 0], [10, 95], [5, 100], [0, 100]].map(([x, y], k) => ({ id: `q${k}`, t: "point", x, y })).concat([0, 1, 2, 3, 4].map(k => ({ id: `m${k}`, t: "line", a: `q${k}`, b: `q${(k + 1) % 5}` }))) },
+        { id: "f2", type: "revolve", name: "Revolve1", sketch: "s2", op: "boss", axis: "m4", end: "blind", angle: { v: 2 * Math.PI } }];
+      d.studies = [{ id: "st2", name: "Static 2", kind: "static", supports: [{ id: "s1", name: "Fixed", type: "fixed", faces: [{ name: "f2:side:m0" }] }], loads: [{ id: "l1", name: "Torque 1", type: "torque", faces: [{ name: "f2:side:m2" }], value: { v: 50000 } }], settings: { passes: 2, energyTol: 0 } }];
+    }));
+    await built();
+    await hp.waitForTimeout(300);
+    const cone = await solve();
+    // u = T L r / (G J) at the end of the cylinder
+    check(!cone.error && Math.abs(Math.abs(cone.moment?.[2] ?? 0) / 50000 - 1) < 0.01 && Math.abs(cone.u / 0.03744 - 1) < 0.04, `sim 1.1063: a torque on a cone turns the shaft about its axis, as T L / G J says (${JSON.stringify(cone)})`);
+    // the face goes: the row says so before Solve, and the step is open again
+    await hp.evaluate(() => window.__sv.model.store.change("Load", d => { d.studies[0].loads[0].faces = [{ name: "f2:side:gone" }]; }));
+    await hp.waitForTimeout(500);
+    const gone = await hp.evaluate(() => ({ bad: document.querySelector("#sim-tree .sim-loads .sim-row.bad .sim-prob")?.textContent ?? "", step: document.querySelector('#sim-tree .sim-steps [data-step="load"]')?.closest("li").className ?? "" }));
+    check(/a face is gone/.test(gone.bad) && !/done/.test(gone.step), `sim 1.1063: a load whose face is gone says so at once (${JSON.stringify(gone)})`);
     await ctx.close();
   }
 

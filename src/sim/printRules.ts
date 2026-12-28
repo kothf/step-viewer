@@ -176,17 +176,15 @@ export function printFace(field: PrintField, out: Points, fine: Points | null, g
  * under a face in the skin: the formula's penalty, scaled by the core's share, would not hold its tractions there).
  * The faces are weighed already (`printFace` in `facePts`).
  */
-export function printFaces(grid: Grid, pr: PrintRules, field: PrintField, facePts: (ca: number, ea: number, eb: number, axis: number) => { a: Float64Array; n: number }) {
+export function printFaces(grid: Grid, pr: PrintRules, field: PrintField, facePts: (ca: number, cb: number, ea: number, eb: number, axis: number) => { a: Float64Array; n: number }) {
   const k = field.k;
   if (k >= 1) return;
   for (let c = 0; c < grid.cells.length; c++) {
-    const [i, j, l] = grid.cells[c].ijk, d = grid.cells[c].dom, ea = grid.cells[c].el;
-    for (let axis = 0; axis < 3; axis++) {
-      const cb = grid.at(i + (axis === 0 ? 1 : 0), j + (axis === 1 ? 1 : 0), l + (axis === 2 ? 1 : 0), d);
-      if (cb < 0) continue;
+    const ea = grid.cells[c].el;
+    for (let axis = 0; axis < 3; axis++) for (const cb of grid.beyond(c, axis)) {
       const eb = grid.cells[cb].el;
       if (eb === ea || (pr.mixed[ea] && pr.mixed[eb])) continue;
-      const P = facePts(c, ea, eb, axis);
+      const P = facePts(c, cb, ea, eb, axis);
       for (let t = 0; t < P.n; t++) {
         const f = field.skin(P.a[4 * t], P.a[4 * t + 1], P.a[4 * t + 2]) ? 1 : k;
         for (const e of [ea, eb]) if (pr.kindE[e] !== 2 && f !== (pr.kindE[e] === 1 ? 1 : k)) pr.mixed[e] = 1;

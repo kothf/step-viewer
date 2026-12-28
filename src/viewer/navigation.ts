@@ -56,8 +56,8 @@ export function bindNavigation(host: NavHost): Navigation {
   // The keys act when nothing that takes keys has focus: the page itself or the view.
   const free = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement;
-    // …or an open feature panel itself (it takes the focus when it opens, so Tab goes on from it), not a field in it
-    return el === document.body || el === document.documentElement || el === canvas || el.id === "viewport" || el.id === "mc-pm";
+    // …or an open command panel itself (it takes the focus when it opens, so Tab goes on from it), not a field in it
+    return el === document.body || el === document.documentElement || el === canvas || el.id === "viewport" || el.id === "mc-pm" || el.id === "sim-pm" || el.id === "asm-pm";
   };
   const arrowsFree = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement;

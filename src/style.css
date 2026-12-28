@@ -1472,6 +1472,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .ana-head select { flex: 1; font-weight: 600; }
 .ana-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ana-row input { width: 72px; }
+.ana-row input[type=text] { padding: 4px 6px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); color: var(--text); }
 .ana-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
 .ana-legend li { display: grid; grid-template-columns: 14px 1fr auto; gap: 6px; align-items: center; }
 .ana-legend i { width: 12px; height: 12px; border-radius: var(--r-s); border: 1px solid var(--line); }
@@ -2324,6 +2325,8 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 #sim-legend .sim-time input[type=range] { order: 9; flex: 1 1 100%; min-width: 0; margin: 0; }
 #sim-legend .sim-time [data-v=ttime] { font-size: var(--fs-caption); font-variant-numeric: tabular-nums; white-space: nowrap; margin-right: auto; }
 #sim-legend > * { min-width: 0; }
+#sim-legend .ana-row input[data-k=scale] { width: 120px; }
+.sim-acc > .sim-sec-b > .chk, .sim-acc > .chk { display: flex; width: fit-content; margin-top: 4px; }
 .sim-oldres, .sim-oldres dd, .sim-oldres td, .sim-oldres th, .sim-oldres b { color: var(--muted); }
 .sim-conv circle.x { fill: var(--panel); stroke: var(--accent); stroke-width: 1.5; }
 #sim-pm .btn.small { margin-top: 4px; }
@@ -2341,7 +2344,7 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 .sim-peak { padding-right: 6px; pointer-events: none; }
 .sim-peak.warn { border-color: var(--warn, var(--red-65)); pointer-events: auto; }
 .sim-peak.warn i { background: var(--warn, var(--red-65)); }
-.sim-peak b { font-weight: 600; color: var(--muted); }
+.sim-peak b { display: inline-block; min-width: 14px; padding: 0 3px; border-radius: var(--r-l); background: var(--line); text-align: center; font-weight: 600; color: var(--text); }
 .sim-sub { margin: 8px 0 3px; font: 600 var(--fs-caption) inherit; }
 .sim-hot tbody tr { cursor: pointer; }
 .sim-wide { overflow-x: auto; margin-bottom: 6px; }
@@ -2413,6 +2416,7 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 .sim-k3in input { width: 5.5em; }
 .sim-complist .sim-k3 .btn { max-width: none; }
 .sim-ktbtn { margin-top: 4px; }
+.sim-ktbtn, .sim-k3btn { max-width: 100%; height: auto; white-space: normal; text-align: left; }
 .sim-ktbtn.on { border-color: var(--accent); }
 .sim-boardset { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 0 0 2px 20px; font-size: var(--fs-small); }
 .sim-boardset label { gap: 4px; }

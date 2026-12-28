@@ -1,5 +1,5 @@
 // Structural analysis (FR-SARC-012): background cells over the body and their aggregation.
-// A uniform grid of cubes covers the body's box; cells the body misses are dropped, cells it cuts keep
+// A uniform grid of cubes covers the body's box (some of them halved again where `split` asks for it); cells the body misses are dropped, cells it cuts keep
 // only the quadrature points inside. A cell with little material (volume fraction < minFrac) lends its
 // points to the neighbour with the most material, whose polynomial then spans both (aggregation), so no
 // basis lives on a sliver and the stiffness stays well conditioned.
@@ -10,7 +10,9 @@ import { MOM_CAP, MOM_SIZE, Points, boxState, fitPoints, volumePoints, type Insi
 import { MeshBody, insideOf } from "./body";
 
 export interface Cell {
+  /** Its (first) place in the grid, and how many places wide it is (1; more = a larger cell of a refined grid). */
   ijk: [number, number, number];
+  m: number;
   lo: number[];
   hi: number[];
   /** 1 inside, −1 cut. */
@@ -63,6 +65,22 @@ export class Grid {
     const n = this.n;
     if (i < 0 || j < 0 || k < 0 || i >= n[0] || j >= n[1] || k >= n[2]) return -1;
     return this.maps[d][(k * n[1] + j) * n[0] + i];
+  }
+  /** The cells of the same body on cell `c`'s high side along `axis`: one, or several smaller ones in a refined grid. */
+  beyond(c: number, axis: number): number[] {
+    const { ijk: [i, j, k], m, dom } = this.cells[c];
+    if (m === 1) { const o = this.at(i + (axis === 0 ? 1 : 0), j + (axis === 1 ? 1 : 0), k + (axis === 2 ? 1 : 0), dom); return o < 0 ? [] : [o]; }
+    const out: number[] = [];
+    for (let v = 0; v < m; v++) for (let u = 0; u < m; u++) {
+      const o = axis === 0 ? this.at(i + m, j + u, k + v, dom) : axis === 1 ? this.at(i + u, j + m, k + v, dom) : this.at(i + u, j + v, k + m, dom);
+      if (o >= 0 && !out.includes(o)) out.push(o);
+    }
+    return out;
+  }
+  /** The part of the plane between two neighbours that both reach, as the smaller cell's box, and a key of its own. */
+  between(ca: number, cb: number, axis: number): { lo: number[]; hi: number[]; key: number } {
+    const A = this.cells[ca], B = this.cells[cb], small = B.m < A.m ? B : A;
+    return { lo: small.lo, hi: small.hi, key: small === A ? 3 * ca + axis : 3 * (this.cells.length + cb) + axis };
   }
   /** The domain a point is in (−1: none claims it, e.g. a point on the surface of another tessellation). */
   domainOf(x: number, y: number, z: number) {
@@ -193,6 +211,8 @@ export interface GridOptions {
   domains?: Inside[];
   /** Per domain: a rigid one is a single element over all its cells (its polynomial is then kept linear). */
   rigid?: boolean[];
+  /** Local refinement: a cube of size `h` or a part of it is halved while `split` says so, at most `levels` times. */
+  split?: { levels: number; at: (lo: number[], size: number) => boolean };
 }
 
 /** Gauss points per direction in the large uncut pieces of a cut cell: enough for the highest pass (p = 4). */
@@ -248,34 +268,43 @@ export function makeGrid(lo: number[], hi: number[], h: number, inside: Inside, 
   const n = [0, 1, 2].map(a => Math.max(1, Math.ceil((hi[a] - lo[a]) / h - 1e-4)));
   // centre the grid on the box so the leftover is shared by both ends
   const lo0 = [0, 1, 2].map(a => (lo[a] + hi[a]) / 2 - n[a] * h / 2);
-  const g = new Grid(lo0, h, n);
-  const vol = h * h * h;
+  // a refined grid counts its places in the smallest cells; a larger cell takes several of them each way
+  const f = o.split ? 2 ** o.split.levels : 1, hf = h / f, nf = f === 1 ? n : n.map(v => v * f);
+  const g = new Grid(lo0, hf, nf);
   const doms = o.domains && o.domains.length > 1 ? o.domains : [inside];
   if (doms.length > 1) g.doms = doms;
-  const per = n[0] * n[1] * n[2];
-  // a mesh body is only looked for in the cubes its box reaches (with many small bodies nearly every cube misses each)
+  const per = nf[0] * nf[1] * nf[2];
+  // the cubes to look at, for each body: [place, size in places]. A mesh body is only looked for in the cubes its box
+  // reaches (with many small bodies nearly every cube misses each)
   const ranges = doms.map(d => cubeRange(d, lo0, h, n));
-  let tasks = 0;
-  for (const r of ranges) tasks += (r[1] - r[0] + 1) * (r[3] - r[2] + 1) * (r[5] - r[4] + 1);
-  // mesh bodies and several threads: the cubes are worked through on all of them (the same points either way)
-  const found = doms.every(d => d.tris) && worthSharing(tasks * 1e6) ? sharedCells(lo0, h, n, doms, o, ranges, tasks) : null;
-  if (found && doms.length > 1) g.bodies = lastBodies;
-  for (let dom = 0; dom < doms.length; dom++) {
-    const map = dom ? g.addMap() : g.map, R = ranges[dom];
-    for (let k = R[4]; k <= R[5]; k++) for (let j = R[2]; j <= R[3]; j++) for (let i = R[0]; i <= R[1]; i++) {
-      if (i === R[0] && !found) progress("cells", dom * n[2] * n[1] + k * n[1] + j, doms.length * n[2] * n[1]);
-      const clo = [lo0[0] + i * h, lo0[1] + j * h, lo0[2] + k * h];
-      const chi = [clo[0] + h, clo[1] + h, clo[2] + h];
-      const at = (k * n[1] + j) * n[0] + i;
-      const c = found ? found.get(dom * per + at) ?? null : cellAt(clo, chi, doms[dom], o, true);
-      if (!c) continue;
-      const pts = c.pts ?? volumePoints(clo, chi, o.q, doms[dom], 0, new Points(), 1);
-      const frac = pts.weight() / vol;
-      // a face lying on a grid plane leaves a film of no volume in the cell beyond it
-      if (!(frac > 1e-9)) continue;
-      map[at] = g.cells.length;
-      g.cells.push({ ijk: [i, j, k], lo: clo, hi: chi, state: c.st, pts, fine: c.fine, frac, el: -1, dom, ...(c.fine ? { box: pointsBox(c.fine) } : {}) });
+  const ids: number[] = [], sizes: number[] = [];
+  const push = (dom: number, i: number, j: number, k: number, m: number) => {
+    if (m > 1 && o.split!.at([lo0[0] + i * hf, lo0[1] + j * hf, lo0[2] + k * hf], m * hf)) {
+      const q = m / 2;
+      for (let c = 0; c < 8; c++) push(dom, i + (c & 1 ? q : 0), j + (c & 2 ? q : 0), k + (c & 4 ? q : 0), q);
+      return;
     }
+    ids.push(dom * per + (k * nf[1] + j) * nf[0] + i); sizes.push(m);
+  };
+  ranges.forEach((R, dom) => { for (let k = R[4]; k <= R[5]; k++) for (let j = R[2]; j <= R[3]; j++) for (let i = R[0]; i <= R[1]; i++) push(dom, f * i, f * j, f * k, f); });
+  const tasks = ids.length;
+  // mesh bodies and several threads: the cubes are worked through on all of them (the same points either way)
+  const found = doms.every(d => d.tris) && worthSharing(tasks * 1e6) ? sharedCells(lo0, hf, nf, doms, o, ids, sizes) : null;
+  if (found && doms.length > 1) g.bodies = lastBodies;
+  for (let d = 1; d < doms.length; d++) g.addMap();
+  for (let q = 0; q < tasks; q++) {
+    if (!(q & 15) && !found) progress("cells", q, tasks);
+    const id = ids[q], m = sizes[q], dom = Math.floor(id / per), at = id - dom * per, i = at % nf[0], j = Math.floor(at / nf[0]) % nf[1], k = Math.floor(at / (nf[0] * nf[1]));
+    const side = m * hf, clo = [lo0[0] + i * hf, lo0[1] + j * hf, lo0[2] + k * hf], chi = [clo[0] + side, clo[1] + side, clo[2] + side];
+    const c = found ? found.get(id) ?? null : cellAt(clo, chi, doms[dom], o, true);
+    if (!c) continue;
+    const pts = c.pts ?? volumePoints(clo, chi, o.q, doms[dom], 0, new Points(), 1);
+    const frac = pts.weight() / (side * side * side);
+    // a face lying on a grid plane leaves a film of no volume in the cell beyond it
+    if (!(frac > 1e-9)) continue;
+    const map = g.maps[dom];
+    for (let w = 0; w < m; w++) for (let v = 0; v < m; v++) for (let u = 0; u < m; u++) map[at + (w * nf[1] + v) * nf[0] + u] = g.cells.length;
+    g.cells.push({ ijk: [i, j, k], m, lo: clo, hi: chi, state: c.st, pts, fine: c.fine, frac, el: -1, dom, ...(c.fine ? { box: pointsBox(c.fine) } : {}) });
   }
   aggregate(g, o.minFrac ?? 0.25, doms.length > 1 ? o.rigid : undefined);
   return g;
@@ -285,7 +314,7 @@ export function makeGrid(lo: number[], hi: number[], h: number, inside: Inside, 
 const CELL_ROOM = 1.5e6, CELL_RESERVE = 1e5;
 /** Numbers per cube of the shared cell loop: status (0 nothing, 1 whole, 2 cut, 3 no room: again), state, first fine point, fine points, first fitted point, fitted points (−1 = the fine ones). */
 const CELL_REC = 6;
-interface CellJob extends ParJob { key: number; tris: Float64Array[]; ids: Int32Array; slots: Int32Array; rec: Float64Array; out: Float64Array; ptr: Int32Array; lo0: number[]; h: number; dims: number[]; opt: { q: number; depth: number; fit?: number; leafQ?: number } }
+interface CellJob extends ParJob { key: number; tris: Float64Array[]; ids: Int32Array; sizes: Int32Array; slots: Int32Array; rec: Float64Array; out: Float64Array; ptr: Int32Array; lo0: number[]; h: number; dims: number[]; opt: { q: number; depth: number; fit?: number; leafQ?: number } }
 /** The bodies of the cell loop under way, per thread: made once from the job's triangles (this thread already has them). */
 let cellBodies: { key: number; doms: Inside[] } = { key: 0, doms: [] };
 let cellKey = 0, lastBodies: { key: number; tris: Float64Array[] } | null = null;
@@ -301,8 +330,8 @@ kernel<CellJob, { j: CellJob; doms: Inside[] }>("cells", {
   run({ j, doms }, t) {
     const id = j.ids[t], r = CELL_REC * j.slots[t], rec = j.rec, cap = j.out.length / 4;
     if (Atomics.load(j.ptr, 0) > cap - CELL_RESERVE) { rec[r] = 3; return; }
-    const [n0, n1, n2] = j.dims, per = n0 * n1 * n2, dom = Math.floor(id / per), at = id - dom * per, i = at % n0, jj = Math.floor(at / n0) % n1, k = Math.floor(at / (n0 * n1));
-    const clo = [j.lo0[0] + i * j.h, j.lo0[1] + jj * j.h, j.lo0[2] + k * j.h], chi = [clo[0] + j.h, clo[1] + j.h, clo[2] + j.h];
+    const [n0, n1, n2] = j.dims, per = n0 * n1 * n2, dom = Math.floor(id / per), at = id - dom * per, i = at % n0, jj = Math.floor(at / n0) % n1, k = Math.floor(at / (n0 * n1)), side = j.sizes[t] * j.h;
+    const clo = [j.lo0[0] + i * j.h, j.lo0[1] + jj * j.h, j.lo0[2] + k * j.h], chi = [clo[0] + side, clo[1] + side, clo[2] + side];
     const c = cellAt(clo, chi, doms[dom], j.opt as GridOptions, false);
     if (!c) { rec[r] = 0; return; }
     rec[r + 1] = c.st;
@@ -321,25 +350,19 @@ kernel<CellJob, { j: CellJob; doms: Inside[] }>("cells", {
  * are written to shared memory a round at a time (a round ends when its memory is full; the cubes left over go
  * into the next one), and the cells keep views of it.
  */
-function sharedCells(lo0: number[], h: number, n: number[], doms: Inside[], o: GridOptions, ranges: number[][], tasks: number): Map<number, { st: number; fine: Points | null; pts: Points | null }> {
-  const per = n[0] * n[1] * n[2], res = new Map<number, { st: number; fine: Points | null; pts: Points | null }>();
+function sharedCells(lo0: number[], h: number, n: number[], doms: Inside[], o: GridOptions, all: number[], size: number[]): Map<number, { st: number; fine: Points | null; pts: Points | null }> {
+  const tasks = all.length, per = n[0] * n[1] * n[2], res = new Map<number, { st: number; fine: Points | null; pts: Points | null }>();
   const key = ++cellKey, tris = doms.map(d => { const t = sharedF64(d.tris!.length); t.set(d.tris!); return t; });
   cellBodies = { key, doms };
   lastBodies = { key, tris };
   // a cube's record is kept by its place in the first list of cubes
   const rec = sharedF64(CELL_REC * tasks), opt = { q: o.q, depth: o.depth, fit: o.fit, leafQ: o.leafQ };
-  const all = new Int32Array(tasks);
-  let m = 0;
-  for (let dom = 0; dom < doms.length; dom++) {
-    const R = ranges[dom];
-    for (let k = R[4]; k <= R[5]; k++) for (let j = R[2]; j <= R[3]; j++) for (let i = R[0]; i <= R[1]; i++) all[m++] = dom * per + (k * n[1] + j) * n[0] + i;
-  }
   let left = Int32Array.from({ length: tasks }, (_v, i) => i), done = 0;
   const view = (out: Float64Array, off: number, cnt: number) => { const P = new Points(); P.a = out.subarray(4 * off, 4 * (off + cnt)); P.n = cnt; return P; };
   while (left.length) {
-    const ids = sharedI32(left.length), slots = sharedI32(left.length), out = sharedF64(4 * CELL_ROOM), ptr = sharedI32(1), base = done;
-    for (let q = 0; q < left.length; q++) { slots[q] = left[q]; ids[q] = all[left[q]]; }
-    parallelFor({ kind: "cells", n: ids.length, key, tris, ids, slots, rec, out, ptr, lo0, h, dims: n, opt } satisfies Omit<CellJob, "ctl">, d => progress("cells", Math.min(tasks, base + d), tasks));
+    const ids = sharedI32(left.length), sizes = sharedI32(left.length), slots = sharedI32(left.length), out = sharedF64(4 * CELL_ROOM), ptr = sharedI32(1), base = done;
+    for (let q = 0; q < left.length; q++) { slots[q] = left[q]; ids[q] = all[left[q]]; sizes[q] = size[left[q]]; }
+    parallelFor({ kind: "cells", n: ids.length, key, tris, ids, sizes, slots, rec, out, ptr, lo0, h, dims: n, opt } satisfies Omit<CellJob, "ctl">, d => progress("cells", Math.min(tasks, base + d), tasks));
     const again: number[] = [];
     for (const slot of left) {
       const r = CELL_REC * slot, s = rec[r], id = all[slot];
@@ -353,7 +376,7 @@ function sharedCells(lo0: number[], h: number, n: number[], doms: Inside[], o: G
       for (const slot of again) {
         const id = all[slot], dom = Math.floor(id / per), at = id - dom * per, i = at % n[0], j = Math.floor(at / n[0]) % n[1], k = Math.floor(at / (n[0] * n[1]));
         const clo = [lo0[0] + i * h, lo0[1] + j * h, lo0[2] + k * h];
-        const c = cellAt(clo, [clo[0] + h, clo[1] + h, clo[2] + h], doms[dom], o, true);
+        const side = size[slot] * h, c = cellAt(clo, [clo[0] + side, clo[1] + side, clo[2] + side], doms[dom], o, true);
         if (c) res.set(id, c);
       }
       break;
@@ -532,7 +555,7 @@ function aggregate(g: Grid, minFrac: number, rigid?: boolean[]) {
     if (!big(c) || g.cells[c].el >= 0) continue;
     const cl = g.cells[c];
     cl.el = g.elems.length;
-    g.elems.push({ c: cl.lo.map((v, a) => (v + cl.hi[a]) / 2), s: g.h / 2, cells: [c] });
+    g.elems.push({ c: cl.lo.map((v, a) => (v + cl.hi[a]) / 2), s: (cl.m * g.h) / 2, cells: [c] });
   }
   // small cells join the fullest root among their face neighbours, then edge/corner neighbours;
   // rounds let a chain of slivers reach a root further away
@@ -544,14 +567,16 @@ function aggregate(g: Grid, minFrac: number, rigid?: boolean[]) {
     for (let c = 0; c < g.cells.length; c++) {
       const cl = g.cells[c];
       if (cl.el >= 0) continue;
-      const [i, j, k] = cl.ijk;
+      const [i, j, k] = cl.ijk, m = cl.m, out = (d: number) => (d < 0 || d >= m ? 1 : 0);
       let best = -1, bf = -1, bw = 9;
-      for (let dk = -1; dk <= 1; dk++) for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-        const w = Math.abs(di) + Math.abs(dj) + Math.abs(dk);
+      for (let dk = -1; dk <= m; dk++) for (let dj = -1; dj <= m; dj++) for (let di = -1; di <= m; di++) {
+        const w = out(di) + out(dj) + out(dk);
         if (!w) continue;
         const o = g.at(i + di, j + dj, k + dk, cl.dom);
         if (o < 0 || g.cells[o].el < 0) continue;
         const root = g.cells[g.elems[g.cells[o].el].cells[0]];
+        // a smaller cell's polynomial would be carried far past its own size: only when no other neighbour is left
+        if (root.m < m && round < 3) continue;
         if (w < bw || (w === bw && root.frac > bf)) { best = o; bf = root.frac; bw = w; }
       }
       if (best < 0) { left++; continue; }
@@ -565,7 +590,7 @@ function aggregate(g: Grid, minFrac: number, rigid?: boolean[]) {
     const cl = g.cells[c];
     if (cl.el >= 0) continue;
     cl.el = g.elems.length;
-    g.elems.push({ c: cl.lo.map((v, a) => (v + cl.hi[a]) / 2), s: g.h / 2, cells: [c] });
+    g.elems.push({ c: cl.lo.map((v, a) => (v + cl.hi[a]) / 2), s: (cl.m * g.h) / 2, cells: [c] });
   }
 }
 
@@ -579,10 +604,9 @@ export function memoryBytes(g: Grid, size: (el: number) => number): number {
   let sum = 0;
   for (let e = 0; e < nel; e++) sum += size(e) ** 2;
   const seen = new Set<number>();
-  for (const c of g.cells) {
-    for (let a = 0; a < 3; a++) {
-      const o = g.at(c.ijk[0] + (a === 0 ? 1 : 0), c.ijk[1] + (a === 1 ? 1 : 0), c.ijk[2] + (a === 2 ? 1 : 0), c.dom);
-      if (o < 0) continue;
+  for (let ci = 0; ci < g.cells.length; ci++) {
+    const c = g.cells[ci];
+    for (let a = 0; a < 3; a++) for (const o of g.beyond(ci, a)) {
       const x = c.el, y = g.cells[o].el;
       if (x === y) continue;
       const k = Math.min(x, y) * nel + Math.max(x, y);

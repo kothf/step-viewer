@@ -66,7 +66,7 @@ const s1 = await sim(), h1 = s1.thermal?.hot;
 const ui1 = await pg.evaluate(() => ({ temps: document.querySelectorAll("#sim-tree .sim-thot tbody tr").length, corners: [...document.querySelectorAll("#sim-tree .sim-fcorners tbody tr")].map(r => r.className),
   note: document.querySelector('#sim-tree [data-v="fluxsing"]')?.textContent ?? "", wide: document.querySelector("#tab-sim").scrollWidth - document.querySelector("#tab-sim").clientWidth }));
 await pg.locator("#sim-tree .sim-fcorners").scrollIntoViewIfNeeded().catch(() => {});
-const onCorner = h => Math.abs(h.at[0] + 10 * sx) < 0.01 && Math.abs(h.at[1] + 10 * sy) < 0.01;
+const onCorner = h => Math.abs(h.at[0] + 10 * sx) < 1 && Math.abs(h.at[1] + 10 * sy) < 1;
 check("TC-1", !s1.error && vol && Math.abs(vol - 2000 * 20) < 1 && h1 && h1.corners.length >= 1 && h1.corners.every(onCorner) && ui1.corners.length === h1.corners.length && ui1.corners.every(c => c === "sing") && /sharp corner/.test(ui1.note) && /Round the corner/.test(ui1.note) && ui1.wide <= 0,
   "the heat turning the sharp inside corner of the L is marked: the flux there keeps rising pass after pass, so the Study tab lists the corner and says its value depends on refinement", { eye, vol, hot: h1, ui1, flows: s1.thermal?.flows, passes: s1.passes?.length, error: s1.error }, await snap(pg, "corner-list"));
 

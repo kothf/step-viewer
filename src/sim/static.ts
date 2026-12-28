@@ -372,7 +372,11 @@ export interface StaticResult {
    * error were every element like the one the point is in) at points; `nrm` = outward normals, so a point on
    * the surface is read from the cell the material is in. */
   /** `hit` (asked for with `hits`): 1 where the point lies in a cell of the grid, so the values there mean something. */
-  sample(pos: ArrayLike<number>, nrm?: ArrayLike<number>, hits?: boolean): { u: Float32Array; vm: Float32Array; err: Float32Array; hit?: Uint8Array; /** With `domains`: the one each point is in. */ dom?: Uint16Array; /** With `print`: the normal stress along the print direction, MPa, and 1 where a point is core. */ szz?: Float32Array; core?: Uint8Array };
+  /**
+   * `wall` = the normal traction known to act on the surface at each point, MPa (0 on a free surface, −p under a pressure,
+   * nothing along the surface; NaN = not known, as under a support): the stress is then made to meet it (`meetTraction`).
+   */
+  sample(pos: ArrayLike<number>, nrm?: ArrayLike<number>, hits?: boolean, wall?: ArrayLike<number>): { u: Float32Array; vm: Float32Array; err: Float32Array; hit?: Uint8Array; /** With `domains`: the one each point is in. */ dom?: Uint16Array; /** With `print`: the normal stress along the print direction, MPa, and 1 where a point is core. */ szz?: Float32Array; core?: Uint8Array };
   /** Displacement at a point, mm. */
   disp(x: number, y: number, z: number): [number, number, number];
   /** Modal: the modes, lowest first; `use(k)` makes `sample`/`disp`/`stress` read mode k (the first to begin with). */
@@ -559,7 +563,7 @@ function surfacePoints(grid: Grid, tris: ArrayLike<number>, tq: number, q: numbe
  * `solveStatic`, which must stay small enough for the browser's compiler to optimise its loops.
  */
 function measurePenalty(grid: Grid, nel: number, nbs: ArrayLike<number>, gam: Float64Array, p: number, rigid: (e: number) => boolean,
-  facePts: (c: number, ea: number, eb: number, axis: number) => { n: number; a: ArrayLike<number> },
+  facePts: (c: number, cb: number, ea: number, eb: number, axis: number) => { n: number; a: ArrayLike<number> },
   lameOf: (e: number) => { lam: number; mu: number }, A: BlockMatrix, bas: Basis, surf: ArrayLike<number>[], also?: Uint8Array, alsoCap = PENALTY_CAP) {
   const cutE = new Uint8Array(nel);
   let any = false;
@@ -571,13 +575,11 @@ function measurePenalty(grid: Grid, nel: number, nbs: ArrayLike<number>, gam: Fl
   // the samples of each cut element (place, weight, normal), in the order they are met: one task per element
   const faces = (each: (e: number, x: number, y: number, z: number, w: number, nx: number, ny: number, nz: number) => void) => {
     for (let c = 0; c < grid.cells.length; c++) {
-      const [i, j, k] = grid.cells[c].ijk, d = grid.cells[c].dom, ea = grid.cells[c].el;
-      for (let axis = 0; axis < 3; axis++) {
-        const o = grid.at(i + (axis === 0 ? 1 : 0), j + (axis === 1 ? 1 : 0), k + (axis === 2 ? 1 : 0), d);
-        if (o < 0) continue;
+      const ea = grid.cells[c].el;
+      for (let axis = 0; axis < 3; axis++) for (const o of grid.beyond(c, axis)) {
         const eb = grid.cells[o].el;
         if (ea === eb || !(cutE[ea] || cutE[eb])) continue;
-        const pts = facePts(c, ea, eb, axis), nx = axis === 0 ? 1 : 0, ny = axis === 1 ? 1 : 0, nz = axis === 2 ? 1 : 0;
+        const pts = facePts(c, o, ea, eb, axis), nx = axis === 0 ? 1 : 0, ny = axis === 1 ? 1 : 0, nz = axis === 2 ? 1 : 0;
         for (let q2 = 0; q2 < pts.n; q2++) {
           const o4 = 4 * q2;
           if (cutE[ea]) each(ea, pts.a[o4], pts.a[o4 + 1], pts.a[o4 + 2], pts.a[o4 + 3], nx, ny, nz);
@@ -715,15 +717,13 @@ function volumeTerms(A: BlockMatrix, grid: Grid, nbs: Int32Array, bas: Basis, la
  * scratch, and this thread adds them to the matrix in the faces' order, so the sums are the same either way.
  */
 function faceTerms(A: BlockMatrix, grid: Grid, nbs: Int32Array, gam: Float64Array, p: number, lameOf: (e: number) => { lam: number; mu: number },
-  facePts: (ca: number, ea: number, eb: number, axis: number) => { a: ArrayLike<number>; n: number }, one: (ca: number, cb: number, axis: number) => void) {
+  facePts: (ca: number, cb: number, ea: number, eb: number, axis: number) => { a: ArrayLike<number>; n: number }, one: (ca: number, cb: number, axis: number) => void) {
   const faces: number[] = [];
   let work = 0;
   for (let c = 0; c < grid.cells.length; c++) {
-    const [i, j, k] = grid.cells[c].ijk, d = grid.cells[c].dom, ea = grid.cells[c].el;
-    const nx = [grid.at(i + 1, j, k, d), grid.at(i, j + 1, k, d), grid.at(i, j, k + 1, d)];
-    for (let axis = 0; axis < 3; axis++) {
-      const cb = nx[axis];
-      if (cb < 0 || grid.cells[cb].el === ea) continue;
+    const ea = grid.cells[c].el;
+    for (let axis = 0; axis < 3; axis++) for (const cb of grid.beyond(c, axis)) {
+      if (grid.cells[cb].el === ea) continue;
       faces.push(c, cb, axis);
       work += (p + 1) ** 2 * (nbs[ea] + nbs[grid.cells[cb].el]) ** 2 * 6;
     }
@@ -743,7 +743,7 @@ function faceTerms(A: BlockMatrix, grid: Grid, nbs: Int32Array, gam: Float64Arra
     for (let t = 0; t < n; t++) {
       const ca = faces[3 * (f0 + t)], cb = faces[3 * (f0 + t) + 1], axis = faces[3 * (f0 + t) + 2];
       const ea = grid.cells[ca].el, eb = grid.cells[cb].el, EA = grid.elems[ea], EB = grid.elems[eb], L = lameOf(ea);
-      const P = facePts(ca, ea, eb, axis);
+      const P = facePts(ca, cb, ea, eb, axis);
       if (4 * (np + P.n) > pts.length) { const more = sharedF64(Math.max(2 * pts.length, 4 * (np + P.n))); more.set(pts.subarray(0, 4 * np)); pts = more; }
       pts.set((P.a as Float64Array).subarray(0, 4 * P.n), 4 * np);
       task.set([np, P.n, axis, EA.c[0], EA.c[1], EA.c[2], EA.s, EB.c[0], EB.c[1], EB.c[2], EB.s, nbs[ea], nbs[eb], L.lam, L.mu, Math.max(gam[ea], gam[eb])], FACE_TASK * t);
@@ -1052,11 +1052,13 @@ export function solveStatic(pb: StaticProblem): StaticResult {
   // an element that is partly outside the body carries its polynomial on less material, so its tractions are
   // larger beside its energy: the penalty grows by the share that is missing (cells under 25 % are aggregated)
   const gam = new Float64Array(nel);
+  // an element's own cell size (one size but in a refined grid; a rigid body's one element spans its whole box)
+  const sizeOf = (e: number) => grid!.cells[grid!.elems[e].cells[0]].m * grid!.h;
   for (let e = 0; e < nel; e++) {
     let fr = 0;
     for (const c of grid.elems[e].cells) fr = Math.max(fr, grid.cells[c].frac);
     setMat(e);
-    gam[e] = (pb.beta ?? 3) * (lam + 2 * mu) / grid.h * (pOf(e) + 1) ** 2 / Math.min(1, Math.max(0.2, fr));
+    gam[e] = (pb.beta ?? 3) * (lam + 2 * mu) / sizeOf(e) * (pOf(e) + 1) ** 2 / Math.min(1, Math.max(0.2, fr));
   }
   let gamma = 0;
   const el = (c: number) => grid.elems[grid.cells[c].el];
@@ -1069,24 +1071,24 @@ export function solveStatic(pb: StaticProblem): StaticResult {
   const Saa = new Float64Array(9 * nb * nb), Sab = new Float64Array(9 * nb * nb), Sbb = new Float64Array(9 * nb * nb);
   /** Quadrature of the face of cell `ca` on its high side along `axis`, for the elements `ea` and `eb` it parts. */
   const fitted = new Map<number, ReturnType<typeof facePoints>>();
-  const facePts = (ca: number, ea: number, eb: number, axis: number) => {
-    const A0 = grid!.cells[ca];
+  const facePts = (ca: number, cb: number, ea: number, eb: number, axis: number) => {
+    const A0 = grid!.cells[ca], F0 = grid!.between(ca, cb, axis);
     // fine points of a cut face are kept on the grid for later passes
-    const key = ca * 3 + axis;
+    const key = F0.key;
     // the measured penalty and the face terms both ask: the fitted points of this solve are kept
     const had = fitted.get(key);
     if (had) return had;
     let pts = grid!.faces.get(key);
     if (pts === undefined) {
-      pts = facePoints(axis, A0.hi[axis], A0.lo, A0.hi, 5, insideOfDom(A0.dom), pb.depth ?? 3);
+      pts = facePoints(axis, A0.hi[axis], F0.lo, F0.hi, 5, insideOfDom(A0.dom), pb.depth ?? 3);
       // a whole face keeps no points: it gets the plain Gauss rule of each pass
-      const area = grid!.h * grid!.h;
+      const side = F0.hi[0] - F0.lo[0], area = side * side;
       grid!.faces.set(key, Math.abs(pts.weight() - area) < 1e-12 * area ? null : pts);
     }
     const pf = Math.max(pOf(ea), pOf(eb));
-    let out = pts ? fitFacePoints(pts, axis, A0.hi[axis], A0.lo, A0.hi, 2 * pf + 1) : facePoints(axis, A0.hi[axis], A0.lo, A0.hi, pf + 1, () => true, 0);
+    let out = pts ? fitFacePoints(pts, axis, A0.hi[axis], F0.lo, F0.hi, 2 * pf + 1) : facePoints(axis, A0.hi[axis], F0.lo, F0.hi, pf + 1, () => true, 0);
     // a print: the stiffness share where the points are, on a rule of positive weights where it changes (FR-PRT-005)
-    if (pr) out = printFace(pfd!, out, pts ?? null, () => facePoints(axis, A0.hi[axis], A0.lo, A0.hi, 2 * pf + 2, () => true, 0));
+    if (pr) out = printFace(pfd!, out, pts ?? null, () => facePoints(axis, A0.hi[axis], F0.lo, F0.hi, 2 * pf + 2, () => true, 0));
     fitted.set(key, out);
     return out;
   };
@@ -1095,7 +1097,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     if (ea === eb) return;
     const EA = grid.elems[ea], EB = grid.elems[eb];
     setMat(ea);
-    const pts = facePts(ca, ea, eb, axis);
+    const pts = facePts(ca, cb, ea, eb, axis);
     const na = nbs[ea], nc = nbs[eb];
     const nrm = [0, 0, 0];
     nrm[axis] = 1;
@@ -1679,11 +1681,11 @@ export function solveStatic(pb: StaticProblem): StaticResult {
   };
   /** The points an edge or point support holds: cell, place and weight (the penalty times a length or 1). */
   const heldAt = (s: Support, fn: (c: number, x: number, y: number, z: number, w: number) => void) => {
-    if (s.lines?.length) onLines(s.lines, (c, x, y, z, w) => fn(c, x, y, z, 2 * gam[grid.cells[c].el] * grid.h * w));
+    if (s.lines?.length) onLines(s.lines, (c, x, y, z, w) => fn(c, x, y, z, 2 * gam[grid.cells[c].el] * sizeOf(grid.cells[c].el) * w));
     const Q = s.points;
     if (Q?.length) for (let k = 0; k < Q.length; k += 6) {
       const c = cellNear(Q[k], Q[k + 1], Q[k + 2], Q, k + 3);
-      if (c >= 0) fn(c, Q[k], Q[k + 1], Q[k + 2], 2 * gam[grid.cells[c].el] * grid.h * grid.h);
+      if (c >= 0) fn(c, Q[k], Q[k + 1], Q[k + 2], 2 * gam[grid.cells[c].el] * sizeOf(grid.cells[c].el) ** 2);
     }
   };
   // Nitsche for P u = 0 (P projects on the held directions): −N_a (P M_b) − N_b (P M_a)ᵀ + 2γ N_a N_b P
@@ -2626,7 +2628,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     ...(buckles ? { buckles, reversed } : {}),
     ...(nlInfo ? { nonlinear: nlInfo } : {}),
     use(k) { const v = modes?.[k] ?? buckles?.[k]; if (v) x = v.x; },
-    sample(pos, nrm, hits) {
+    sample(pos, nrm, hits, wall) {
       const n = pos.length / 3, u = new Float32Array(3 * n), vm = new Float32Array(n), err = new Float32Array(n);
       const hit = hits ? new Uint8Array(n) : undefined, dom = doms ? new Uint16Array(n) : undefined;
       const szz = pfd ? new Float32Array(n) : undefined, core = pfd ? new Uint8Array(n) : undefined, up = pfd?.up;
@@ -2656,7 +2658,11 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         // a rigid component's stress is not a result
         const sth = thT ? betaE![e] * (thT[i] - th!.ref) : 0;
         if (!stiff && nl) vm[i] = vonMises(Array.from(nlRes!.cauchyAt(e, px, py, pz, G, s6)));
-        else if (!stiff) vm[i] = vonMises([lam * tr + 2 * mu * G[0] - sth, lam * tr + 2 * mu * G[4] - sth, lam * tr + 2 * mu * G[8] - sth, mu * (G[1] + G[3]), mu * (G[5] + G[7]), mu * (G[6] + G[2])]);
+        else if (!stiff) {
+          const S = [lam * tr + 2 * mu * G[0] - sth, lam * tr + 2 * mu * G[4] - sth, lam * tr + 2 * mu * G[8] - sth, mu * (G[1] + G[3]), mu * (G[5] + G[7]), mu * (G[6] + G[2])];
+          if (wall && nrm && !up && wall[i] === wall[i]) meetTraction(S, nrm[3 * i], nrm[3 * i + 1], nrm[3 * i + 2], wall[i], lam / (lam + 2 * mu));
+          vm[i] = vonMises(S);
+        }
         if (up) {
           // a print: the stress is the share of the material's at the point (FR-PRT-005), and the layers part along up
           const fac = facOf(px, py, pz);
@@ -2693,6 +2699,23 @@ export function solveStatic(pb: StaticProblem): StaticResult {
       ];
     },
   };
+}
+
+/**
+ * Makes a stress `S` (xx, yy, zz, xy, yz, zx) at a surface with unit normal n meet the traction t n known to act there, with
+ * the strains along the surface kept: what is missing in S n is put in, and stretches or squeezes the surface by
+ * `r` = ν / (1 − ν) of its normal part. The strains along a surface settle faster than the ones across it: beside a hole
+ * the cells' stress across the wall was off by a third of the peak, which the peak itself then shared.
+ */
+export function meetTraction(S: number[], nx: number, ny: number, nz: number, t: number, r: number) {
+  const dx = t * nx - (S[0] * nx + S[3] * ny + S[5] * nz), dy = t * ny - (S[3] * nx + S[1] * ny + S[4] * nz), dz = t * nz - (S[5] * nx + S[4] * ny + S[2] * nz);
+  const dn = dx * nx + dy * ny + dz * nz, q = dn * (1 + r), k = dn * r;
+  S[0] += 2 * dx * nx - q * nx * nx + k;
+  S[1] += 2 * dy * ny - q * ny * ny + k;
+  S[2] += 2 * dz * nz - q * nz * nz + k;
+  S[3] += dx * ny + dy * nx - q * nx * ny;
+  S[4] += dy * nz + dz * ny - q * ny * nz;
+  S[5] += dz * nx + dx * nz - q * nz * nx;
 }
 
 /** Reads displacement, von Mises and plastic strain at the plot points after each load step of a nonlinear solve. */
@@ -2878,7 +2901,7 @@ function nonlinearRefusal(pb: StaticProblem) {
 
 /** The points a large-deflection solve sums over: volume, faces between elements and held support faces. */
 function nonlinearModel(grid: Grid, kOf: (ci: number) => { a: ArrayLike<number>; n: number },
-  facePts: (ca: number, ea: number, eb: number, axis: number) => { a: ArrayLike<number>; n: number },
+  facePts: (ca: number, cb: number, ea: number, eb: number, axis: number) => { a: ArrayLike<number>; n: number },
   located: (tris: ArrayLike<number>, fn: (e: number, x: number, y: number, z: number, w: number, nrm: number[]) => void) => void,
   fixed: Support[], A: BlockMatrix, f: Float64Array, x0: Float64Array, p: number, nbs: ArrayLike<number>,
   lam: ArrayLike<number>, mu: ArrayLike<number>, solve: (b: Float64Array) => Float64Array, iterative: boolean,
@@ -2894,20 +2917,17 @@ function nonlinearModel(grid: Grid, kOf: (ci: number) => { a: ArrayLike<number>;
   }
   const faces: number[] = [];
   for (let c = 0; c < grid.cells.length; c++) {
-    const [i, j, k] = grid.cells[c].ijk, d = grid.cells[c].dom, ea = grid.cells[c].el;
-    const nx = [grid.at(i + 1, j, k, d), grid.at(i, j + 1, k, d), grid.at(i, j, k + 1, d)];
-    for (let axis = 0; axis < 3; axis++) {
-      const cb = nx[axis];
-      if (cb < 0) continue;
+    const d = grid.cells[c].dom, ea = grid.cells[c].el;
+    for (let axis = 0; axis < 3; axis++) for (const cb of grid.beyond(c, axis)) {
       const eb = grid.cells[cb].el;
       if (eb === ea) continue;
-      let P = facePts(c, ea, eb, axis);
+      let P = facePts(c, cb, ea, eb, axis);
       // a cut face's fitted points may lie off the body and weigh less than nothing: with plasticity the yield test
       // there made the Newton steps stall (a post bonded on a plate, degree 4: 23 % of the load in 97 min). Such faces
       // take points inside the body, like the cut cells above.
-      if (plasticIn && grid.faces.get(c * 3 + axis)) {
-        const C = grid.cells[c];
-        P = facePoints(axis, C.hi[axis], C.lo, C.hi, p + 1, plasticIn(d ?? 0), 1);
+      const F = grid.between(c, cb, axis);
+      if (plasticIn && grid.faces.get(F.key)) {
+        P = facePoints(axis, grid.cells[c].hi[axis], F.lo, F.hi, p + 1, plasticIn(d ?? 0), 1);
       }
       for (let q = 0; q < P.n; q++) {
         const w = P.a[4 * q + 3];
@@ -2938,6 +2958,11 @@ export function holdMatrix(s: Support, n: ArrayLike<number>, P: Float64Array) {
   if (mode === "fixed") { P[0] = P[4] = P[8] = 1; return; }
   if (mode === "dirs") { const d = s.dirs ?? [true, true, true]; if (d[0]) P[0] = 1; if (d[1]) P[4] = 1; if (d[2]) P[8] = 1; return; }
   if (mode === "tangent") { for (let c = 0; c < 3; c++) for (let d = 0; d < 3; d++) P[3 * c + d] = (c === d ? 1 : 0) - n[c] * n[d]; return; }
+  if (mode === "hinge" && s.axis && s.axialFree) {
+    // free along the axis: only the part of the normal square to it is held (on a cylinder that is the whole normal)
+    const a = s.axis, an = a[0] * n[0] + a[1] * n[1] + a[2] * n[2], r = [n[0] - an * a[0], n[1] - an * a[1], n[2] - an * a[2]], l = Math.hypot(r[0], r[1], r[2]);
+    if (l > 1e-6) { for (let c = 0; c < 3; c++) for (let d = 0; d < 3; d++) P[3 * c + d] = (r[c] * r[d]) / (l * l); return; }
+  }
   for (let c = 0; c < 3; c++) for (let d = 0; d < 3; d++) P[3 * c + d] = n[c] * n[d];
   if (mode === "hinge" && s.axis && !s.axialFree) {
     // the axis direction square to the normal (on the bore they are square already)
