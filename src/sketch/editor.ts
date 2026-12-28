@@ -115,6 +115,11 @@ export interface SketchHost {
 export type { ModelEdge };
 
 const SNAP_PX = 9;
+/** Offset takes the nearest curve this near the cursor (px), and drops a picked one only on a click right on it. */
+const OFFSET_PX = 18;
+const OFFSET_DROP_PX = 4;
+/** How long the cursor rests on a side for Offset to keep it when it leaves the sketch, ms. */
+const OFFSET_REST_MS = 200;
 /** How near a model edge or point a Select click must be to mean it and not the face, screen pixels. */
 const PICK_PX = 6;
 /** Pixels within which the cursor lines up with a point's x or y (FR-SK-042). */
@@ -178,8 +183,19 @@ export class SketchEditor {
    */
   modelPicks: ConvItem[] = [];
   private pickFaces = new Map<string, NonNullable<ReturnType<NonNullable<SketchHost["modelFace"]>>>>();
-  /** Offset with one curve selected first: the curve offset to the cursor's side, wherever the cursor is. */
-  private offsetSeed: string | null = null;
+  /** Offset takes the whole chain of joined lines and arcs through the curve clicked (as other CAD apps' Select chain). */
+  offsetChain = true;
+  /**
+   * Offset entities while it is open: curves are picked first, then the side. `seeds` = the curves clicked, `ids` = those
+   * and, with `chain`, everything joined to them; `at` = the point whose side is taken while the cursor is off the
+   * sketch (where it last rested), `flip` = Reverse was used, so the cursor no longer chooses; `over` = the curves
+   * under the cursor, `why` = the reason there is nothing to show.
+   */
+  offsetting: { seeds: Set<string>; ids: Set<string>; chain: boolean; at: V2 | null; flip: boolean; held: boolean; cursor: V2 | null; over: Set<string>; why: string } | null = null;
+  /** Called when the reason Offset cannot be made changes, so the panel says it in place. */
+  onOffsetWhy: (() => void) | null = null;
+  private offsetRest = 0;
+  private offsetLast: { t: number; x: number; y: number } | null = null;
   /** Commands applied to several preselected items at once: one undo step, its label kept here. */
   private batched: string | null | undefined = undefined;
   selection = new Set<string>();
@@ -315,6 +331,7 @@ export class SketchEditor {
     this.frame = frame;
     for (const id of [...this.selection]) if (!this.has(id)) this.selection.delete(id);
     this.info = solve(this.sk);
+    if (this.offsetting) this.offsetPicked();
     this.render();
     this.statusHint();
   }
@@ -323,9 +340,15 @@ export class SketchEditor {
     if (!plain && this.tool === "select" && tool !== "select" && this.preselected(tool)) return;
     this.modelPicks = [];
     this.pickFaces.clear();
-    this.offsetSeed = null;
     this.caught = null;
     this.lastModel = null;
+    // Curves waiting in Offset are offset when another tool starts, as Convert Entities does with its picks.
+    if (this.offsetting) {
+      const o = this.offsetting;
+      if (o.ids.size && !this.offsetPieces(o.ids, this.offsetAt(), o.flip).why) this.applyOffset();
+      this.endOffset();
+    }
+    if (tool === "offset") this.offsetting = { seeds: new Set(), ids: new Set(), chain: this.offsetChain, at: null, flip: false, held: false, cursor: null, over: new Set(), why: "" };
     // Leaving Convert Entities with picks waiting applies them, as a feature panel is applied when another command starts.
     if (this.converting && tool !== "convert") {
       const c = this.converting;
@@ -355,16 +378,22 @@ export class SketchEditor {
   /**
    * Select first, then the command (as in other CAD apps): Convert Entities converts the picked model faces and edges
    * (and model edges selected as hidden copies) at once, Intersection curve cuts the picked faces, Fillet and Chamfer
-   * round the selected corners. True when the command was done and Select stays. Offset with one curve selected
-   * keeps it as the curve to offset.
+   * round the selected corners. True when the command was done and Select stays. Offset keeps the selected curves
+   * as the ones to offset.
    */
   private preselected(tool: SkTool): boolean {
     const sel = [...this.selection].map(id => this.ent(id)).filter((e): e is SkEnt => !!e);
     if (tool === "offset") {
-      const c = sel.filter(e => e.t === "line" || e.t === "arc" || e.t === "circle");
-      this.offsetSeed = null;
-      if (c.length === 1 && sel.length === 1) { const id = c[0].id; this.setTool(tool, true); this.offsetSeed = id; this.render(); this.host.toast(t("Move the cursor to the side to offset to, then click.")); return true; }
-      return false;
+      const c = sel.filter(e => this.canOffset(e) && !this.lockedInsert(e.id));
+      if (!c.length) return false;
+      this.setTool(tool, true);
+      const o = this.offsetting!;
+      // Several curves picked by hand are taken as they are; one stands for its chain, as a click on it does.
+      if (c.length > 1) o.chain = false;
+      for (const e of c) o.seeds.add(e.id);
+      o.at = o.cursor = (this.lastEv && this.uv(this.lastEv)) || null;
+      this.offsetPicked();
+      return true;
     }
     if (tool === "dim") {
       // One or two items selected: they are what the dimension measures, and the next click places it.
@@ -437,7 +466,7 @@ export class SketchEditor {
   }
 
   /** Something is in progress (drag, drawing, value box): the stored sketch must not replace it now. */
-  get busy() { return !!(this.drag || this.labelDrag || this.gripDrag || this.box || this.input || this.draft.pts.length || this.dimDraft.picks.length); }
+  get busy() { return !!(this.offsetting?.ids.size || this.drag || this.labelDrag || this.gripDrag || this.box || this.input || this.draft.pts.length || this.dimDraft.picks.length); }
 
   private has(id: string) {
     return id === ORIGIN || this.sk.ents.some(e => e.id === id) || this.sk.rels.some(r => r.id === id) || this.sk.dims.some(d => d.id === id);
@@ -501,18 +530,18 @@ export class SketchEditor {
 
   // ---------- hit testing ----------
 
-  private hits(p: V2, opts: { points?: boolean; curves?: boolean; exclude?: Set<string> } = {}): Hit[] {
+  private hits(p: V2, opts: { points?: boolean; curves?: boolean; exclude?: Set<string>; tol?: number } = {}): (Hit & { off: number })[] {
     // A model edge chosen in Select other: the sketch items over it do not take the click.
     if (this.host.forced?.()) return [];
-    const tol = this.px(p) * SNAP_PX;
-    const out: Hit[] = [];
+    const tol = this.px(p) * (opts.tol ?? SNAP_PX);
+    const out: (Hit & { off: number })[] = [];
     const ex = opts.exclude ?? new Set();
     if (opts.points !== false) {
       const d0 = Math.hypot(p[0], p[1]);
-      if (d0 < tol) out.push({ id: ORIGIN, kind: "origin", d: d0 * 0.9 });
+      if (d0 < tol) out.push({ id: ORIGIN, kind: "origin", d: d0 * 0.9, off: d0 });
       for (const e of this.sk.ents) if (e.t === "point" && !ex.has(e.id)) {
         const d = Math.hypot(e.x - p[0], e.y - p[1]);
-        if (d < tol) out.push({ id: e.id, kind: "point", d: d * 0.9 });
+        if (d < tol) out.push({ id: e.id, kind: "point", d: d * 0.9, off: d });
       }
     }
     const cr = this.lastEv ? this.host.viewer.renderer.domElement.getBoundingClientRect() : null;
@@ -533,7 +562,7 @@ export class SketchEditor {
         d = Math.min(...textPolys(e, at, path).map(l => nearestOn(l, p).d), Infinity);
         if (d >= tol && inPolygon(p, textBox(e, at, path))) d = tol * 0.6;
       }
-      if (d < tol) out.push({ id: e.id, kind: e.t as Hit["kind"], d: d + tol * 0.25 });
+      if (d < tol) out.push({ id: e.id, kind: e.t as Hit["kind"], d: d + tol * 0.25, off: d });
     }
     return out.sort((a, b) => a.d - b.d);
   }
@@ -597,7 +626,7 @@ export class SketchEditor {
     }
     if (this.tool === "dim") { this.dimClick(p, e); return true; }
     if (this.tool === "hord" || this.tool === "vord") { this.ordClick(p); return true; }
-    if (["trim", "fillet", "chamfer", "extend", "split", "segment", "jog", "offset"].includes(this.tool)) {
+    if (["trim", "fillet", "chamfer", "extend", "split", "segment", "jog"].includes(this.tool)) {
       const h = this.hits(p)[0];
       if (h && this.lockedInsert(h.id)) { this.host.toast(t("Explode the block to change its entities."), "warn"); return true; }
     }
@@ -608,7 +637,7 @@ export class SketchEditor {
     if (this.tool === "split") { this.splitAt(p); return true; }
     if (this.tool === "segment") { this.segmentAt(p); return true; }
     if (this.tool === "jog") { this.jogClick(p); return true; }
-    if (this.tool === "offset") { this.offsetAt(p, true); this.offsetSeed = null; return true; }
+    if (this.tool === "offset") { this.offsetDown(p, e); return true; }
     if (this.tool === "convert") { this.convertAt(e); return true; }
     if (this.tool === "intersect") { this.intersectAt(e); return true; }
     // Press, drag and release draws as well as two clicks do: the release places the other end.
@@ -673,7 +702,8 @@ export class SketchEditor {
       this.render();
       return true;
     }
-    const pick = ["trim", "extend", "split", "segment", "offset"].includes(this.tool) || (this.tool === "jog" && !this.draft.pts.length);
+    if (this.offsetting) { this.offsetMove(p); return true; }
+    const pick = ["trim", "extend", "split", "segment"].includes(this.tool) || (this.tool === "jog" && !this.draft.pts.length);
     const snap = this.snapPoint(p, !pick && !["select", "fillet", "chamfer", "convert", "intersect", "jog"].includes(this.tool));
     this.hover = this.tool === "select" || this.tool === "dim" || this.tool === "hord" || this.tool === "vord" || pick ? this.hits(p, { points: !pick })[0] ?? null
       : this.tool === "fillet" || this.tool === "chamfer" ? this.hits(p, { curves: false }).find(h => h.kind === "point") ?? null
@@ -688,7 +718,7 @@ export class SketchEditor {
       const h = this.reattaching || this.piercing ? null : this.host.convertPick?.(e, this.convertChain) ?? null;
       if ((h?.key ?? "") !== (this.converting.hover?.key ?? "")) this.converting.hover = h;
     }
-    this.offsetPreview = this.tool === "offset" ? this.offsetAt(p, false) : this.tool === "jog" ? [this.jogShape(p)?.poly ?? []].filter(x => x.length) : [];
+    this.offsetPreview = this.tool === "jog" ? [this.jogShape(p)?.poly ?? []].filter(x => x.length) : [];
     this.draft.cursor = snap.p;
     if (this.tool === "arc" && this.draft.pts.length === 2) this.trackArc(snap.p);
     if (this.lineTool) this.trackBack(snap.p);
@@ -870,7 +900,10 @@ export class SketchEditor {
     const sep = () => { if (rows.length && rows.at(-1) !== null) rows.push(null); };
     if ((this.tool === "spline" || this.tool === "sspline") && d.pts.length >= 2) rows.push([t("End chain"), () => this.drawClick(d.pts.at(-1)!, { detail: 2 })]);
     if (d.pts.length || this.dimDraft.picks.length) rows.push([t("Cancel drawing"), () => this.setTool(this.tool), "✕"]);
-    if (this.tool !== "select") rows.push([t("Select"), () => this.setTool("select")]);
+    // The side shown now is the one the menu makes, though the pointer goes on to the menu.
+    if (this.offsetting?.cursor && !this.offsetting.held) this.offsetting.at = this.offsetting.cursor;
+    if (this.offsetting?.ids.size) rows.push([t("Make the offset"), () => { this.offsetOk(); }, "✓"], [t("Reverse"), () => this.offsetReverse(), "⇄"], [t("Cancel"), () => { this.offsetCancel(); }, "✕"]);
+    else if (this.tool !== "select") rows.push([t("Select"), () => this.setTool("select")]);
     else {
       const p = this.uv(e as PointerEvent);
       const h = p ? this.hits(p)[0] : undefined;
@@ -2248,7 +2281,7 @@ export class SketchEditor {
         const r = this.materialize(ms);
         const id = r.id ?? r.curve;
         const ent = id ? this.ent(id) : undefined;
-        if (ent && ent.t !== "ellipse" && ent.t !== "spline" && ent.t !== "text") h = { id: ent.id, kind: ent.t, d: 0 };
+        if (ent && ent.t !== "ellipse" && ent.t !== "spline" && ent.t !== "text") h = { id: ent.id, kind: ent.t, d: 0, off: 0 };
       }
     }
     if (!h) { this.selection.clear(); dd.picks = []; this.render(); return; }
@@ -3566,9 +3599,11 @@ export class SketchEditor {
 
   // ---------- offset entities (FR-SK-034) ----------
 
-  /** The chain of lines and arcs joined end to end through the clicked curve, in order, and whether it closes. */
-  private chainOf(id: string): { segs: { id: string; rev: boolean }[]; closed: boolean } {
-    const curves = this.sk.ents.filter(o => (o.t === "line" || o.t === "arc") && !o.cons) as (SkEnt & { t: "line" | "arc" })[];
+  /** The chain of lines and arcs joined end to end through the clicked curve, in order, and whether it closes; `among` = only through these curves. */
+  private chainOf(id: string, among?: ReadonlySet<string>): OffsetChain {
+    // A construction line joins only construction lines, and a copy of a model edge only other copies.
+    const kind = (o: SkEnt) => (this.isRef(o.id) ? 2 : o.cons ? 1 : 0), k0 = kind(this.ent(id)!);
+    const curves = this.sk.ents.filter(o => (o.t === "line" || o.t === "arc") && kind(o) === k0 && (!among || among.has(o.id))) as (SkEnt & { t: "line" | "arc" })[];
     const deg = (pid: string) => curves.filter(o => o.a === pid || o.b === pid).length;
     const get = (cid: string) => curves.find(o => o.id === cid)!;
     const startOf = (sg: { id: string; rev: boolean }) => (sg.rev ? get(sg.id).b : get(sg.id).a);
@@ -3595,40 +3630,253 @@ export class SketchEditor {
     return { segs, closed };
   }
 
+  private canOffset(e: SkEnt | undefined): e is SkEnt & { t: "line" | "arc" | "circle" } { return e?.t === "line" || e?.t === "arc" || e?.t === "circle"; }
+
+  /** The curves a pick of `id` takes: its whole chain with Select chain on, else itself. */
+  private offsetTakes(id: string, chain: boolean): string[] {
+    const e = this.ent(id);
+    return !this.canOffset(e) ? [] : e.t === "circle" || !chain ? [id] : this.chainOf(id).segs.map(sg => sg.id);
+  }
+
   /**
-   * Offsets the clicked circle, or the chain of lines and arcs through the clicked curve, by `offsetDist` to the cursor's side
-   * (and the other side too with `offsetBoth`, open chains then closed by `offsetCap` arcs or lines).
+   * The curve a click at `p` means. Offset needs no exact hit: the nearest line, arc or circle within `OFFSET_PX` is
+   * taken, less far once something is picked, since a click beside a picked curve then chooses the side.
+   */
+  private offsetHit(p: V2): string | null {
+    const o = this.offsetting!, px = this.px(p);
+    for (const h of this.hits(p, { points: false, tol: OFFSET_PX })) {
+      if (!this.canOffset(this.ent(h.id))) continue;
+      if (h.off / px <= (o.ids.has(h.id) ? OFFSET_DROP_PX : o.ids.size ? SNAP_PX : OFFSET_PX)) return h.id;
+    }
+    return null;
+  }
+
+  /** The point whose side is offset to: the cursor's, or where it last rested when it is off the sketch or Reverse was used. */
+  private offsetAt(): V2 | null { const o = this.offsetting!; return o.held ? o.at : o.cursor ?? o.at; }
+
+  /** The picks after a change of the seeds, the option or the sketch, with their preview. */
+  private offsetPicked() {
+    const o = this.offsetting;
+    if (!o) return;
+    for (const id of [...o.seeds]) if (!this.ent(id)) o.seeds.delete(id);
+    o.ids = new Set([...o.seeds].flatMap(id => this.offsetTakes(id, o.chain)));
+    this.offsetShow();
+    this.render();
+    this.statusHint();
+    this.onConvert?.();
+  }
+
+  private offsetShow() {
+    const o = this.offsetting!;
+    // The curves under the cursor are previewed as if they were picked already.
+    const all = new Set([...o.ids, ...o.over]);
+    const r = all.size ? this.offsetPieces(all, this.offsetAt(), o.flip) : { polys: [], why: "" };
+    this.offsetPreview = r.polys;
+    if (r.why !== o.why) { o.why = r.why; this.onOffsetWhy?.(); }
+  }
+
+  /** The preview again after a change in the panel (distance, both sides, caps). */
+  offsetRefresh() { if (this.offsetting) { this.offsetShow(); this.render(); this.statusHint(); } }
+
+  private offsetMove(p: V2) {
+    const o = this.offsetting!;
+    const id = this.offsetHit(p);
+    // Nothing of the sketch there: a model edge can be offset too, and lights up where it is.
+    const ms = id ? null : this.offsetEdge(p);
+    this.caught = ms;
+    this.marker.visible = false;
+    this.dropLink();
+    o.cursor = p;
+    o.over = new Set(id ? this.offsetTakes(id, o.chain) : []);
+    this.hover = id ? { id, kind: this.ent(id)!.t as Hit["kind"], d: 0 } : null;
+    // Where the cursor rests is the side kept when it goes to the panel, whatever it crosses on the way.
+    clearTimeout(this.offsetRest);
+    if (!o.held) this.offsetRest = window.setTimeout(() => { if (this.offsetting === o && o.cursor && !o.held) o.at = o.cursor; }, OFFSET_REST_MS);
+    this.offsetShow();
+    this.render();
+    this.statusHint();
+  }
+
+  /** The cursor left the sketch: the preview goes back to the side it last rested on. */
+  pointerGone() {
+    const o = this.offsetting;
+    if (!o) return;
+    clearTimeout(this.offsetRest);
+    o.cursor = null;
+    o.over.clear();
+    this.hover = null;
+    this.caught = null;
+    this.offsetShow();
+    this.render();
+    this.statusHint();
+  }
+
+  /** A model edge at `p` that can be offset, with only empty sketch around it. */
+  private offsetEdge(p: V2): ModelSnap | null {
+    const ms = this.modelSnapAt(p, false), r = this.host.viewer.renderer.domElement.getBoundingClientRect();
+    if (!ms || !this.lastEv || this.linePx(edgeLine(ms.ed), [this.lastEv.clientX - r.left, this.lastEv.clientY - r.top]) > (this.offsetting!.ids.size ? PICK_PX : SNAP_PX)) return null;
+    return !ms.pt && ["line", "circle", "arc"].includes(ms.g?.t ?? "") ? { ...ms, at: "on" } : null;
+  }
+
+  /** A click in Offset: on a curve it is picked (or taken back), beside the picked ones it makes the offset on that side. */
+  private offsetDown(p: V2, e: PointerEvent) {
+    const o = this.offsetting!;
+    const last = this.offsetLast, now = performance.now();
+    this.offsetLast = { t: now, x: e.clientX, y: e.clientY };
+    if (!o.held) o.cursor = p;
+    // The second click of a double-click on a curve: offset it at once, on the side the cursor is.
+    const twice = !!last && now - last.t < 400 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 4;
+    if (twice && o.ids.size) { this.offsetPlace(); return; }
+    let id = this.offsetHit(p);
+    if (!id) {
+      const ms = this.offsetEdge(p);
+      if (ms) id = this.materialize(ms).curve;
+      this.caught = null;
+    }
+    if (!id) {
+      if (o.ids.size) this.offsetPlace();
+      else this.host.toast(t("Click a line, arc or circle to offset."));
+      return;
+    }
+    if (this.lockedInsert(id)) { this.host.toast(t("Explode the block to change its entities."), "warn"); return; }
+    if (o.ids.has(id)) { const gone = new Set(this.offsetTakes(id, o.chain)); for (const x of [...o.seeds]) if (gone.has(x)) o.seeds.delete(x); }
+    else o.seeds.add(id);
+    o.at = p;
+    o.flip = o.held = false;
+    o.cursor = p;
+    o.over.clear();
+    this.offsetPicked();
+  }
+
+  /** Makes the offset shown and stays in the tool for the next curves. */
+  private offsetPlace() {
+    if (this.offsetting!.why) { this.host.toast(t(this.offsetting!.why), "error"); this.offsetLast = null; return; }
+    this.applyOffset();
+    this.offsetClear();
+    this.offsetLast = null;
+  }
+
+  private offsetClear() {
+    const o = this.offsetting!;
+    o.seeds.clear();
+    o.over.clear();
+    o.flip = o.held = false;
+    o.chain = this.offsetChain;
+    this.offsetPicked();
+  }
+
+  private endOffset() {
+    clearTimeout(this.offsetRest);
+    this.offsetting = null;
+    this.offsetPreview = [];
+    this.offsetLast = null;
+  }
+
+  /** ✓ or Enter: the offset shown is made and the tool goes back to Select; false when it cannot be made. */
+  offsetOk(): boolean {
+    const o = this.offsetting;
+    if (!o) return false;
+    o.over.clear();
+    if (o.ids.size) {
+      this.offsetShow();
+      if (o.why) { this.host.toast(t(o.why), "error"); return false; }
+      this.applyOffset();
+      o.ids.clear();
+    }
+    this.setTool("select");
+    return true;
+  }
+
+  /** ✕: nothing more is offset. */
+  offsetCancel() { this.offsetting?.ids.clear(); this.setTool("select"); }
+
+  /** Leaves out what is picked, staying in the tool (Esc, Ctrl+Z); false when nothing is picked. */
+  offsetDrop(): boolean { if (!this.offsetting?.ids.size) return false; this.offsetClear(); return true; }
+
+  /** Removes one chain or curve from the picks (the panel's ×). */
+  offsetRemove(id: string) {
+    const o = this.offsetting!, row = this.offsetGroups(o.ids).find(g => g.segs[0].id === id);
+    if (!row) return;
+    const gone = new Set(row.segs.map(sg => sg.id));
+    for (const x of [...o.seeds]) if (gone.has(x)) o.seeds.delete(x);
+    this.offsetPicked();
+  }
+
+  /** Reverse: the other side, whatever the cursor does until the next pick. */
+  offsetReverse() {
+    const o = this.offsetting!;
+    if (!o.held) { o.at = this.offsetAt(); o.held = true; }
+    o.flip = !o.flip;
+    this.offsetRefresh();
+  }
+
+  setOffsetChain(on: boolean) {
+    this.offsetChain = on;
+    if (this.offsetting) this.offsetting.chain = on;
+    this.offsetPicked();
+  }
+
+  /** What is picked, one row per joined run: its first curve, how many curves, whether it closes. */
+  offsetRows(): { id: string; n: number; closed: boolean; t: string }[] {
+    return this.offsetGroups(this.offsetting?.ids ?? new Set()).map(g => ({ id: g.segs[0].id, n: g.segs.length, closed: g.closed, t: this.ent(g.segs[0].id)!.t }));
+  }
+
+  /** The curves as runs joined end to end, circles alone. */
+  private offsetGroups(ids: ReadonlySet<string>): OffsetChain[] {
+    const out: OffsetChain[] = [], seen = new Set<string>();
+    for (const id of ids) {
+      const e = this.ent(id);
+      if (seen.has(id) || !this.canOffset(e)) continue;
+      const g = e.t === "circle" ? { segs: [{ id, rev: false }], closed: true } : this.chainOf(id, ids);
+      g.segs.forEach(sg => seen.add(sg.id));
+      out.push(g);
+    }
+    return out;
+  }
+
+  /** The curve of a run nearest `p` and the side of it `p` is on: +1 = left of a line as drawn, inside an arc or circle. */
+  private offsetSideOf(g: OffsetChain, p: V2 | null): { e: SkEnt & { t: "line" | "arc" | "circle" }; side: number } {
+    let best: { e: SkEnt & { t: "line" | "arc" | "circle" }; side: number; d: number; off: number } | null = null;
+    for (const sg of g.segs) {
+      const e = this.ent(sg.id) as SkEnt & { t: "line" | "arc" | "circle" };
+      if (!p) return { e, side: 1 };
+      let d: number, off: number; // off = signed distance from the endless line or whole circle
+      if (e.t === "line") { const a = this.pt(e.a), b = this.pt(e.b); d = segDist(p, a, b); off = cross2(norm2(sub2(b, a)), sub2(p, a)); }
+      else { const c = this.pt(e.c), r = e.t === "circle" ? e.r : Math.hypot(this.pt(e.a)[0] - c[0], this.pt(e.a)[1] - c[1]); off = r - Math.hypot(p[0] - c[0], p[1] - c[1]); d = e.t === "circle" ? Math.abs(off) : arcDist(p, c, this.pt(e.a), this.pt(e.b)); }
+      // Off a sharp corner both curves are as near; the one the point lies more squarely off knows the side.
+      const tie = best && Math.abs(d - best.d) < 1e-9 * (1 + d);
+      if (!best || (tie ? Math.abs(off) > Math.abs(best.off) : d < best.d)) best = { e, side: off < 0 ? -1 : 1, d, off };
+    }
+    return best!;
+  }
+
+  /** The offset of every run of `ids` to the side of `at` (the other one with `flip`; both with `offsetBoth`): what it makes, or why it cannot. */
+  private offsetPieces(ids: ReadonlySet<string>, at: V2 | null, flip: boolean): { runs: OffsetBuild[][]; polys: V2[][]; why: string } {
+    const runs: OffsetBuild[][] = [], polys: V2[][] = [];
+    for (const g of this.offsetGroups(ids)) {
+      const { e, side } = this.offsetSideOf(g, at), sd = flip ? -side : side;
+      const built = (this.offsetBoth ? [sd, -sd] : [sd]).map(k => this.offsetSide(e, k, ids));
+      if (built.some(b => !b)) return { runs: [], polys: [], why: "The offset is larger than the radius." };
+      const parts = built as OffsetBuild[];
+      runs.push(parts);
+      polys.push(...parts.flatMap(b => b.preview));
+      if (parts.length === 2 && !parts[0].closed && this.offsetCap !== "none") for (const k of [0, 1] as const) polys.push(this.capPreview(parts, k));
+    }
+    return { runs, polys, why: "" };
+  }
+
+  /**
+   * Offsets the picked circles and runs of lines and arcs by `offsetDist` to the side shown (and the other side too with
+   * `offsetBoth`, open runs then closed by `offsetCap` arcs or lines).
    * Corners are re-joined where the offset curves meet; arcs keep their centres (concentric). With `offsetLink` (a CAD app's
    * default) the copies keep offset relations and one distance dimension, so they follow the source; otherwise a static copy.
-   * With apply false it only returns the preview polylines.
    */
-  private offsetAt(p: V2, apply: boolean): V2[][] {
-    const h = this.hits(p, { points: false })[0];
-    // A curve selected before Offset is the one offset, wherever the cursor is.
-    const e = this.offsetSeed ? this.ent(this.offsetSeed) : h && this.ent(h.id);
-    if (!e || (e.t !== "line" && e.t !== "arc" && e.t !== "circle")) {
-      if (apply) this.host.toast(t("Click a line, arc or circle to offset."));
-      return [];
-    }
-    let side: number;
-    if (e.t === "line") side = Math.sign(cross2(sub2(this.pt(e.b), this.pt(e.a)), sub2(p, this.pt(e.a)))) || 1;
-    else {
-      const c = this.pt(e.c), r = e.t === "circle" ? e.r : Math.hypot(this.pt(e.a)[0] - c[0], this.pt(e.a)[1] - c[1]);
-      side = Math.hypot(p[0] - c[0], p[1] - c[1]) < r ? 1 : -1;
-    }
-    const sides = this.offsetBoth ? [side, -side] : [side];
-    const built = sides.map(sd => this.offsetSide(e, sd));
-    const bad = built.findIndex(b => !b);
-    if (bad >= 0) { if (apply) this.host.toast(t("The offset is larger than the radius."), "error"); return []; }
-    const parts = built as OffsetBuild[];
-    if (!apply) {
-      const out = parts.flatMap(b => b.preview);
-      if (parts.length === 2 && !parts[0].closed && this.offsetCap !== "none") for (const k of [0, 1] as const) out.push(this.capPreview(parts, k));
-      return out;
-    }
+  private applyOffset() {
+    const { runs } = this.offsetPieces(this.offsetting!.ids, this.offsetAt(), this.offsetting!.flip);
+    if (!runs.length) return;
     const link = this.offsetLink;
     let lead: SkRel | null = null;
-    for (const b of parts) {
+    for (const b of runs.flat()) {
       const made = b.apply();
       if (!link) continue;
       made.forEach((m, i) => {
@@ -3655,7 +3903,7 @@ export class SketchEditor {
       }
       this.sk.dims.push(dim);
     }
-    if (parts.length === 2 && !parts[0].closed && this.offsetCap !== "none") {
+    for (const parts of runs) if (parts.length === 2 && !parts[0].closed && this.offsetCap !== "none") {
       for (const k of [0, 1] as const) {
         const a = parts[0].made![k === 0 ? 0 : parts[0].made!.length - 1], b = parts[1].made![k === 0 ? 0 : parts[1].made!.length - 1];
         const pa = k === 0 ? a.dstStart : a.dstEnd, pb = k === 0 ? b.dstStart : b.dstEnd, c = k === 0 ? a.srcStart : a.srcEnd;
@@ -3667,9 +3915,6 @@ export class SketchEditor {
       }
     }
     this.commit("Offset entities");
-    this.offsetPreview = [];
-    this.render();
-    return [];
   }
 
   /** The outward direction at a chain end of the source (k = 0 start, 1 end): away from the chain along its end tangent. */
@@ -3692,20 +3937,22 @@ export class SketchEditor {
     return Array.from({ length: 25 }, (_, i) => [C[0] + r * Math.cos(a0 + (dir * Math.PI * i) / 24), C[1] + r * Math.sin(a0 + (dir * Math.PI * i) / 24)] as V2);
   }
 
-  /** The offset of the clicked curve's chain (or circle) to one side: preview polylines, and `apply` that adds the entities. Null when an arc would vanish. */
-  private offsetSide(e: SkEnt & { t: "line" | "arc" | "circle" }, side: number): OffsetBuild | null {
+  /** The offset of the run through a picked curve (or of a circle) to one side: preview polylines, and `apply` that adds the entities. Null when an arc would vanish. */
+  private offsetSide(e: SkEnt & { t: "line" | "arc" | "circle" }, side: number, among: ReadonlySet<string>): OffsetBuild | null {
     const d = this.offsetDist;
+    // A copy of a construction curve is construction too; one of a model edge is a normal curve.
+    const cons = (o: SkEnt) => (this.forCons || (!!o.cons && !this.isRef(o.id)) ? { cons: true } : {});
     if (e.t === "circle") {
       const c = this.pt(e.c), r = e.r - side * d;
       if (!(r > 1e-9)) return null;
       const res: OffsetBuild = {
         closed: true, offs: [], starts: [], ends: [],
         preview: [Array.from({ length: 73 }, (_, i) => [c[0] + r * Math.cos((i * Math.PI) / 36), c[1] + r * Math.sin((i * Math.PI) / 36)] as V2)],
-        apply: () => { const id = uid("c"); this.sk.ents.push({ id, t: "circle", c: e.c, r }); return (res.made = [{ src: e.id, dst: id, srcStart: "", dstStart: "", srcEnd: "", dstEnd: "" }]); },
+        apply: () => { const id = uid("c"); this.sk.ents.push({ id, t: "circle", c: e.c, r, ...cons(e) }); return (res.made = [{ src: e.id, dst: id, srcStart: "", dstStart: "", srcEnd: "", dstEnd: "" }]); },
       };
       return res;
     }
-    const { segs, closed } = this.chainOf(e.id);
+    const { segs, closed } = this.chainOf(e.id, among);
     // Side: +1 to the left of the clicked curve as the chain runs (it runs forward on the clicked curve; for an arc, left = inside).
     const offs: OffsetSeg[] = [];
     for (const sg of segs) {
@@ -3754,8 +4001,8 @@ export class SketchEditor {
           const src = this.ent(o.sg.id) as SkEnt & { t: "line" | "arc" };
           const srcStart = o.sg.rev ? src.b : src.a, srcEnd = o.sg.rev ? src.a : src.b;
           let dst: string;
-          if (src.t === "line") { dst = uid("l"); this.sk.ents.push({ id: dst, t: "line", a: ptIds[i], b: endIds[i] }); this.sk.rels.push({ id: uid("r"), t: "parallel", e: [src.id, dst] }); }
-          else { dst = uid("a"); this.sk.ents.push({ id: dst, t: "arc", c: src.c, a: o.sg.rev ? endIds[i] : ptIds[i], b: o.sg.rev ? ptIds[i] : endIds[i] }); }
+          if (src.t === "line") { dst = uid("l"); this.sk.ents.push({ id: dst, t: "line", a: ptIds[i], b: endIds[i], ...cons(src) }); this.sk.rels.push({ id: uid("r"), t: "parallel", e: [src.id, dst] }); }
+          else { dst = uid("a"); this.sk.ents.push({ id: dst, t: "arc", c: src.c, a: o.sg.rev ? endIds[i] : ptIds[i], b: o.sg.rev ? ptIds[i] : endIds[i], ...cons(src) }); }
           made.push({ src: src.id, dst, srcStart, dstStart: ptIds[i], srcEnd, dstEnd: endIds[i] });
         });
         return (res.made = made);
@@ -4839,6 +5086,7 @@ export class SketchEditor {
       if (this.quickSnap) { this.setQuickSnap(null); return true; }
       if (this.pattern) { this.cancelPattern(); this.host.onSelection?.([...this.selection]); return true; }
       if (this.converting && this.tool === "convert" && !this.reattaching && !this.piercing) { this.convertCancel(); return true; }
+      if (this.offsetDrop()) return true;
       // A spline with two or more points placed ends there and is kept, as the line tool keeps its chain.
       if ((this.tool === "spline" || this.tool === "sspline") && this.draft.pts.length >= 2) { this.drawClick(this.draft.pts.at(-1)!, { detail: 2 } as MouseEvent); return true; }
       if (this.draft.pts.length || this.dimDraft.picks.length) { this.setTool(this.tool); return true; }
@@ -4847,7 +5095,8 @@ export class SketchEditor {
       return false;
     }
     if (k === "enter" && this.converting?.items.length && this.tool === "convert") { this.convertOk(); return true; }
-    if (k === "delete" || k === "backspace") return this.deleteSelection();
+    if (k === "enter" && this.offsetting) { this.offsetOk(); return true; }
+    if (k === "delete" || k === "backspace") return this.offsetting ? this.offsetDrop() : this.deleteSelection();
     if (/^[0-9.]$/.test(e.key) && this.typedFields()) { this.openTyped(e.key); return true; }
     if (k === "a" && this.lineTool && this.draft.pts.length) return this.toggleTangentArc();
     const tools: Record<string, SkTool> = { l: "line", r: "rect", c: "circle", a: "arc", d: "dim", p: "point", t: "trim", g: "polygon", f: "fillet", e: "extend", o: "offset", w: "slot" };
@@ -4882,7 +5131,7 @@ export class SketchEditor {
       split: "Click a line or arc where it should be split in two",
       segment: "Click a line, an arc or a circle to divide it into equal pieces",
       jog: "Click a line where the jog starts, then where it ends and how far it steps out",
-      offset: "Move to the side to offset to, then click the curve or chain; set the distance in the panel",
+      offset: "Click a line, arc or circle to offset",
       convert: "Click faces, edges or curves of other sketches; ✓ or Enter copies them into the sketch",
       intersect: "Click model faces: the curves where the sketch plane cuts them are added",
       slot: "Click the two centres, then the width",
@@ -4919,7 +5168,10 @@ export class SketchEditor {
     const gather = !pt ? null : pt.kind === "mirror"
       ? t(pt.focus === "axis" ? "Click a line to mirror about" : pt.axis && this.patternCount() ? "Click more entities to mirror, or press Enter" : this.patternCount() ? "Click more entities to mirror; Enter goes on to the line" : "Click the entities to mirror")
       : this.patternCount() ? t("Click more entities to add them, or press Enter") : t("Click the entities, or draw a box round them");
-    const what = gather ? gather : c0 ? `${t(c0.at === "c" ? "Centre point" : c0.at === "mid" ? "Midpoint" : c0.at === "on" ? "Edge" : "End point")}${lab ? ` · ${lab}` : ""}` : picked ?? t(hint);
+    const of = this.offsetting, overPick = !!of && [...of.over].some(id => of.ids.has(id));
+    const off = !of || (!of.ids.size && !of.why) ? null
+      : t(of.why || (overPick ? "Click to leave this curve out" : of.over.size || c0 ? "Click to add this curve" : of.held ? "Click or press Enter to make the offset" : "Click on the side to offset to, or press Enter"));
+    const what = gather ? gather : off ? off : c0 ? `${t(c0.at === "c" ? "Centre point" : c0.at === "mid" ? "Midpoint" : c0.at === "on" ? "Edge" : "End point")}${lab ? ` · ${lab}` : ""}` : picked ?? t(hint);
     this.host.status(`${def} · ${what}${dm}${qs}${at}`);
   }
   /** A hidden copy of a model edge: the component it belongs to ("" = this part); null for the sketch's own entities. */
@@ -5063,7 +5315,8 @@ export class SketchEditor {
     const dimSegs: number[] = [], dimCols: number[] = [];
     const lost = new Set(this.sk.rels.filter(r => r.ext && r.dangling).map(r => r.e[0]));
     const hr = this.hoverRel ? this.sk.rels.find(r => r.id === this.hoverRel) : null;
-    this.relHot = new Set(hr ? hr.e : []);
+    this.relHot = new Set([...(hr ? hr.e : []), ...(this.offsetting?.over ?? [])]);
+    const picked = (id: string) => this.selection.has(id) || !!this.offsetting?.ids.has(id);
     const badEnts = new Set<string>();
     const over = isOver(this.info);
     if (over) {
@@ -5073,7 +5326,7 @@ export class SketchEditor {
       for (const e of this.sk.ents) if (e.t !== "point" && refPts(e).length && refPts(e).every(p => badEnts.has(p))) badEnts.add(e.id);
     }
     const color = (id: string, cons?: boolean) => {
-      if (this.selection.has(id)) return C.sel;
+      if (picked(id) && !(this.offsetting && this.relHot.has(id))) return C.sel;
       if (this.hover?.id === id || this.relHot.has(id)) return C.hover;
       if (lost.has(id)) return this.dark ? DANGLING.dark : DANGLING.light;
       // Over defined (FR-SK-064): only the items tied by the conflicting relations and dimensions turn red, as in
@@ -5086,7 +5339,7 @@ export class SketchEditor {
     const consSegs: number[] = [], consCols: number[] = [];
     // The curve under the cursor is drawn thicker as well as in the hover colour, so it is plain what a click takes.
     const hotSegs: number[] = [], hotCols: number[] = [];
-    const hot = (id: string) => !this.selection.has(id) && (this.hover?.id === id || this.relHot.has(id));
+    const hot = (id: string) => !this.selection.has(id) && (this.hover?.id === id || this.relHot.has(id) || !!this.offsetting?.ids.has(id));
     let cur = { s: segs, c: cols };
     const push = (a: V2, b: V2, c: number, out = cur.s, oc = cur.c) => {
       const A = this.w(a), B = this.w(b);
@@ -5110,7 +5363,7 @@ export class SketchEditor {
     this.litCount = 0;
     if (this.lit) { line3(edgeLine(this.lit), C.hover); this.litCount++; }
     for (const e of this.sk.ents) {
-      const sel = this.selection.has(e.id);
+      const sel = picked(e.id);
       if ((!hidden.has(e.id) && e.t !== "point") || !("ref" in e && e.ref) || !(sel || this.hover?.id === e.id || this.relHot.has(e.id))) continue;
       const L = this.refLine(e.id);
       if (L) { line3(L, sel ? C.sel : C.hover); this.litCount++; }
@@ -5934,6 +6187,8 @@ export class SketchEditor {
 type OffsetSeg = { g: Curve; at: (x: V2) => V2; sg: { id: string; rev: boolean }; s: V2; e: V2 };
 /** One offset curve made: source and copy, and their end points in chain order. */
 type OffsetMade = { src: string; dst: string; srcStart: string; dstStart: string; srcEnd: string; dstEnd: string };
+/** A run of lines and arcs joined end to end, in order (`rev` = passed from its end to its start), and whether it closes. */
+type OffsetChain = { segs: { id: string; rev: boolean }[]; closed: boolean };
 type OffsetBuild = { closed: boolean; offs: OffsetSeg[]; starts: V2[]; ends: V2[]; preview: V2[][]; apply: () => OffsetMade[]; made?: OffsetMade[] };
 
 // ---------- 2D helpers ----------

@@ -2710,6 +2710,8 @@ export class ModelController {
     if (m.kind === "sketch") {
       // Picks waiting in Convert entities go in, as the sketch's ✓ would in other CAD apps.
       if (m.editor.tool === "convert" && m.editor.converting?.items.length) m.editor.convertOk();
+      // So does the offset shown; one that cannot be made keeps the sketch open and says why.
+      if (m.editor.offsetting?.ids.size && !m.editor.offsetOk()) return;
       if (m.editor.sk.editBlock) m.editor.finishEditBlock();
       const sk = this.store!.feature(m.id);
       const park = this.holeParked?.sketch === m.id ? this.holeParked : null;
@@ -3729,7 +3731,7 @@ export class ModelController {
 
   // While a sketch waits for its plane nothing has been made yet: Ctrl+Z / Ctrl+Y cancel that pick and leave the
   // document's history alone (Ctrl+Z used to cancel it and undo the feature before, unseen).
-  undo() { if (this.mode.kind === "feature") { this.stepDraft(-1); return; } if (this.mode.kind === "plane") { this.exitMode(false); return; } this.store?.undo(); }
+  undo() { if (this.mode.kind === "feature") { this.stepDraft(-1); return; } if (this.mode.kind === "plane") { this.exitMode(false); return; } if (this.mode.kind === "sketch" && this.mode.editor.offsetDrop()) return; this.store?.undo(); }
   redo() { if (this.mode.kind === "feature") { this.stepDraft(1); return; } if (this.mode.kind === "plane") { this.exitMode(false); return; } this.store?.redo(); }
 
   /**
@@ -4046,7 +4048,7 @@ export class ModelController {
       }
     }, true);
     vp.addEventListener("pointermove", e => { this.pointer = { x: e.clientX, y: e.clientY }; this.pointerIn = e.target === this.host.viewer.renderer.domElement; }, true);
-    vp.addEventListener("pointerleave", () => { this.pointerIn = false; });
+    vp.addEventListener("pointerleave", () => { this.pointerIn = false; if (this.mode.kind === "sketch") this.mode.editor.pointerGone(); });
     // Box selection (FR-SEL-008): a left drag from empty space draws a box instead of orbiting.
     this.bindPlaneSizing();
     window.addEventListener("pointerdown", e => this.boxDown(e), true);
@@ -4190,7 +4192,7 @@ export class ModelController {
     $("#new-part").addEventListener("click", () => this.newPart());
     $("#empty-new").addEventListener("click", () => this.newPart());
     // The corner mirrors the panel: a sketch pattern / move / rotate panel takes its own ✓ and ✕ first.
-    const inner = (k: string) => this.mode.kind === "sketch" && (this.mode.editor.pattern || (this.mode.editor.tool === "convert" && this.mode.editor.converting)) ? $("#mc-pm").querySelector<HTMLButtonElement>(`[data-a=${k}]`) : null;
+    const inner = (k: string) => this.mode.kind === "sketch" && (this.mode.editor.pattern || (this.mode.editor.tool === "convert" && this.mode.editor.converting) || this.mode.editor.offsetting) ? $("#mc-pm").querySelector<HTMLButtonElement>(`[data-a=${k}]`) : null;
     $("#mc-ok").addEventListener("click", () => { const b = inner("pok"); if (b) b.click(); else this.ok(); });
     document.querySelectorAll<HTMLElement>("#mc-empty [data-plane]").forEach(b => b.addEventListener("click", () => void this.createSketch({ std: b.dataset.plane as "XY" })));
     // A first click in a value field selects the whole value, so typing replaces it; the next click places the caret.
@@ -4261,7 +4263,13 @@ export class ModelController {
     if (m.kind === "sketch") {
       if (k === "enter" && m.editor.tool === "convert" && m.editor.converting?.items.length) { stop(); m.editor.convertOk(); this.renderBar(); this.renderPanel(); return; }
       if (k === "enter" && m.editor.pattern) { stop(); m.editor.patternOk(); this.renderPanel(); return; }
+      if (k === "enter" && m.editor.offsetting) { stop(); m.editor.offsetOk(); this.renderBar(); this.renderPanel(); return; }
       if (k === "enter") { stop(); this.ok(); return; }
+      // Offset: digits typed over the sketch are the distance.
+      if (m.editor.offsetting && /^[0-9.]$/.test(e.key)) {
+        const inp = $("#mc-pm").querySelector<HTMLInputElement>("[data-a=od]");
+        if (inp) { stop(); inp.focus(); inp.value = e.key; inp.dispatchEvent(new Event("input", { bubbles: true })); return; }
+      }
       // K: Add relation (FR-UI-054): the relations valid for the selection in a menu at the cursor.
       if (k === "k" && !e.shiftKey) { stop(); this.relationMenu(); return; }
       // A tool key also refreshes the panel: the fillet radius, chamfer and offset distances show there.
@@ -8851,7 +8859,7 @@ export class ModelController {
         ["spline", t("Spline"), t("Spline: click points it passes through; double-click ends it")], ["sspline", t("Style spline"), t("Style spline: click its control points; double-click ends it")], ["ellipse", t("Ellipse"), t("Ellipse: centre, end of the major axis, then a point on it")], ["earc", t("Partial ellipse"), t("Partial ellipse: centre, major axis, start, then end")], ["parabola", t("Parabola"), t("Parabola: focus, vertex, then the start and the end")], ["conic", t("Conic"), t("Conic: start, end, the top vertex, then a point that sets rho")], ["eqn", t("Equation curve"), t("Equation driven curve: y = f(x), or x(t) and y(t)")], ["point", t("Point"), t("Point (P)")], ["text", t("Text"), t("Text: letters for embossing or engraving, from the bundled fonts")],
         ["trim", t("Trim"), t("Trim: click the piece of a curve to remove (T)")], ["extend", t("Extend"), t("Extend a line or arc to the next curve (E)")], ["split", t("Split"), t("Split a line or arc where you click")], ["jog", t("Jog line"), t("Jog line: click a line where the jog starts, then where it ends and how far it steps out")], ["segment", t("Segment"), t("Segment: divide a line, arc or circle into equal pieces")],
         ["fillet", t("Fillet"), t("Sketch fillet: click a corner where two lines meet")], ["chamfer", t("Chamfer"), t("Sketch chamfer: click a corner where two lines meet")],
-        ["offset", t("Offset"), t("Offset entities: a curve or a chain, to the cursor's side (O)")], ["convert", t("Convert"), t("Convert entities: copy model edges into the sketch")], ["intersect", t("Intersection curve"), t("Intersection curve: where the sketch plane cuts model faces")],
+        ["offset", t("Offset"), t("Offset entities: copies curves at a distance, on the side you choose (O)")], ["convert", t("Convert"), t("Convert entities: copy model edges into the sketch")], ["intersect", t("Intersection curve"), t("Intersection curve: where the sketch plane cuts model faces")],
         ["dim", t("Dimension"), t("Smart dimension (D)")],
         ["hord", t("Horizontal ordinate"), t("Horizontal ordinate dimensions: X distances from one base")], ["vord", t("Vertical ordinate"), t("Vertical ordinate dimensions: Y distances from one base")],
       ];
@@ -11952,6 +11960,7 @@ export class ModelController {
   private renderSketchPanel(pm: HTMLElement, ed: SketchEditor) {
     if (ed.pattern) { this.renderPatternPanel(pm, ed); return; }
     if (ed.tool === "convert" && ed.converting && !ed.reattaching && !ed.piercing) { this.renderConvertPanel(pm, ed); return; }
+    if (ed.offsetting) { this.renderOffsetPanel(pm, ed); return; }
     const sk = ed.sk;
     const info = ed.info;
     const def = ed.empty ? t("Nothing drawn yet") : isOver(info) ? t("Over defined") : info.dof === 0 ? t("Fully defined") : t("Under defined, {n} DOF", { n: info.dof });
@@ -11992,10 +12001,6 @@ export class ModelController {
       + (ed.tool === "segment" ? `<label class="pm-field"><span>${esc(t("Number of pieces"))}</span><input type="text" inputmode="numeric" class="pm-n" data-a="segn" value="${ed.segCount}" /></label>`
         + `<label class="pm-field"><span>${esc(t("Mark with"))}</span><select data-a="segmode">${(["points", "segments"] as const).map(k => `<option value="${k}"${ed.segMode === k ? " selected" : ""}>${esc(t(k === "points" ? "Sketch points" : "Sketch segments"))}</option>`).join("")}</select></label>` : "")
       + (ed.tool === "chamfer" ? `<label class="pm-field"><span>${esc(t("Distance"))}</span><span class="pm-in"><input type="text" inputmode="decimal" class="pm-n" data-a="cd" value="${trimNum(ed.chamferDist * UNITS[units.current].f, 4)}" /><span class="muted">${units.current}</span></span></label>` : "")
-      + (ed.tool === "offset" ? `<label class="pm-field"><span>${esc(t("Distance"))}</span><span class="pm-in"><input type="text" inputmode="decimal" class="pm-n" data-a="od" value="${trimNum(ed.offsetDist * UNITS[units.current].f, 4)}" /><span class="muted">${units.current}</span></span></label>`
-        + `<label class="chk pm-chk"><input type="checkbox" data-a="oboth"${ed.offsetBoth ? " checked" : ""} />${esc(t("Both sides"))}</label>`
-        + (ed.offsetBoth ? `<label class="pm-field"><span>${esc(t("Cap ends"))}</span><select data-a="ocap">${(["none", "arc", "line"] as const).map(k => `<option value="${k}"${ed.offsetCap === k ? " selected" : ""}>${esc(t(k === "none" ? "None" : k === "arc" ? "Arcs" : "Lines"))}</option>`).join("")}</select></label>` : "")
-        + `<label class="chk pm-chk"><input type="checkbox" data-a="olink"${ed.offsetLink ? " checked" : ""} />${esc(t("Follow the source (offset relations)"))}</label>` : "")
       + this.danglingBox(ed)
       + this.dimNameBox(ed)
       + this.assistant(ed)
@@ -12047,7 +12052,7 @@ export class ModelController {
       const n = Math.round(+(e.target as HTMLInputElement).value);
       if (n >= 3 && n <= 64) ed.polySides = n; else { toast(t("A polygon has 3 to 64 sides."), true); (e.target as HTMLInputElement).value = String(ed.polySides); }
     });
-    for (const [k, set] of [["fr", (v: number) => { ed.filletRadius = v; }], ["cd", (v: number) => { ed.chamferDist = v; }], ["od", (v: number) => { ed.offsetDist = v; }]] as const) {
+    for (const [k, set] of [["fr", (v: number) => { ed.filletRadius = v; }], ["cd", (v: number) => { ed.chamferDist = v; }]] as const) {
       pm.querySelector<HTMLInputElement>(`[data-a=${k}]`)?.addEventListener("change", e => {
         try { const v = evaluate((e.target as HTMLInputElement).value, "length", units.current); if (v > 0) set(v); else throw new ExprError("The value must be more than 0."); }
         catch (err) { toast(t((err as Error).message), true); }
@@ -12058,9 +12063,6 @@ export class ModelController {
       if (n >= 2 && n <= 100) ed.segCount = n; else { toast(t("Divide into 2 to 100 pieces."), true); (e.target as HTMLInputElement).value = String(ed.segCount); }
     });
     pm.querySelector<HTMLSelectElement>("[data-a=segmode]")?.addEventListener("change", e => { ed.segMode = (e.target as HTMLSelectElement).value as typeof ed.segMode; });
-    pm.querySelector<HTMLInputElement>("[data-a=oboth]")?.addEventListener("change", e => { ed.offsetBoth = (e.target as HTMLInputElement).checked; this.renderPanel(); });
-    pm.querySelector<HTMLSelectElement>("[data-a=ocap]")?.addEventListener("change", e => { ed.offsetCap = (e.target as HTMLSelectElement).value as typeof ed.offsetCap; });
-    pm.querySelector<HTMLInputElement>("[data-a=olink]")?.addEventListener("change", e => { ed.offsetLink = (e.target as HTMLInputElement).checked; });
     pm.querySelector<HTMLSelectElement>("[data-a=chkuse]")?.addEventListener("change", e => { this.checkUse = (e.target as HTMLSelectElement).value as SketchUse; this.renderPanel(); });
     pm.querySelector("[data-a=check]")?.addEventListener("click", () => {
       this.checkMemo = { key: JSON.stringify(ed.sk.ents), use: this.checkUse, res: checkSketch(ed.sk, this.checkUse) };
@@ -12295,6 +12297,64 @@ export class ModelController {
     box("ccons").addEventListener("change", e => ed.setForCons((e.target as HTMLInputElement).checked));
     pm.querySelector("[data-a=pok]")!.addEventListener("click", () => { ed.convertOk(); this.renderBar(); this.renderPanel(); });
     pm.querySelector("[data-a=pcancel]")!.addEventListener("click", () => { ed.convertCancel(); this.renderBar(); this.renderPanel(); });
+  }
+
+  /** Offset entities: curves picked, distance and side with the preview following, ✓ makes the copies in one step. */
+  private renderOffsetPanel(pm: HTMLElement, ed: SketchEditor) {
+    const chk = (k: string, on: boolean, label: string, help = "") => `<label class="chk pm-chk"${help ? ` title="${esc(t(help))}"` : ""}><input type="checkbox" data-a="${k}"${on ? " checked" : ""} />${esc(t(label))}</label>`;
+    const name = (r: ReturnType<SketchEditor["offsetRows"]>[number]) => r.n > 1 ? t(r.closed ? "Closed chain, {n} curves" : "Open chain, {n} curves", { n: r.n }) : t(r.t === "circle" ? "Circle" : r.t === "arc" ? "Arc" : "Line");
+    const list = ed.offsetRows(), rows = list.map(r => `<li data-off="${esc(r.id)}"><span>${esc(name(r))}</span><button type="button" class="pm-x" data-offx="${esc(r.id)}" aria-label="${esc(t("Remove {name} from the list", { name: name(r) }))}">×</button></li>`).join("");
+    pm.innerHTML = okHead(t("Offset entities"), { okKey: "pok", cancelKey: "pcancel" })
+      + `<p class="pm-help muted pm-ask">${esc(t("Click the curves, then the side they go to."))}</p>`
+      + `<fieldset class="pm-group"><legend>${esc(t("Curves"))}</legend>`
+      + (rows ? `<ul class="pm-convlist" translate="no">${rows}</ul>` : `<p class="muted" data-v="offnone">${esc(t("Nothing picked yet"))}</p>`)
+      + chk("ochain", ed.offsetting!.chain, "Select chain", "A click takes every line and arc joined to the curve end to end") + `</fieldset>`
+      + `<fieldset class="pm-group"><legend>${esc(t("Size and side"))}</legend>`
+      + `<label class="pm-field"><span>${esc(t("Distance"))}</span><span class="pm-in"><input type="text" inputmode="decimal" class="pm-n" data-a="od" aria-describedby="off-why" value="${trimNum(ed.offsetDist * UNITS[units.current].f, 4)}" /><span class="muted">${units.current}</span></span></label>`
+      + `<p class="pm-err" id="off-why" data-v="offwhy" role="alert" hidden></p>`
+      + (ed.offsetBoth ? "" : `<button type="button" class="btn small" data-a="orev"${list.length ? "" : ` disabled title="${esc(t("Pick a curve first."))}"`}>${esc(t("Reverse"))}</button>`)
+      + chk("oboth", ed.offsetBoth, "Both sides")
+      + (ed.offsetBoth ? `<label class="pm-field"><span>${esc(t("Cap ends"))}</span><select data-a="ocap">${(["none", "arc", "line"] as const).map(k => `<option value="${k}"${ed.offsetCap === k ? " selected" : ""}>${esc(t(k === "none" ? "None" : k === "arc" ? "Arcs" : "Lines"))}</option>`).join("")}</select></label>` : "")
+      + `</fieldset><fieldset class="pm-group"><legend>${esc(t("Options"))}</legend>`
+      + chk("olink", ed.offsetLink, "Follow the source (offset relations)")
+      + chk("ocons", ed.forCons, "For construction", "The copies become construction geometry") + `</fieldset>`;
+    const q = <T extends HTMLElement>(k: string) => pm.querySelector<T>(`[data-a=${k}]`);
+    const on = (k: string, set: (v: boolean) => void) => q<HTMLInputElement>(k)!.addEventListener("change", e => set((e.target as HTMLInputElement).checked));
+    const dist = q<HTMLInputElement>("od")!, why = pm.querySelector<HTMLElement>("[data-v=offwhy]")!;
+    // The reason stands under the distance: a value that is no length, else what the picked curves say.
+    let bad = "";
+    const say = () => {
+      if (!pm.contains(why)) return;
+      const text = bad || (ed.offsetting?.why ? t(ed.offsetting.why) : "");
+      why.hidden = !text;
+      why.textContent = text && `⚠ ${text}`;
+      if (text) dist.setAttribute("aria-invalid", "true"); else dist.removeAttribute("aria-invalid");
+    };
+    ed.onOffsetWhy = say;
+    const read = () => {
+      try { const v = evaluate(dist.value, "length", units.current); if (!(v > 0)) throw new ExprError("The value must be more than 0."); bad = ""; ed.offsetDist = v; }
+      catch (err) { bad = t((err as ExprError).key ?? String(err), (err as ExprError).params); }
+      say();
+      return !bad;
+    };
+    const ok = () => { if (read() && ed.offsetOk()) { this.renderBar(); this.renderPanel(); } };
+    // The preview follows each key; a value half typed is not called wrong before the field is left.
+    dist.addEventListener("input", () => { try { const v = evaluate(dist.value, "length", units.current); if (v > 0) { bad = ""; ed.offsetDist = v; ed.offsetRefresh(); say(); } } catch { /* still being typed */ } });
+    dist.addEventListener("change", () => { if (read()) ed.offsetRefresh(); });
+    dist.addEventListener("keydown", e => {
+      if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (list.length) ok(); else read(); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); dist.value = trimNum(ed.offsetDist * UNITS[units.current].f, 4); bad = ""; say(); dist.blur(); }
+    });
+    pm.querySelectorAll<HTMLElement>("[data-offx]").forEach(b => b.addEventListener("click", () => ed.offsetRemove(b.dataset.offx!)));
+    on("ochain", v => ed.setOffsetChain(v));
+    on("oboth", v => { ed.offsetBoth = v; ed.offsetRefresh(); this.renderPanel(); });
+    on("olink", v => { ed.offsetLink = v; });
+    on("ocons", v => ed.setForCons(v));
+    q("orev")?.addEventListener("click", () => ed.offsetReverse());
+    q<HTMLSelectElement>("ocap")?.addEventListener("change", e => { ed.offsetCap = (e.target as HTMLSelectElement).value as typeof ed.offsetCap; ed.offsetRefresh(); });
+    q("pok")!.addEventListener("click", ok);
+    q("pcancel")!.addEventListener("click", () => { ed.offsetCancel(); this.renderBar(); this.renderPanel(); });
+    say();
   }
 
   private renderPatternPanel(pm: HTMLElement, ed: SketchEditor) {
