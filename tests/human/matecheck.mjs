@@ -61,7 +61,7 @@ await cell("MC-1", async () => {
   const z1 = s.comps.Pin.z[2];
   check("MC-1", first === "concentric" && near(z0, 1) && near(z1, -1) && near(s.comps.Pin.o[0], 25) && near(s.comps.Pin.o[1], 0) && s.mates[0].way === "anti", "Concentric: Anti-aligned turns the pin over on the bore's axis (25, 0)", { status0: s0.status, z0, z1, o: s.comps.Pin.o, pin }, img2);
   await pg.keyboard.press("Escape"); await pg.keyboard.press("Escape"); await settle();
-  await menu(s.mates[0].name, word("Flip mate alignment", "Перевернуть выравнивание"));
+  await menu(s.mates[0].name, word("Flip mate alignment", "Сменить выравнивание сопряжения"));
   s = await S();
   check("MC-1-tree", near(s.comps.Pin.z[2], 1) && s.undo === 2, "Flip mate alignment in the tree turns it back, one undo step", { z: s.comps.Pin.z, undo: s.undo }, img);
 });
@@ -165,7 +165,7 @@ await cell("MC-10", async () => {
   await pick(PIN, TOP); await pick(PLATE, TOP); let s = await S();
   const kept = s.draft.type;
   await pg.click('#asm-pm [data-a="clear"]'); await type("concentric"); await pick(PIN, TOP); await pick(PLATE, TOP); s = await S();
-  check("MC-10", kept === "distance" && s.draft.type === "coincident" && new RegExp(word("Concentric does not fit", "Концентричность» не подходит")).test(s.status), "a type picked first stays; one that does not fit is replaced and the panel says so", { kept, status: s.status }, img);
+  check("MC-10", kept === "distance" && s.draft.type === "coincident" && new RegExp(word("Concentric does not fit", "Концентрично» не подходит")).test(s.status), "a type picked first stays; one that does not fit is replaced and the panel says so", { kept, status: s.status }, img);
 });
 
 // ---- MC-11 editing: another face keeps the type and the value
