@@ -74,6 +74,7 @@ function patchFace(f: FaceInfo, fp: NonNullable<PartPatch["faces"]>[number] & ob
     if (fp.type === "cone" && fp.axis && fp.center) f.cone = { o: fp.center, a: fp.axis, r: fp.radius ?? 0 };
     f.torus = fp.type === "torus" && fp.radius && fp.minor ? [fp.radius, fp.minor] : undefined;
   }
+  if ((fp.type === "torus" || fp.type === "freeform") && fp.axis && fp.center) f.spun = { o: fp.center, a: fp.axis };
   if (fp.kMin !== undefined && fp.kMax !== undefined) f.curvature = [fp.kMin, fp.kMax];
 }
 

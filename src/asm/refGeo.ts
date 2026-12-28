@@ -47,6 +47,7 @@ export function partRefs(d: PartData, names: string[], pt: (p: V3) => V3, dir: (
     if (f.type === "plane" && f.normal) m.set(name, { k: "plane", p: pt(f.centroid), n: unit(dir(f.normal)), ...outlineOf(d, f, pt, dir) });
     else if (f.type === "cylinder" && f.axis) m.set(name, { k: "axis", p: pt(f.center), d: unit(dir(f.axis)), r: f.radius ?? 0 });
     else if (f.cone) m.set(name, { k: "axis", p: pt(f.cone.o), d: unit(dir(f.cone.a)), r: f.cone.r });
+    else if (f.spun) m.set(name, { k: "axis", p: pt(f.spun.o), d: unit(dir(f.spun.a)), r: 0 });
     else if (f.type === "sphere" && f.radius) m.set(name, { k: "point", p: pt(f.center), r: f.radius });
   });
   // Vertices: edge ends welded by place, with every face of the edges ending there.

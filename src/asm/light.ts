@@ -29,6 +29,8 @@ export function transformPart(d: PartData, t: Tf, name = d.name): PartData {
     const g: FaceInfo = { ...f, centroid: P(t, f.centroid), center: P(t, f.center), edges: f.edges };
     if (f.normal) g.normal = D(t, f.normal);
     if (f.axis) g.axis = D(t, f.axis);
+    if (f.cone) g.cone = { o: P(t, f.cone.o), a: D(t, f.cone.a), r: f.cone.r };
+    if (f.spun) g.spun = { o: P(t, f.spun.o), a: D(t, f.spun.a) };
     return g;
   });
   const edges: EdgeInfo[] = d.edges.map(e => {

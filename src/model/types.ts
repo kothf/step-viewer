@@ -1316,6 +1316,12 @@ export interface IntersectFeature {
 /** A region an intersect found: a point inside it, its volume and whether it is left out. */
 /** Where each instance of a linear or circular pattern lands (the seed's centre moved), `key` as in `skip`. */
 /**
+ * What a pattern, mirror or Move/Copy body did to the features it copies, so what is drawn beside the body (cosmetic
+ * threads) goes along: `tf` = the transforms used (3 × 4, row by row), `of` = the ids of the features copied ("*" = all
+ * before it), `faces` = the picked faces of a faces copy, `move` = moved, not copied.
+ */
+export interface FeatureCopies { tf: number[][]; of: string[]; faces?: FaceRef[]; move?: true }
+/**
  * An instance's place (Instances to skip dots). Keys "@1"/"@2" are not instances: they hold the seed's
  * centre and the unit direction (`d`, reversal applied) of a linear pattern's directions, for its arrows.
  */
