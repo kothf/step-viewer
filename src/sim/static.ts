@@ -429,9 +429,10 @@ export const MODAL_DIRECT = 9000;
 /**
  * Above those sizes the direct solver is still used while its factorisation is cheap: a slender part (a shaft,
  * a strip) has a narrow envelope whatever its size, and the iterative solver suits it badly (a 12 000-unknown
- * shaft's modal pass took 160 s with it, 15 s without). Multiplications of the factorisation, and its values.
+ * shaft's modal pass took 160 s with it, 15 s without), and so do smaller cells at a hole (a strip's third pass:
+ * 53 s with it, 20 s without). Multiplications of the factorisation, and its values.
  */
-export const DIRECT_FLOPS = 4e10, MODAL_FLOPS = 2e11, DIRECT_VALUES = 5e7;
+export const DIRECT_FLOPS = 1.5e11, MODAL_FLOPS = 2e11, DIRECT_VALUES = 1.1e8;
 /** Whether the direct solver is the one to use for A (and the element order it found, to factor with). */
 /** How many times more work a direct factorisation may take in the desktop app (native, every core). */
 export let NATIVE_FLOPS = 25;
@@ -944,6 +945,11 @@ function factorOf(A: BlockMatrix, plan?: CholPlan): BlockCholesky {
     keptFactors.set(key, L);
   }
   return L;
+}
+
+/** Hands back the memory of a factor too large to be kept for the next solve (up to 900 MB, else left to the collector). */
+function dropFactor(L: BlockCholesky | null) {
+  if (L && ![...keptFactors.values()].includes(L)) L.release();
 }
 
 // Support terms of one boundary point, as functions of their own: inside solveStatic Chrome ran these loops
@@ -2124,12 +2130,12 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     pre.forEach((b, k) => { b.f0 = rhs[k]; for (let i = 0; i < f.length; i++) f[i] += rhs[k] * b.g![i]; });
   };
   progress("factor", 0, 1);
-  const fitsS = modalRun || pb.solver || p < 2 ? null : directFits(A, DIRECT_LIMIT, DIRECT_FLOPS);
+  const fitsS = modalRun || pb.solver || p < 2 ? null : directFits(A, DIRECT_LIMIT, nativeBudget(0) > 0 ? DIRECT_FLOPS / 4 : DIRECT_FLOPS);
   const useCg = pb.solver === "pcg" || (pb.solver !== "direct" && p >= 2 && !(fitsS?.direct ?? A.size <= DIRECT_LIMIT));
   // whether friction let some pairs slip in the last contact step (the loads must then still balance)
   let slid = false;
   // the solve of the linear system, kept for the large-deflection solve
-  let lin: ((b: Float64Array) => Float64Array) | null = null;
+  let lin: ((b: Float64Array) => Float64Array) | null = null, factored: BlockCholesky | null = null;
   if (modalRun) {
     t3 = t2;
     xs = modalRun();
@@ -2170,7 +2176,9 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         }
       } else {
         let L: BlockCholesky;
-        try { L = factorOf(A, fitsS?.plan); }
+        dropFactor(factored);
+        factored = null;
+        try { L = factored = factorOf(A, fitsS?.plan); }
         catch (e) {
           // with points opened the parts may be held by nothing but each other: the loads pull them apart
           if (step > 1 && String((e as Error).message).startsWith("E-SIM-SINGULAR")) throw new Error(slipDir.size ? "E-SIM-SLIDING" : "E-SIM-APART");
@@ -2389,7 +2397,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
       solveB = b => { const r = S.solve(b); iterations += r.iterations; return r.x; };
       exact = false;
     } else {
-      const F = factorOf(A, fitsS?.plan);
+      const F = factored ?? factorOf(A, fitsS?.plan);
       solveB = b => F.solve(b); solveAllB = bs => F.solveAll(bs);
     }
     const start = (bk.start ?? []).map(v => {
@@ -2409,6 +2417,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     reversed = r.reversed;
     bucklingSpace = r.space;
   }
+  dropFactor(factored);
 
   // reactions: the Nitsche flux P (σ(u) n − 2γ u) over each support
   const sn = [0, 0, 0], uu = [0, 0, 0];
@@ -2667,9 +2676,10 @@ export function solveStatic(pb: StaticProblem): StaticResult {
           // a print: the stress is the share of the material's at the point (FR-PRT-005), and the layers part along up
           const fac = facOf(px, py, pz);
           if (fac < 1) core![i] = 1;
-          vm[i] *= fac;
-          const sxx = lam * tr + 2 * mu * G[0], syy = lam * tr + 2 * mu * G[4], szz0 = lam * tr + 2 * mu * G[8];
-          const sxy = mu * (G[1] + G[3]), syz = mu * (G[5] + G[7]), szx = mu * (G[6] + G[2]);
+          const S = [lam * tr + 2 * mu * G[0], lam * tr + 2 * mu * G[4], lam * tr + 2 * mu * G[8], mu * (G[1] + G[3]), mu * (G[5] + G[7]), mu * (G[6] + G[2])];
+          if (wall && nrm && wall[i] === wall[i]) meetTraction(S, nrm[3 * i], nrm[3 * i + 1], nrm[3 * i + 2], wall[i] / fac, lam / (lam + 2 * mu));
+          vm[i] = fac * vonMises(S);
+          const [sxx, syy, szz0, sxy, syz, szx] = S;
           szz![i] = fac * (up[0] * up[0] * sxx + up[1] * up[1] * syy + up[2] * up[2] * szz0 + 2 * (up[0] * up[1] * sxy + up[1] * up[2] * syz + up[2] * up[0] * szx));
         }
       }

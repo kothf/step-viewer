@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1065.0] - 2026-12-28
+
+### Fixed
+
+- Studies with contact, large deflection, plasticity or 3D printing have the smaller cells beside small holes and inside fillets too. Before, the peak stress there could read too low as well as too high: in a strip with a 10 mm hole after three passes it was 20 % too low with contact, 15 % too high with large deflection and 30 to 40 % too high in a printed part. Now contact and large deflection are within 4 % and a printed part is within 10 % of the reference. Solve such studies again: 1.1063.0 only said that they read too high.
+- Parts with smaller cells beside a hole solve faster: the third pass of that strip takes 20 s instead of 53 s.
+
+### Changed
+
+- The note about small holes now shows only for 3D printed parts, whose walls are thinner than the solver's cells.
+
 ## [1.1063.0] - 2026-12-28
 
 ### Fixed
@@ -7929,7 +7940,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1063.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1065.0...HEAD
+[1.1065.0]: https://github.com/kothf/step-viewer/compare/v1.1064.0...v1.1065.0
 [1.1063.0]: https://github.com/kothf/step-viewer/compare/v1.1062.0...v1.1063.0
 [1.1062.0]: https://github.com/kothf/step-viewer/compare/v1.1061.0...v1.1062.0
 [1.1061.0]: https://github.com/kothf/step-viewer/compare/v1.1060.0...v1.1061.0

@@ -8,6 +8,7 @@ import { hollows, splitAt } from "../../src/sim/hollows";
 import { faceTractions, runStatic, studyProblem, type SimBody } from "../../src/sim/run";
 import { meetTraction, solveStatic } from "../../src/sim/static";
 import { newStudy } from "../../src/sim/types";
+import { PRINT_DEFAULTS } from "../../src/sim/print";
 
 /** A strip L × W × T about the origin with a round hole of radius R through its middle, wound outwards; faces x0, x1, y0, y1, z0, z1, hole. */
 function strip(L: number, W: number, T: number, R: number, N = 126): SimBody {
@@ -105,4 +106,49 @@ test("a hole in a strip: the peak is CalculiX's within 4 %, where even cells mis
   assert.ok(Math.abs(r.maxVm / 32.35 - 1) < 0.04, `peak ${r.maxVm}`);
   const plain = run(false), at90 = plain.vm[3 * 120 + 30];
   assert.ok(Math.abs(at90 / 32.1 - 1) > 0.1, `without them ${at90} beside the hole`);
+});
+
+// The same hole in the studies with other laws (bench/simhole.bench.ts HOLE_KIND, bench/simhole.py KIND)
+const wall = () => {
+  const pos: number[] = [], nrm: number[] = [];
+  for (let j = 0; j < 9; j++) for (let i = 0; i < 60; i++) { const a = (2 * Math.PI * i) / 60; pos.push(5 * Math.cos(a), 5 * Math.sin(a), (10 * j) / 8); nrm.push(-Math.cos(a), -Math.sin(a), 0); }
+  return { pos: Float32Array.from(pos), nrm: Float32Array.from(nrm), wall: new Float32Array(pos.length / 3) };
+};
+const steel = { name: "Steel", E: 210000, nu: 0.3, rho: 7.85e-9 };
+
+test("the hole in a strip pushed against a block through contact: the plain strip's peak within 4 %", () => {
+  const b = strip(100, 40, 10, 5), own = b.tris, t2: number[] = [], face = [...b.face];
+  const c = (x: number, i: number) => [x, [-20, 20, 20, -20][i], [0, 0, 10, 10][i]];
+  const quad = (f: number, p: number[], q: number[], r: number[], s: number[]) => { t2.push(...p, ...q, ...r, ...p, ...r, ...s); face.push(f, f); };
+  quad(7, c(50, 3), c(50, 2), c(50, 1), c(50, 0)); quad(8, c(70, 0), c(70, 1), c(70, 2), c(70, 3));
+  for (let i = 0; i < 4; i++) quad(9, c(50, i), c(50, (i + 1) % 4), c(70, (i + 1) % 4), c(70, i));
+  const both: SimBody = { ...b, tris: Float64Array.from([...own, ...t2]), face: Int32Array.from(face), names: [...b.names, "b0", "b1", "bs"], hi: [70, 20, 10] };
+  const st = newStudy([]);
+  st.loads.push({ id: "l1", type: "force", faces: [{ name: "x0" }], comp: [{ v: 4000 }, { v: 0 }, { v: 0 }] });
+  st.supports.push({ id: "s1", type: "fixed", faces: [{ name: "b1" }] },
+    { id: "s2", type: "dirs", on: "points", faces: [], dirs: [false, true, true], points: [{ faces: ["x0", "y0", "z0"], at: [-50, -20, 0] }] } as never,
+    { id: "s3", type: "dirs", on: "points", faces: [], dirs: [false, false, true], points: [{ faces: ["x0", "y1", "z0"], at: [-50, 20, 0] }] } as never);
+  const run = (finer: boolean) => [...runStatic({ body: both, mat: steel, problem: studyProblem(st, both), passes: 2, energyTol: 0, ...wall(), finer,
+    regions: [{ tris: own, mat: steel }, { tris: Float64Array.from(t2), mat: steel }], asm: { gap: 0.1, links: [{ a: 0, b: 1, type: "contact" }] } } as never)].at(-1)!;
+  const r = run(true), plain = run(false);
+  assert.ok(r.contactSettled && Math.abs(r.maxVm / 32.35 - 1) < 0.04, `peak ${r.maxVm}`);
+  // with even cells it read a fifth to a quarter too low there
+  assert.ok(plain.maxVm < 0.8 * 32.35, `without them ${plain.maxVm}`);
+});
+
+test("the hole in a strip with large deflection, and 3D printed", () => {
+  const b = strip(100, 40, 10, 5), st = newStudy([]);
+  st.settings.large = true;
+  st.loads.push({ id: "l1", type: "force", faces: [{ name: "x1" }], comp: [{ v: 4000 }, { v: 0 }, { v: 0 }] });
+  st.supports.push({ id: "s1", type: "sliding", faces: [{ name: "x0" }] },
+    { id: "s2", type: "dirs", on: "points", faces: [], dirs: [false, true, true], points: [{ faces: ["x0", "y0", "z0"], at: [-50, -20, 0] }] } as never,
+    { id: "s3", type: "dirs", on: "points", faces: [], dirs: [false, false, true], points: [{ faces: ["x0", "y1", "z0"], at: [-50, 20, 0] }] } as never);
+  const run = (more: object) => [...runStatic({ body: b, mat: steel, problem: studyProblem(st, b), passes: 2, energyTol: 0, ...wall(), ...more } as never)].at(-1)!;
+  // 32.39 MPa: CalculiX with NLGEOM
+  const large = run({});
+  assert.ok(large.large?.reached === 1 && Math.abs(large.maxVm / 32.39 - 1) < 0.04, `large deflection ${large.maxVm}`);
+  st.settings.large = false;
+  // 20 % gyroid within 0.9 mm walls, 0.7 mm top and bottom: 102.2 MPa in CalculiX with the two materials meshed
+  const print = run({ print: { ...PRINT_DEFAULTS, infill: 20, perimeters: 2, width: 0.45, top: 0.7, bottom: 0.7 } });
+  assert.ok(Math.abs(print.maxVm / 102.2 - 1) < 0.1, `printed ${print.maxVm}`);
 });

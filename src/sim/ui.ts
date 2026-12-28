@@ -204,9 +204,8 @@ interface Kept { /** When it was solved (ISO time). */ at?: string; heatsinks?: 
 const timeText = (s: number) => timeIn(s, { s: t("s"), min: t("min"), h: t("h") });
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
-/** Said with the results of the studies that keep one cell size beside small hollows (run.ts `finerCells`). */
-const HOLE_NOTE = "Beside small holes and fillets the peak stress can read up to a third too high in studies with contact, large deflection, plasticity or 3D printing.";
-const evenCells = (st: Study | null | undefined) => !!st && st.kind === "static" && !!(st.settings.large || st.settings.plastic || st.print || st.links?.some(l => l.type === "contact"));
+/** Said with the results of a 3D printed part: its walls are thinner than the cells, also the smaller ones beside a hole. */
+const PRINT_HOLE_NOTE = "Beside small holes the stress is less exact here: the printed walls are thinner than the solver's cells.";
 
 /** Why a face cannot be picked for an item that works about an axis; null = it can. A bearing load presses square to a cylinder. */
 function roundWhy(type: string, f: FaceInfo | undefined): string | null {
@@ -5552,7 +5551,7 @@ export class SimController {
       : t("One pass only: no convergence check.") });
     this.compareBlocks(blocks);
     blocks.push({ kind: "h", text: t("Assumptions") });
-    if (evenCells(this.study())) blocks.push({ kind: "p", text: t(HOLE_NOTE) });
+    if (this.study()?.kind === "static" && this.study()?.print) blocks.push({ kind: "p", text: t(PRINT_HOLE_NOTE) });
     blocks.push({ kind: "p", text: t(assumptionsOf(last)) });
     return { title: t("Structural analysis report"), sub: `${doc.name} · ${st.name} · ${new Date().toLocaleString(lang())} · MöbiusCAD ${__APP_VERSION__}`, blocks };
   }
@@ -6470,7 +6469,7 @@ export class SimController {
     }
     const hs = this.hotList(), singular = hs.some(h => h.singular), real = singular ? hs.find(h => !h.singular) : undefined, peak = real?.vm ?? last.maxVm;
     const warn = `<span class="sim-warn" title="${esc(t("Stress singularity: value depends on refinement"))}">⚠</span>`;
-    if (evenCells(this.study())) html += `<p class="sim-note" data-v="holenote">${esc(t(HOLE_NOTE))}</p>`;
+    if (this.study()?.kind === "static" && this.study()?.print) html += `<p class="sim-note" data-v="holenote">${esc(t(PRINT_HOLE_NOTE))}</p>`;
     html += `<dl class="sim-kv"><dt>${esc(t("Max von Mises stress"))}</dt><dd data-v="maxvm">${sig(last.maxVm)} MPa${singular ? ` ${warn}` : ""}</dd>`;
     if (real) html += `<dt>${esc(t("Highest stress away from singularities"))}</dt><dd data-v="realvm">${sig(real.vm)} MPa</dd>`;
     html += `<dt>${esc(t("Max displacement"))}</dt><dd>${esc(this.lenText(last.maxU))}</dd>`;
