@@ -126,7 +126,8 @@ const server = createServer(async (req, res) => {
 const origin = `http://localhost:${server.address().port}`;
 
 let failures = 0;
-const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"} ${msg}`); if (!cond) failures++; };
+let lastCheck = Date.now();
+const check = (cond, msg) => { lastCheck = Date.now(); console.log(`${cond ? "PASS" : "FAIL"} ${msg}`); if (!cond) failures++; };
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 // Shards: SMOKE_SHARD=i/n runs only the blocks marked inShard(k) with (k - 1) % n + 1 === i (CI runs
 // 1/7 … 7/7 as parallel jobs); unset, every block runs. A block must not rely on what another block
@@ -249,7 +250,27 @@ const started = Date.now();
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ["--no-sandbox", "--use-gl=swiftshader", "--enable-unsafe-swiftshader"] });
 // The study's rare sections (Accuracy, Fatigue, 3D printed) start folded; the checks below set them, so every page has all open.
-{ const make = browser.newContext.bind(browser); browser.newContext = async o => { const c = await make(o); await c.addInitScript(() => { try { if (localStorage.getItem("mc:simFold") === null) localStorage.setItem("mc:simFold", "[]"); } catch { /* no storage */ } }); return c; }; }
+// Closing a page or a context has no time limit of its own, and a close that never came back held a CI shard until the job
+// was cancelled, with no word where. A close gets 20 s; with no check for STALL_MS the run says which call it waits for and ends.
+const STALL_MS = 6 * 60_000;
+let lastCall = "";
+const TRACED = ["click", "fill", "goto", "evaluate", "waitForFunction", "waitForSelector", "waitForEvent", "waitForResponse", "setInputFiles", "newPage"];
+const limitClose = (x, what) => {
+  const close = x.close.bind(x);
+  x.close = async (...a) => {
+    lastCall = `${what}.close`;
+    let timer;
+    const late = new Promise(r => { timer = setTimeout(() => { console.log(`NOTE ${what}.close() did not come back in 20 s, going on`); r(); }, 20_000); });
+    try { await Promise.race([close(...a), late]); } finally { clearTimeout(timer); }
+  };
+  for (const k of TRACED) if (typeof x[k] === "function") { const f = x[k].bind(x); x[k] = (...a) => { lastCall = `${what}.${k}(${String(a[0] ?? "").slice(0, 160)})`; return f(...a); }; }
+};
+setInterval(() => {
+  if (Date.now() - lastCheck < STALL_MS) return;
+  console.error(`STALLED: no check for ${STALL_MS / 60_000} min; block #${blockTimes.at(-1)?.n}, last call ${lastCall}`);
+  process.exit(1);
+}, 5000).unref();
+{ const make = browser.newContext.bind(browser); browser.newContext = async o => { const c = await make(o); await c.addInitScript(() => { try { if (localStorage.getItem("mc:simFold") === null) localStorage.setItem("mc:simFold", "[]"); } catch { /* no storage */ } }); limitClose(c, "context"); c.on("page", p => limitClose(p, "page")); return c; }; }
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 const errors = [];
 page.on("pageerror", e => errors.push(e.message));
@@ -2464,7 +2485,19 @@ try {
     // Offset the rectangle 5 mm inwards: a closed chain of four parallel lines.
     await tool("offset");
     await mp.evaluate(() => { window.__sv.model.editor().offsetDist = 5; });
-    await click([30, 10.4]);
+    // Offset since 1.1057: a click beside a line (14 px off) picks its chain and makes nothing yet, the preview goes to
+    // the cursor's side wherever it is, and a click there makes the copy.
+    const before20 = (await lines()).length;
+    const [ox, oy] = await toPage([30, 10]);
+    await mp.mouse.move(ox, oy - 14); await mp.waitForTimeout(40);
+    const lit = await mp.evaluate(() => window.__sv.model.editor().offsetting.over.size);
+    await mp.mouse.down(); await mp.mouse.up(); await mp.waitForTimeout(80);
+    const pk = { lit, n: (await lines()).length - before20, rows: await mp.evaluate(() => document.querySelectorAll("#mc-pm [data-off]").length) };
+    const [qx, qy] = await toPage([30, 20]);
+    await mp.mouse.move(qx, qy); await mp.waitForTimeout(40);
+    pk.pv = await mp.evaluate(() => { const p = window.__sv.model.editor().offsetPreview.flat(); return [Math.min(...p.map(q => q[0])), Math.max(...p.map(q => q[0]))].map(v => Math.round(v * 100) / 100).join(" "); });
+    check(pk.lit === 4 && pk.n === 0 && pk.rows === 1 && pk.pv === "15 45", `offset: a click 14 px beside a line picks its whole chain, and the preview stays at the cursor's side (${JSON.stringify(pk)})`);
+    await click([30, 20]);
     const off = await lines();
     check(["15 15 45 15", "45 15 45 25", "45 25 15 25", "15 25 15 15"].every(l => off.includes(l)), `model 1.20: Offset entities insets the rectangle's chain by 5 mm (${off.slice(-4).join(", ")})`);
     // Extend the vertical line up to the horizontal one; split the top edge; chamfer a corner.
@@ -2492,7 +2525,7 @@ try {
     await mp.waitForSelector('#mc-pm [data-a="ocap"]');
     const capOpts = await mp.evaluate(() => [...document.querySelectorAll('#mc-pm [data-a="ocap"] option')].map(o => o.value).join("|"));
     await mp.evaluate(() => { window.__sv.model.editor().offsetDist = 3; });
-    await click([62, 41]);
+    await click([62, 41]); await click([62, 48]);
     const ob = await mp.evaluate(() => {
       const sk = window.__sv.model.editor().sk, P = id => sk.ents.find(e => e.id === id);
       const offs = sk.rels.filter(r => r.t === "offset"), lead = offs.find(r => !r.of && r.e[0] === "hz");
