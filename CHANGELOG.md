@@ -5,6 +5,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1062.0] - 2026-12-28
+
+### Added
+
+- The Front, Top and Right planes and the origin can be renamed, in a part, in an assembly, and under a component in the assembly tree. The new name is used wherever the plane is named: the view, the panels, mates and Undo. Clear the name to get the first one back.
+- Assembly tree: two slow clicks on a name rename the row, as in a part's tree. In a part this now works for planes, bodies and folders as well as features.
+- Planes of a sub-assembly can be renamed from the assembly above it.
+
+### Changed
+
+- A feature cannot take the name of another feature of the same part. The field stays open and says why.
+- Undo names what was renamed.
+
+### Fixed
+
+- Renaming a sketch with spaces broke the equations that used its dimensions. Such a name is now refused with the reason.
+
 ## [1.1060.0] - 2026-12-28
 
 ### Added
@@ -7882,7 +7899,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1060.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1062.0...HEAD
+[1.1062.0]: https://github.com/kothf/step-viewer/compare/v1.1061.0...v1.1062.0
 [1.1060.0]: https://github.com/kothf/step-viewer/compare/v1.1059.0...v1.1060.0
 [1.1059.0]: https://github.com/kothf/step-viewer/compare/v1.1058.0...v1.1059.0
 [1.1058.0]: https://github.com/kothf/step-viewer/compare/v1.1057.0...v1.1058.0

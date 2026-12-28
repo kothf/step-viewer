@@ -74,6 +74,8 @@ export interface AsmDoc {
   planes?: AsmPlane[];
   /** The assembly's own Top, Front and Right planes that are shown (absent = hidden, as in other CAD apps). */
   stdShown?: ("XY" | "XZ" | "YZ")[];
+  /** The user's names of those planes and the origin (absent = the default ones). */
+  stdNames?: Partial<Record<"XY" | "XZ" | "YZ" | "O", string>>;
 }
 
 /**

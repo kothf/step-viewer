@@ -25168,6 +25168,17 @@ return res.maxDisplacement;`);
     await dp.keyboard.press("Control+z"); await dp.keyboard.press("Control+z"); await idle();
     check(rows.join() === "Extrude1,Sketch1,Cut1,Sketch2,Half" && /^Fillet1: /.test(mark ?? "") && after === 3 && !ghosts && sup.includes("Cut1") && (await high()) === 0 && !errs.length,
       `part features in an assembly: listed under the part, edited from there and back, suppressed, undone, a failed one marked (${JSON.stringify({ rows, mark, after, ghosts, sup, errs })})`);
+    // Renamed in place: the assembly's Front plane by F2, a part's by its menu, two features never by one name (1.1062).
+    await dp.click('#asm-tree [data-id="std:XZ"] .ft-name'); await dp.keyboard.press("F2");
+    await dp.fill("#asm-tree .ft-ren", "Wall"); await dp.keyboard.press("Enter"); await idle();
+    await dp.click('#asm-tree .ft-cplane[data-id$="|@o:ZX"] >> nth=0', { button: "right" });
+    await dp.click('#asm-menu button:has-text("Rename")');
+    await dp.fill("#asm-tree .ft-ren", "Mounting face"); await dp.keyboard.press("Enter"); await idle();
+    await dp.click('#asm-tree .ft-feat:has-text("Cut1") .ft-name'); await dp.keyboard.press("F2");
+    await dp.fill("#asm-tree .ft-ren", "Extrude1"); await dp.keyboard.press("Enter");
+    const twice = await dp.textContent("#asm-tree .ft-renwhy"); await dp.keyboard.press("Escape"); await idle();
+    const kept = await dp.evaluate(() => { const d = window.__sv.asm.doc; return [d.stdNames?.XZ, Object.values(d.parts).map(p => p.doc.stdNames?.XZ).filter(Boolean).join(), document.querySelector('#asm-tree [data-id="std:XZ"] .ft-name').textContent]; });
+    check(kept.join() === "Wall,Mounting face,Wall" && /^Extrude1 is already/.test(twice) && !errs.length, `rename planes in an assembly and in a part, a name used twice is refused in place (${JSON.stringify({ kept, twice, errs })})`);
     await ctx.close();
   }
   // ---------- planes of an assembly: made from a face, followed by a mate, mirrored about, kept in the file ----------

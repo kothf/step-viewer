@@ -1,4 +1,5 @@
 // Names for assembly undo steps (exam #73): what changed between two states of the document, for the Undo/Redo tips.
+import { STD_LABEL, type StdKey, type StdNames } from "../model/stdNames";
 import type { AsmDoc } from "./types";
 import { STD_PLANES } from "./planes";
 
@@ -6,6 +7,20 @@ import { STD_PLANES } from "./planes";
 export type StepName = { key: string; params?: Record<string, string | number> };
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** One thing renamed between two versions of a document: a standard plane, a plane or a feature. */
+function renamed(a: { stdNames?: StdNames; features?: Named[]; planes?: Named[] }, b: typeof a): StepName | null {
+  for (const k of Object.keys(STD_LABEL) as StdKey[]) {
+    const old = a.stdNames?.[k] ?? STD_LABEL[k], name = b.stdNames?.[k] ?? STD_LABEL[k];
+    if (old !== name) return { key: "Rename {old} to {name}", params: { old, name } };
+  }
+  for (const list of ["features", "planes"] as const) {
+    const was = new Map((a[list] ?? []).map(f => [f.id, f.name]));
+    for (const f of b[list] ?? []) if (was.has(f.id) && was.get(f.id) !== f.name) return { key: "Rename {old} to {name}", params: { old: was.get(f.id)!, name: f.name } };
+  }
+  return null;
+}
+type Named = { id: string; name: string };
 
 /** What turns `before` into `after`, by the first kind of change found (mates, then components, then the rest). */
 export function stepName(before: AsmDoc, after: AsmDoc): StepName {
@@ -48,7 +63,13 @@ export function stepName(before: AsmDoc, after: AsmDoc): StepName {
     return { key: !!ch.hidden !== !!o.hidden ? (ch.hidden ? "Hide {name}" : "Show {name}") : "Edit {name}", params: { name: ch.name } };
   }
   const s0 = before.stdShown ?? [], s1 = after.stdShown ?? [], on = STD_PLANES.find(([k]) => s0.includes(k) !== s1.includes(k));
-  if (on) return { key: s1.includes(on[0]) ? "Show {name}" : "Hide {name}", params: { name: on[2] } };
+  if (on) return { key: s1.includes(on[0]) ? "Show {name}" : "Hide {name}", params: { name: after.stdNames?.[on[0]] ?? on[2] } };
+  const own = renamed({ stdNames: before.stdNames }, { stdNames: after.stdNames });
+  if (own) return own;
+  for (const [k, e] of Object.entries(after.parts)) {
+    const o = before.parts[k], r = o && renamed(o.asm ?? o.doc, e.asm ?? e.doc);
+    if (r) return r;
+  }
   if (!same(before.props, after.props)) return { key: "Assembly properties" };
   return { key: "Change the assembly" };
 }
