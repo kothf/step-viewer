@@ -5,6 +5,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1058.0] - 2026-12-28
+
+### Fixed
+
+- Assembly: a component clicked in the tree lights up in the view. So do a part inside a sub-assembly, a pattern and each of its copies, the faces of a mate, the faces an assembly cut made and the parts an exploded view moves. A part covered by others shows through them faintly. Only two or more picked components lit up before.
+- Assembly: Ctrl+click on one component lights it as well, and a right-click on a row selects that row for its menu.
+- Assembly: the light stays on its part while it is dragged, exploded or played in a motion study, and a section cuts it too.
+- Part: sketches, helices, curves, cosmetic threads and the origin light up when picked in the Features tree, also while they are hidden. Move/Copy Body, Scale and Combine light the bodies they work on.
+- STEP, IGES and BREP files: a part or sub-assembly clicked in the tree lights up clearly. The old tint could not be seen on coloured parts.
+
+### Changed
+
+- Esc and a click on empty space let go of the row selected in the tree, in assemblies and parts. Hiding the selected item lets go of it too.
+
+## [1.1057.0] - 2026-12-28
+
+### Changed
+
+- Sketch: Offset entities is easier to aim. A click near a line, arc or circle picks it, and the whole chain it belongs to lights up first. The preview then stays and follows the side the cursor is on; click there to make the copy, or press Enter. A double-click on a curve does both.
+- Sketch: Offset has its own panel with the picked curves, Select chain (off takes a single line), Reverse, and a distance whose preview follows as you type. Digits typed over the sketch go straight into the distance.
+
+### Added
+
+- Sketch: several curves and chains can be offset together. Curves selected before Offset are all kept, and edges and faces of the model can be offset as well.
+
+### Fixed
+
+- Sketch: offsetting a construction line gives a construction line. Before, it did nothing.
+- Sketch: an offset too large for an arc or circle says so in the panel while you choose, not only after the click.
+
 ## [1.1056.0] - 2026-12-28
 
 ### Added
@@ -7817,7 +7847,9 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1056.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1058.0...HEAD
+[1.1058.0]: https://github.com/kothf/step-viewer/compare/v1.1057.0...v1.1058.0
+[1.1057.0]: https://github.com/kothf/step-viewer/compare/v1.1056.0...v1.1057.0
 [1.1056.0]: https://github.com/kothf/step-viewer/compare/v1.1055.0...v1.1056.0
 [1.1055.0]: https://github.com/kothf/step-viewer/compare/v1.1054.0...v1.1055.0
 [1.1054.0]: https://github.com/kothf/step-viewer/compare/v1.1053.0...v1.1054.0

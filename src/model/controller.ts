@@ -2939,6 +2939,8 @@ export class ModelController {
     if (m.kind === "sketch") {
       // Picks waiting in Convert entities go in, as the sketch's ✓ would in other CAD apps.
       if (m.editor.tool === "convert" && m.editor.converting?.items.length) m.editor.convertOk();
+      // So does the offset shown; one that cannot be made keeps the sketch open and says why.
+      if (m.editor.offsetting?.ids.size && !m.editor.offsetOk()) return;
       if (m.editor.sk.editBlock) m.editor.finishEditBlock();
       const sk = this.store!.feature(m.id);
       const park = this.holeParked?.sketch === m.id ? this.holeParked : null;
@@ -3548,6 +3550,8 @@ export class ModelController {
   }
 
   toggleHidden(id: string) {
+    // what is hidden does not stay lit as the selected row
+    if (this.selected === id && (id.startsWith("std:") ? this.stdOn(id.slice(4) as "XY") : this.shownRow(id))) { this.selected = null; this.instant = null; }
     if (id.startsWith("std:")) {
       const k = id.slice(4) as "XY" | "XZ" | "YZ";
       const show = !this.stdOn(k), body = this.hasBody();
@@ -3571,6 +3575,22 @@ export class ModelController {
       const g = d.features.find(x => x.id === id) as PlaneFeature | AxisFeature | PointFeature | CsysFeature | HelixFeature | CurveFeature | Sketch3dFeature;
       if (g.hidden) delete g.hidden; else g.hidden = true;
     });
+  }
+
+  private shownRow(id: string) {
+    const f = this.store?.feature(id);
+    return f?.type === "sketch" ? this.sketchShown(f) : !(f as { hidden?: boolean } | undefined)?.hidden;
+  }
+
+  /** Nothing selected in the tree, nothing lit in the view (Esc, a click on empty space); the keyboard stays on its row. */
+  private letGo() {
+    if (!this.selected && !this.treePicks.size) return;
+    const row = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("#mc-tree .ft-row")?.dataset.id;
+    this.selected = null;
+    this.treePicks.clear();
+    this.renderTree();
+    this.drawDecor();
+    if (row) $("#mc-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(row)}"]`)?.focus({ preventScroll: true });
   }
 
   /** Part properties and material (FR-DOC-007, FR-MAT-001/003). */
@@ -3963,7 +3983,7 @@ export class ModelController {
 
   // While a sketch waits for its plane nothing has been made yet: Ctrl+Z / Ctrl+Y cancel that pick and leave the
   // document's history alone (Ctrl+Z used to cancel it and undo the feature before, unseen).
-  undo() { if (this.mode.kind === "feature") { this.stepDraft(-1); return; } if (this.mode.kind === "plane") { this.exitMode(false); return; } this.store?.undo(); }
+  undo() { if (this.mode.kind === "feature") { this.stepDraft(-1); return; } if (this.mode.kind === "plane") { this.exitMode(false); return; } if (this.mode.kind === "sketch" && this.mode.editor.offsetDrop()) return; this.store?.undo(); }
   redo() { if (this.mode.kind === "feature") { this.stepDraft(1); return; } if (this.mode.kind === "plane") { this.exitMode(false); return; } this.store?.redo(); }
 
   /**
@@ -4280,7 +4300,7 @@ export class ModelController {
       }
     }, true);
     vp.addEventListener("pointermove", e => { this.pointer = { x: e.clientX, y: e.clientY }; this.pointerIn = e.target === this.host.viewer.renderer.domElement; }, true);
-    vp.addEventListener("pointerleave", () => { this.pointerIn = false; });
+    vp.addEventListener("pointerleave", () => { this.pointerIn = false; if (this.mode.kind === "sketch") this.mode.editor.pointerGone(); });
     // Box selection (FR-SEL-008): a left drag from empty space draws a box instead of orbiting.
     this.bindPlaneSizing();
     window.addEventListener("pointerdown", e => this.boxDown(e), true);
@@ -4424,7 +4444,7 @@ export class ModelController {
     $("#new-part").addEventListener("click", () => this.newPart());
     $("#empty-new").addEventListener("click", () => this.newPart());
     // The corner mirrors the panel: a sketch pattern / move / rotate panel takes its own ✓ and ✕ first.
-    const inner = (k: string) => this.mode.kind === "sketch" && (this.mode.editor.pattern || (this.mode.editor.tool === "convert" && this.mode.editor.converting)) ? $("#mc-pm").querySelector<HTMLButtonElement>(`[data-a=${k}]`) : null;
+    const inner = (k: string) => this.mode.kind === "sketch" && (this.mode.editor.pattern || (this.mode.editor.tool === "convert" && this.mode.editor.converting) || this.mode.editor.offsetting) ? $("#mc-pm").querySelector<HTMLButtonElement>(`[data-a=${k}]`) : null;
     $("#mc-ok").addEventListener("click", () => { const b = inner("pok"); if (b) b.click(); else this.ok(); });
     document.querySelectorAll<HTMLElement>("#mc-empty [data-plane]").forEach(b => b.addEventListener("click", () => void this.createSketch({ std: b.dataset.plane as "XY" })));
     // A first click in a value field selects the whole value, so typing replaces it; the next click places the caret.
@@ -4484,6 +4504,7 @@ export class ModelController {
     if (k === "m" && this.mode.kind === "feature" && !e.repeat) { stop(); this.setMeasuring(!this.measuring); return; }
     // Shift+D: breadcrumbs and the confirmation corner to the cursor (FR-SEL-009; D stays the distance tool).
     if (k === "d" && e.shiftKey && this.pointerIn && (document.getElementById("mc-crumbs") || this.mode.kind !== "none")) { stop(); this.crumbsToCursor(); return; }
+    if (k === "escape" && this.mode.kind === "none" && !document.querySelector("#mc-menu:not([hidden])")) this.letGo();
     if (k === "escape" && this.mode.kind === "none") { this.hideCrumbs(); if (this.multi || this.pushFace != null) { this.multi = null; this.pushFace = null; this.drawDecor(); } }
     if (k === "escape" && document.querySelector("#mc-sbar")) { stop(); this.hideShortcutBar(); return; }
     // The context bar belongs to the face or edge just picked: one Esc drops both, so Smart measure's result clears too.
@@ -4495,7 +4516,13 @@ export class ModelController {
     if (m.kind === "sketch") {
       if (k === "enter" && m.editor.tool === "convert" && m.editor.converting?.items.length) { stop(); m.editor.convertOk(); this.renderBar(); this.renderPanel(); return; }
       if (k === "enter" && m.editor.pattern) { stop(); m.editor.patternOk(); this.renderPanel(); return; }
+      if (k === "enter" && m.editor.offsetting) { stop(); m.editor.offsetOk(); this.renderBar(); this.renderPanel(); return; }
       if (k === "enter") { stop(); this.ok(); return; }
+      // Offset: digits typed over the sketch are the distance.
+      if (m.editor.offsetting && /^[0-9.]$/.test(e.key)) {
+        const inp = $("#mc-pm").querySelector<HTMLInputElement>("[data-a=od]");
+        if (inp) { stop(); inp.focus(); inp.value = e.key; inp.dispatchEvent(new Event("input", { bubbles: true })); return; }
+      }
       // K: Add relation (FR-UI-054): the relations valid for the selection in a menu at the cursor.
       if (k === "k" && !e.shiftKey) { stop(); this.relationMenu(); return; }
       // A tool key also refreshes the panel: the fillet radius, chamfer and offset distances show there.
@@ -5705,7 +5732,7 @@ export class ModelController {
     if (!b || e.button !== 0) return;
     this.boxDrag = null;
     this.host.viewer.controls.enabled = true;
-    if (!b.drawn) return; // a click: the usual empty-space click clears the selection
+    if (!b.drawn) { if (!b.add) this.letGo(); return; } // a click: the usual empty-space click clears the selection
     const got = b.end(e.clientX, e.clientY);
     // The click handlers must not take the end of a drag.
     e.stopPropagation();
@@ -7592,15 +7619,16 @@ export class ModelController {
     const f = m.kind === "feature" && isCopy(m.draft) && this.previewHow(m) === "quick" && !this.draftBuilding(m) ? m.draft : null, at = f && this.quickPlaces(f);
     const copies = f && at ? { ...this.last?.copies, [f.id]: { tf: at.map(q => q.m), of: f.copy === "bodies" ? [] : f.copy === "faces" ? [] : f.features.length ? f.features : ["*"], ...(f.copy === "faces" ? { faces: f.faces ?? [] } : {}) } } : this.last?.copies;
     for (const g of carryThreads(feats, own, copies, f && at ? undefined : onWall(walls))) {
-      const n = g.ax, r = g.d / 2, ref: V3 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-      const u = (() => { const x: V3 = [n[1] * ref[2] - n[2] * ref[1], n[2] * ref[0] - n[0] * ref[2], n[0] * ref[1] - n[1] * ref[0]]; const l = Math.hypot(...x); return [x[0] / l, x[1] / l, x[2] / l] as V3; })();
-      const v: V3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
-      const at = (a: number, s: number) => [0, 1, 2].map(i => g.c[i] + n[i] * s + r * (u[i] * Math.cos(a) + v[i] * Math.sin(a)));
-      for (const s of g.both ? [0, g.L] : [0]) for (let k = 0; k < 48; k++) segs.push(...at((k / 48) * Math.PI * 2, s), ...at(((k + 1) / 48) * Math.PI * 2, s));
-      if (g.both) for (let k = 0; k < 4; k++) segs.push(...at((k * Math.PI) / 2, 0), ...at((k * Math.PI) / 2, g.L));
-      if (g.L > 0) this.threadShade(g.c, n, g.r, g.L, g.pitch, g.internal);
+      segs.push(...threadRings(g));
+      if (g.L > 0) this.threadShade(g.c, g.ax, g.r, g.L, g.pitch, g.internal);
     }
     if (segs.length) { const before = this.decor.children.length; this.lines(segs, 0x2b8a3e, 1.6, true); for (const o of this.decor.children.slice(before)) { o.userData.thread = true; o.userData.rings = segs.length; } }
+  }
+
+  /** The outline of one thread feature's thread; empty for a modelled one or with its edge gone. */
+  private threadLines(f: ThreadFeature): number[] {
+    const ed = f.edge && !f.modelled ? this.edgeOf(f.edge) : null, g = ed ? this.threadGeom(ed) : null;
+    return g ? threadRings({ c: g.c, ax: g.dir, d: f.diameter.v, L: f.upToEnd ? g.full : Math.min(f.length.v, g.full), both: true }) : [];
   }
 
   /** Diagonal stripes, one per tile: repeated a turn around by a pitch along, they read as a helix. */
@@ -7731,7 +7759,7 @@ export class ModelController {
     const end = this.doc.rollback ?? this.doc.features.length;
     const draftId = m.kind === "feature" && m.draft.type === "plane" ? m.draft.id : null;
     this.doc.features.slice(0, end).forEach(f => {
-      if (f.type !== "plane" || f.suppressed || f.hidden || f.id === draftId || (!std && (plot || !viewItemShown("planes")) && this.selected !== f.id)) return;
+      if (f.type !== "plane" || f.suppressed || (f.hidden && this.selected !== f.id) || f.id === draftId || (!std && (plot || !viewItemShown("planes")) && this.selected !== f.id)) return;
       const fr = this.last?.frames[f.id];
       if (!fr) return;
       const sel = this.selected === f.id, at = onPlane(fr), half = this.resizing?.id === f.id ? this.resizing.half : f.size ?? s;
@@ -7750,7 +7778,7 @@ export class ModelController {
     }
     // Coordinate systems: a red/green/blue triad.
     const openCs = m.kind === "feature" && m.draft.type === "csys" ? m.draft.id : null;
-    const css = this.doc.features.slice(0, end).filter(f => f.type === "csys" && !f.suppressed && !f.hidden && (viewItemShown("csys") || this.selected === f.id) && f.id !== openCs).map(f => f.id);
+    const css = this.doc.features.slice(0, end).filter(f => f.type === "csys" && !f.suppressed && ((viewItemShown("csys") && !f.hidden) || this.selected === f.id) && f.id !== openCs).map(f => f.id);
     if (openCs) css.push(openCs);
     for (const id of css) {
       const fr = this.last?.frames[id];
@@ -7761,7 +7789,7 @@ export class ModelController {
     }
     // Reference axes (dash-dot lines through the model) and points (small crosses).
     const open = m.kind === "feature" && (m.draft.type === "axis" || m.draft.type === "point") ? m.draft.id : null;
-    const list = this.doc.features.slice(0, end).filter(f => (f.type === "axis" || f.type === "point") && !f.suppressed && !f.hidden && (viewItemShown(f.type === "axis" ? "axes" : "points") || this.selected === f.id) && f.id !== open);
+    const list = this.doc.features.slice(0, end).filter(f => (f.type === "axis" || f.type === "point") && !f.suppressed && ((viewItemShown(f.type === "axis" ? "axes" : "points") && !f.hidden) || this.selected === f.id) && f.id !== open);
     if (open) list.push(m.kind === "feature" ? m.draft : list[0]);
     for (const f of list) {
       const fr = this.last?.frames[f.id];
@@ -8430,25 +8458,63 @@ export class ModelController {
     const draft = m.kind === "feature" && (m.draft.type === "extrude" || m.draft.type === "revolve" || isSheet(m.draft) || TINTED.has(m.draft.type)) ? m.draft.id : null;
     const id = draft ?? (m.kind === "none" ? this.selected : null);
     if (!id) return;
-    const mesh = this.featureFaceMesh(id, draft ? 0xffd43b : 0x4dabf7, draft ? 0.5 : 0.45);
-    if (mesh) this.decor.add(mesh);
-    if (!draft) for (const p of this.treePicks) { const x = this.featureFaceMesh(p, 0x4dabf7, 0.45); if (x) this.decor.add(x); }
+    if (draft) { const mesh = this.featureFaceMesh(id, 0xffd43b, 0.5); if (mesh) this.decor.add(mesh); return; }
+    for (const p of new Set([id, ...this.treePicks])) for (const o of this.rowLight(p, 0x4dabf7, 0.45, 3.5)) this.decor.add(o);
+  }
+
+  /**
+   * What a row of the Features tree lights up in the view: the faces the feature made; a sketch, helix, curve or thread
+   * its lines, also while it is hidden; the origin its point; a command that makes no faces of its own (Move/Copy Body,
+   * Scale, Combine) the bodies or faces it works on. (Planes and axes are drawn by drawPlanes.)
+   */
+  private rowLight(id: string, color: number, opacity: number, width: number): THREE.Object3D[] {
+    const mesh = this.featureFaceMesh(id, color, opacity);
+    if (mesh) return [mesh];
+    if (id === "origin") {
+      const g = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0], 3));
+      const dot = new THREE.Points(g, new THREE.PointsMaterial({ color: 0x1c7ed6, size: 13, sizeAttenuation: false, depthTest: false, transparent: true }));
+      dot.renderOrder = 2600;
+      return [dot];
+    }
+    const i = this.doc.features.findIndex(x => x.id === id), f = this.doc.features[i];
+    if (!f || f.suppressed || i >= (this.doc.rollback ?? this.doc.features.length)) return [];
+    const line = (pos: number[], dashed = false) => (pos.length ? [this.mkLines(pos, 0x1c7ed6, width, dashed)] : []);
+    if (f.type === "sketch") { const fr = this.frameOf(f); return [...line(sketchSegments(f, fr)), ...line(sketchSegments(f, fr, true), true)]; }
+    if (f.type === "thread") return line(this.threadLines(f));
+    const pts = this.last?.curves?.[id];
+    if (pts) return line(pts.slice(1).flatMap((p, k) => [...pts[k], ...p]));
+    const refs = f as unknown as { bodies?: FaceRef[]; main?: FaceRef; tools?: FaceRef[]; faces?: FaceRef[] };
+    const bodies = [...(refs.main ? [refs.main] : []), ...(refs.bodies ?? []), ...(refs.main ? refs.tools ?? [] : [])].map(x => x.name);
+    const on = bodies.length || refs.bodies ? this.facesMesh(this.facesOfBodies(bodies), color, opacity) : refs.faces?.length ? this.facesMesh((_, name) => refs.faces!.some(x => x.name === name), color, opacity) : null;
+    return on ? [on] : [];
+  }
+
+  /** Whether a face lies on one of the bodies these faces name; no names = every body. */
+  private facesOfBodies(names: string[]): (i: number) => boolean {
+    const bodies = this.last?.bodies ?? [], all = this.last?.faceNames ?? [];
+    if (!names.length || bodies.length < 2) return () => true;
+    const at = names.map(n => all.indexOf(n)).filter(i => i >= 0);
+    return bodyFaces(bodies, bodies.filter(b => { const on = bodyFaces(bodies, [b.key]); return at.some(on); }).map(b => b.key));
   }
 
   /** A see-through overlay of the faces a feature made (or a body / cut list item's faces), in world space; null when it has none. */
   private featureFaceMesh(id: string, color: number, opacity: number): THREE.Mesh | null {
-    const part = this.host.viewer.parts[0];
-    const names = this.last?.faceNames;
-    if (!part || !names) return null;
     const pre = `${id}:`;
     // A body or a cut list item selected in the tree lights up its bodies' faces.
     const keys = id.startsWith("body:") ? [id.slice(5)] : id.startsWith("cut:") || id.startsWith("wsub:") ? this.cutBodies(id) : null;
-    const inBody = keys ? bodyFaces(this.last?.bodies ?? [], keys) : null;
+    return this.facesMesh(keys ? bodyFaces(this.last?.bodies ?? [], keys) : (_, name) => name.startsWith(pre), color, opacity);
+  }
+
+  /** A see-through overlay of the faces `on` picks, in world space; null when it picks none. */
+  private facesMesh(on: (i: number, name: string) => boolean, color: number, opacity: number): THREE.Mesh | null {
+    const part = this.host.viewer.parts[0];
+    const names = this.last?.faceNames;
+    if (!part || !names) return null;
     const geo = part.mesh.geometry as THREE.BufferGeometry;
     const pos = geo.getAttribute("position"), idx = geo.getIndex();
     const out: number[] = [];
     part.data.faces.forEach((fc, i) => {
-      if (inBody ? !inBody(i) : !names[i]?.startsWith(pre)) return;
+      if (!on(i, names[i] ?? "")) return;
       for (let tri = fc.triStart; tri < fc.triStart + fc.triCount; tri++) for (let k = 0; k < 3; k++) {
         const vi = idx ? idx.getX(tri * 3 + k) : tri * 3 + k;
         out.push(pos.getX(vi), pos.getY(vi), pos.getZ(vi));
@@ -8519,8 +8585,7 @@ export class ModelController {
     if (id && this.hoverFrom === "view") tree?.querySelector(`.ft-row[data-id="${CSS.escape(id)}"]`)?.classList.add("hover");
     // Geometry under the pointer only marks its row; the view itself already shows what is hovered.
     if (id && this.hoverFrom === "tree" && id !== this.selected) {
-      const mesh = this.featureFaceMesh(id, 0x74c0fc, 0.3);
-      if (mesh) this.hoverGroup.add(mesh);
+      for (const o of this.rowLight(id, 0x74c0fc, 0.3, 2.2)) this.hoverGroup.add(o);
       // A plane's row shows the plane faintly with its name, also while it is hidden.
       const pl = this.planeOf(id);
       if (pl) { const art = planeArt(this.host.viewer, pl.frame, { centre: pl.centre, half: [pl.half, pl.half], color: 0x74c0fc, opacity: 0.12, name: pl.name }); art.userData.planeArt = true; this.hoverGroup.add(art); }
@@ -9099,7 +9164,7 @@ export class ModelController {
         ["spline", t("Spline"), t("Spline: click points it passes through; double-click ends it")], ["sspline", t("Style spline"), t("Style spline: click its control points; double-click ends it")], ["ellipse", t("Ellipse"), t("Ellipse: centre, end of the major axis, then a point on it")], ["earc", t("Partial ellipse"), t("Partial ellipse: centre, major axis, start, then end")], ["parabola", t("Parabola"), t("Parabola: focus, vertex, then the start and the end")], ["conic", t("Conic"), t("Conic: start, end, the top vertex, then a point that sets rho")], ["eqn", t("Equation curve"), t("Equation driven curve: y = f(x), or x(t) and y(t)")], ["point", t("Point"), t("Point (P)")], ["text", t("Text"), t("Text: letters for embossing or engraving, from the bundled fonts")],
         ["trim", t("Trim"), t("Trim: click the piece of a curve to remove (T)")], ["extend", t("Extend"), t("Extend a line or arc to the next curve (E)")], ["split", t("Split"), t("Split a line or arc where you click")], ["jog", t("Jog line"), t("Jog line: click a line where the jog starts, then where it ends and how far it steps out")], ["segment", t("Segment"), t("Segment: divide a line, arc or circle into equal pieces")],
         ["fillet", t("Fillet"), t("Sketch fillet: click a corner where two lines meet")], ["chamfer", t("Chamfer"), t("Sketch chamfer: click a corner where two lines meet")],
-        ["offset", t("Offset"), t("Offset entities: a curve or a chain, to the cursor's side (O)")], ["convert", t("Convert"), t("Convert entities: copy model edges into the sketch")], ["intersect", t("Intersection curve"), t("Intersection curve: where the sketch plane cuts model faces")],
+        ["offset", t("Offset"), t("Offset entities: copies curves at a distance, on the side you choose (O)")], ["convert", t("Convert"), t("Convert entities: copy model edges into the sketch")], ["intersect", t("Intersection curve"), t("Intersection curve: where the sketch plane cuts model faces")],
         ["dim", t("Dimension"), t("Smart dimension (D)")],
         ["hord", t("Horizontal ordinate"), t("Horizontal ordinate dimensions: X distances from one base")], ["vord", t("Vertical ordinate"), t("Vertical ordinate dimensions: Y distances from one base")],
       ];
@@ -12187,6 +12252,7 @@ export class ModelController {
   private renderSketchPanel(pm: HTMLElement, ed: SketchEditor) {
     if (ed.pattern) { this.renderPatternPanel(pm, ed); return; }
     if (ed.tool === "convert" && ed.converting && !ed.reattaching && !ed.piercing) { this.renderConvertPanel(pm, ed); return; }
+    if (ed.offsetting) { this.renderOffsetPanel(pm, ed); return; }
     const sk = ed.sk;
     const info = ed.info;
     const def = ed.empty ? t("Nothing drawn yet") : isOver(info) ? t("Over defined") : info.dof === 0 ? t("Fully defined") : t("Under defined, {n} DOF", { n: info.dof });
@@ -12227,10 +12293,6 @@ export class ModelController {
       + (ed.tool === "segment" ? `<label class="pm-field"><span>${esc(t("Number of pieces"))}</span><input type="text" inputmode="numeric" class="pm-n" data-a="segn" value="${ed.segCount}" /></label>`
         + `<label class="pm-field"><span>${esc(t("Mark with"))}</span><select data-a="segmode">${(["points", "segments"] as const).map(k => `<option value="${k}"${ed.segMode === k ? " selected" : ""}>${esc(t(k === "points" ? "Sketch points" : "Sketch segments"))}</option>`).join("")}</select></label>` : "")
       + (ed.tool === "chamfer" ? `<label class="pm-field"><span>${esc(t("Distance"))}</span><span class="pm-in"><input type="text" inputmode="decimal" class="pm-n" data-a="cd" value="${trimNum(ed.chamferDist * UNITS[units.current].f, 4)}" /><span class="muted">${units.current}</span></span></label>` : "")
-      + (ed.tool === "offset" ? `<label class="pm-field"><span>${esc(t("Distance"))}</span><span class="pm-in"><input type="text" inputmode="decimal" class="pm-n" data-a="od" value="${trimNum(ed.offsetDist * UNITS[units.current].f, 4)}" /><span class="muted">${units.current}</span></span></label>`
-        + `<label class="chk pm-chk"><input type="checkbox" data-a="oboth"${ed.offsetBoth ? " checked" : ""} />${esc(t("Both sides"))}</label>`
-        + (ed.offsetBoth ? `<label class="pm-field"><span>${esc(t("Cap ends"))}</span><select data-a="ocap">${(["none", "arc", "line"] as const).map(k => `<option value="${k}"${ed.offsetCap === k ? " selected" : ""}>${esc(t(k === "none" ? "None" : k === "arc" ? "Arcs" : "Lines"))}</option>`).join("")}</select></label>` : "")
-        + `<label class="chk pm-chk"><input type="checkbox" data-a="olink"${ed.offsetLink ? " checked" : ""} />${esc(t("Follow the source (offset relations)"))}</label>` : "")
       + this.danglingBox(ed)
       + this.dimNameBox(ed)
       + this.assistant(ed)
@@ -12282,7 +12344,7 @@ export class ModelController {
       const n = Math.round(+(e.target as HTMLInputElement).value);
       if (n >= 3 && n <= 64) ed.polySides = n; else { toast(t("A polygon has 3 to 64 sides."), true); (e.target as HTMLInputElement).value = String(ed.polySides); }
     });
-    for (const [k, set] of [["fr", (v: number) => { ed.filletRadius = v; }], ["cd", (v: number) => { ed.chamferDist = v; }], ["od", (v: number) => { ed.offsetDist = v; }]] as const) {
+    for (const [k, set] of [["fr", (v: number) => { ed.filletRadius = v; }], ["cd", (v: number) => { ed.chamferDist = v; }]] as const) {
       pm.querySelector<HTMLInputElement>(`[data-a=${k}]`)?.addEventListener("change", e => {
         try { const v = evaluate((e.target as HTMLInputElement).value, "length", units.current); if (v > 0) set(v); else throw new ExprError("The value must be more than 0."); }
         catch (err) { toast(t((err as Error).message), true); }
@@ -12293,9 +12355,6 @@ export class ModelController {
       if (n >= 2 && n <= 100) ed.segCount = n; else { toast(t("Divide into 2 to 100 pieces."), true); (e.target as HTMLInputElement).value = String(ed.segCount); }
     });
     pm.querySelector<HTMLSelectElement>("[data-a=segmode]")?.addEventListener("change", e => { ed.segMode = (e.target as HTMLSelectElement).value as typeof ed.segMode; });
-    pm.querySelector<HTMLInputElement>("[data-a=oboth]")?.addEventListener("change", e => { ed.offsetBoth = (e.target as HTMLInputElement).checked; this.renderPanel(); });
-    pm.querySelector<HTMLSelectElement>("[data-a=ocap]")?.addEventListener("change", e => { ed.offsetCap = (e.target as HTMLSelectElement).value as typeof ed.offsetCap; });
-    pm.querySelector<HTMLInputElement>("[data-a=olink]")?.addEventListener("change", e => { ed.offsetLink = (e.target as HTMLInputElement).checked; });
     pm.querySelector<HTMLSelectElement>("[data-a=chkuse]")?.addEventListener("change", e => { this.checkUse = (e.target as HTMLSelectElement).value as SketchUse; this.renderPanel(); });
     pm.querySelector("[data-a=check]")?.addEventListener("click", () => {
       this.checkMemo = { key: JSON.stringify(ed.sk.ents), use: this.checkUse, res: checkSketch(ed.sk, this.checkUse) };
@@ -12530,6 +12589,64 @@ export class ModelController {
     box("ccons").addEventListener("change", e => ed.setForCons((e.target as HTMLInputElement).checked));
     pm.querySelector("[data-a=pok]")!.addEventListener("click", () => { ed.convertOk(); this.renderBar(); this.renderPanel(); });
     pm.querySelector("[data-a=pcancel]")!.addEventListener("click", () => { ed.convertCancel(); this.renderBar(); this.renderPanel(); });
+  }
+
+  /** Offset entities: curves picked, distance and side with the preview following, ✓ makes the copies in one step. */
+  private renderOffsetPanel(pm: HTMLElement, ed: SketchEditor) {
+    const chk = (k: string, on: boolean, label: string, help = "") => `<label class="chk pm-chk"${help ? ` title="${esc(t(help))}"` : ""}><input type="checkbox" data-a="${k}"${on ? " checked" : ""} />${esc(t(label))}</label>`;
+    const name = (r: ReturnType<SketchEditor["offsetRows"]>[number]) => r.n > 1 ? t(r.closed ? "Closed chain, {n} curves" : "Open chain, {n} curves", { n: r.n }) : t(r.t === "circle" ? "Circle" : r.t === "arc" ? "Arc" : "Line");
+    const list = ed.offsetRows(), rows = list.map(r => `<li data-off="${esc(r.id)}"><span>${esc(name(r))}</span><button type="button" class="pm-x" data-offx="${esc(r.id)}" aria-label="${esc(t("Remove {name} from the list", { name: name(r) }))}">×</button></li>`).join("");
+    pm.innerHTML = okHead(t("Offset entities"), { okKey: "pok", cancelKey: "pcancel" })
+      + `<p class="pm-help muted pm-ask">${esc(t("Click the curves, then the side they go to."))}</p>`
+      + `<fieldset class="pm-group"><legend>${esc(t("Curves"))}</legend>`
+      + (rows ? `<ul class="pm-convlist" translate="no">${rows}</ul>` : `<p class="muted" data-v="offnone">${esc(t("Nothing picked yet"))}</p>`)
+      + chk("ochain", ed.offsetting!.chain, "Select chain", "A click takes every line and arc joined to the curve end to end") + `</fieldset>`
+      + `<fieldset class="pm-group"><legend>${esc(t("Size and side"))}</legend>`
+      + `<label class="pm-field"><span>${esc(t("Distance"))}</span><span class="pm-in"><input type="text" inputmode="decimal" class="pm-n" data-a="od" aria-describedby="off-why" value="${trimNum(ed.offsetDist * UNITS[units.current].f, 4)}" /><span class="muted">${units.current}</span></span></label>`
+      + `<p class="pm-err" id="off-why" data-v="offwhy" role="alert" hidden></p>`
+      + (ed.offsetBoth ? "" : `<button type="button" class="btn small" data-a="orev"${list.length ? "" : ` disabled title="${esc(t("Pick a curve first."))}"`}>${esc(t("Reverse"))}</button>`)
+      + chk("oboth", ed.offsetBoth, "Both sides")
+      + (ed.offsetBoth ? `<label class="pm-field"><span>${esc(t("Cap ends"))}</span><select data-a="ocap">${(["none", "arc", "line"] as const).map(k => `<option value="${k}"${ed.offsetCap === k ? " selected" : ""}>${esc(t(k === "none" ? "None" : k === "arc" ? "Arcs" : "Lines"))}</option>`).join("")}</select></label>` : "")
+      + `</fieldset><fieldset class="pm-group"><legend>${esc(t("Options"))}</legend>`
+      + chk("olink", ed.offsetLink, "Follow the source (offset relations)")
+      + chk("ocons", ed.forCons, "For construction", "The copies become construction geometry") + `</fieldset>`;
+    const q = <T extends HTMLElement>(k: string) => pm.querySelector<T>(`[data-a=${k}]`);
+    const on = (k: string, set: (v: boolean) => void) => q<HTMLInputElement>(k)!.addEventListener("change", e => set((e.target as HTMLInputElement).checked));
+    const dist = q<HTMLInputElement>("od")!, why = pm.querySelector<HTMLElement>("[data-v=offwhy]")!;
+    // The reason stands under the distance: a value that is no length, else what the picked curves say.
+    let bad = "";
+    const say = () => {
+      if (!pm.contains(why)) return;
+      const text = bad || (ed.offsetting?.why ? t(ed.offsetting.why) : "");
+      why.hidden = !text;
+      why.textContent = text && `⚠ ${text}`;
+      if (text) dist.setAttribute("aria-invalid", "true"); else dist.removeAttribute("aria-invalid");
+    };
+    ed.onOffsetWhy = say;
+    const read = () => {
+      try { const v = evaluate(dist.value, "length", units.current); if (!(v > 0)) throw new ExprError("The value must be more than 0."); bad = ""; ed.offsetDist = v; }
+      catch (err) { bad = t((err as ExprError).key ?? String(err), (err as ExprError).params); }
+      say();
+      return !bad;
+    };
+    const ok = () => { if (read() && ed.offsetOk()) { this.renderBar(); this.renderPanel(); } };
+    // The preview follows each key; a value half typed is not called wrong before the field is left.
+    dist.addEventListener("input", () => { try { const v = evaluate(dist.value, "length", units.current); if (v > 0) { bad = ""; ed.offsetDist = v; ed.offsetRefresh(); say(); } } catch { /* still being typed */ } });
+    dist.addEventListener("change", () => { if (read()) ed.offsetRefresh(); });
+    dist.addEventListener("keydown", e => {
+      if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (list.length) ok(); else read(); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); dist.value = trimNum(ed.offsetDist * UNITS[units.current].f, 4); bad = ""; say(); dist.blur(); }
+    });
+    pm.querySelectorAll<HTMLElement>("[data-offx]").forEach(b => b.addEventListener("click", () => ed.offsetRemove(b.dataset.offx!)));
+    on("ochain", v => ed.setOffsetChain(v));
+    on("oboth", v => { ed.offsetBoth = v; ed.offsetRefresh(); this.renderPanel(); });
+    on("olink", v => { ed.offsetLink = v; });
+    on("ocons", v => ed.setForCons(v));
+    q("orev")?.addEventListener("click", () => ed.offsetReverse());
+    q<HTMLSelectElement>("ocap")?.addEventListener("change", e => { ed.offsetCap = (e.target as HTMLSelectElement).value as typeof ed.offsetCap; ed.offsetRefresh(); });
+    q("pok")!.addEventListener("click", ok);
+    q("pcancel")!.addEventListener("click", () => { ed.offsetCancel(); this.renderBar(); this.renderPanel(); });
+    say();
   }
 
   private renderPatternPanel(pm: HTMLElement, ed: SketchEditor) {
@@ -13686,6 +13803,17 @@ function sketchSegments(sk: SketchFeature, f: Frame, cons = false): number[] {
     else if (e.t === "text") for (const line of textPolys(e, pts.get(e.p)!, textPath(sk.ents, e))) for (let i = 0; i + 1 < line.length; i++) seg(line[i], line[i + 1]);
   }
   return out;
+}
+
+/** A cosmetic thread's rings as line segments: one at the start, and with `both` one at the end and four lines along it. */
+function threadRings(g: { c: V3; ax: V3; d: number; L: number; both?: boolean }): number[] {
+  const n = g.ax, r = g.d / 2, segs: number[] = [], ref: V3 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const x: V3 = [n[1] * ref[2] - n[2] * ref[1], n[2] * ref[0] - n[0] * ref[2], n[0] * ref[1] - n[1] * ref[0]], l = Math.hypot(...x);
+  const u: V3 = [x[0] / l, x[1] / l, x[2] / l], v: V3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+  const at = (a: number, s: number) => [0, 1, 2].map(i => g.c[i] + n[i] * s + r * (u[i] * Math.cos(a) + v[i] * Math.sin(a)));
+  for (const s of g.both ? [0, g.L] : [0]) for (let k = 0; k < 48; k++) segs.push(...at((k / 48) * Math.PI * 2, s), ...at(((k + 1) / 48) * Math.PI * 2, s));
+  if (g.both) for (let k = 0; k < 4; k++) segs.push(...at((k * Math.PI) / 2, 0), ...at((k * Math.PI) / 2, g.L));
+  return segs;
 }
 
 /** Whether view face i belongs to one of the bodies `keys` (the worker lists shown faces body by body). */
