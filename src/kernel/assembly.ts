@@ -4,16 +4,19 @@
 import { errorText } from "./kernelError";
 import { Modeller, type ModelMesh, type Named } from "./model";
 import type { AsmComponentStatus, AsmDoc, AsmFeature, Tf } from "../asm/types";
-import type { BodyProps, Frame, PartDoc, V3 } from "../model/types";
+import type { BodyProps, FeatureStatus, Frame, PartDoc, V3 } from "../model/types";
 import type { OwnBody } from "../tools/inertia";
 import { areaOf, massOf } from "./memo";
 import type { CtxEdgeSeen } from "../model/context";
 import { faceLooks, hasBodyColors, hasLooks } from "../model/looks";
 
-interface Source { json: string; modeller: Modeller; body: Named | null; error?: string; mesh?: ModelMesh; quality?: number; own?: OwnBody[] | null; bodyOf?: string[]; oldEdges?: CtxEdgeSeen[]; planes?: Record<string, Frame> }
+interface Source { json: string; modeller: Modeller; body: Named | null; error?: string; mesh?: ModelMesh; quality?: number; own?: OwnBody[] | null; bodyOf?: string[]; oldEdges?: CtxEdgeSeen[]; planes?: Record<string, Frame>; fails?: FeatureStatus[] }
 
 /** `src` is the evaluated source (same object while the part is unchanged), so callers can share work between its instances. */
 export interface Placed { id: string; name: string; part: string; tf: Tf; body: Named; src: object; mesh: () => ModelMesh }
+
+/** The features that failed, for the marks in the assembly's tree. */
+export const failed = (s: FeatureStatus[]) => s.filter(x => !x.ok && x.code !== "suppressed");
 
 /** Where a part's reference planes lie, by feature id; undefined when it has none. */
 export function planesOf(doc: PartDoc, frames: Record<string, Frame>): Record<string, Frame> | undefined {
@@ -35,7 +38,8 @@ export class Assembler {
     s = { json, modeller, body: null };
     try {
       const r = modeller.evaluate(p.doc);
-      const bad = r.statuses.find(x => !x.ok && x.code !== "suppressed");
+      s.fails = failed(r.statuses);
+      const bad = s.fails[0];
       s.body = r.body;
       if (r.oldEdges.length) s.oldEdges = r.oldEdges;
       s.planes = planesOf(p.doc, r.frames);
@@ -61,13 +65,14 @@ export class Assembler {
    * Takes a part source another kernel worker evaluated (FR-ARC-016, parallel builds): the body
    * comes as BREP text with its face order, so no feature is evaluated here. Returns the source.
    */
-  adopt(key: string, doc: AsmDoc, pre: { brep?: string; order?: number[]; names?: string[]; oldEdges?: CtxEdgeSeen[]; planes?: Record<string, Frame>; error?: string }): object {
+  adopt(key: string, doc: AsmDoc, pre: { brep?: string; order?: number[]; names?: string[]; oldEdges?: CtxEdgeSeen[]; planes?: Record<string, Frame>; error?: string; fails?: FeatureStatus[] }): object {
     const json = JSON.stringify(doc.parts[key].doc);
     const s: Source = { json, modeller: this.sources.get(key)?.modeller ?? new Modeller(this.oc), body: null };
     if (pre.brep && pre.order && pre.names) s.body = s.modeller.fromTransport(pre.brep, pre.order, pre.names);
     else s.error = pre.error ?? "The part has no body.";
     if (pre.oldEdges) s.oldEdges = pre.oldEdges;
     if (pre.planes) s.planes = pre.planes;
+    if (pre.fails) s.fails = pre.fails;
     this.sources.set(key, s);
     return s;
   }
@@ -137,6 +142,9 @@ export class Assembler {
   /** Edges of an older part's joined faces as they were before (`PartDoc.joinAfter`), in part coordinates. */
   oldEdges(key: string): CtxEdgeSeen[] | undefined { return this.sources.get(key)?.oldEdges; }
 
+  /** The part's features that failed. */
+  fails(key: string): FeatureStatus[] | undefined { return this.sources.get(key)?.fails; }
+
   /** A part's reference planes by feature id, in part coordinates (mates, mirrors and planes of the assembly use them). */
   planes(key: string): Record<string, Frame> | undefined { return this.sources.get(key)?.planes; }
 
@@ -151,8 +159,9 @@ export class Assembler {
     for (const c of doc.components) {
       if (c.suppressed) { statuses.push({ id: c.id, ok: true }); continue; }
       const s = this.source(c.part, doc);
-      if (!s.body) { statuses.push({ id: c.id, ok: false, message: s.error }); continue; }
-      statuses.push({ id: c.id, ok: true });
+      const fails = s.fails?.length ? { fails: s.fails } : {};
+      if (!s.body) { statuses.push({ id: c.id, ok: false, message: s.error, ...fails }); continue; }
+      statuses.push({ id: c.id, ok: true, ...fails });
       const t = c.tf;
       const trsf = new oc.gp_Trsf_1();
       trsf.SetValues(t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], t[11]);

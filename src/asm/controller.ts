@@ -17,12 +17,13 @@ import * as THREE from "three";
 import { penetrates } from "./clash";
 import { KERNEL_OFFLINE_TEXT, kernelOffline, ModelKernel, type ImportedBody } from "../model/kernelClient";
 import type { ModelSnap } from "../drawing/drawing.worker";
-import { newPart, uid } from "../model/doc";
+import { dependants, newPart, setSuppressed as suppressFeature, uid } from "../model/doc";
 import { PART_EXT, toJson, unpackPart } from "../model/file";
 import { journalDrop } from "../model/journal";
 import { overwriteAsk, saveFailText, writeHandle } from "../saveFile";
 import { t, onLangChange } from "../i18n";
-import { featureLabel } from "../model/controller";
+import { featureGlyph, featureLabel, statusText } from "../model/controller";
+import { deleteFeature as dropFeature, flatRows, frozenFeature, onlyImported, partRows, renameFeature, tidyPart, type PartRow } from "../model/partRows";
 import { panelLack, askFileName, confirmModal, focusPanel, toast, untoast } from "../ui";
 import { pickColour } from "../colorPick";
 import { askAsmProps } from "./propsDlg";
@@ -72,12 +73,12 @@ import { fastenerShape, shapeSvg, shapeVolume, type ToolShape } from "./toolboxS
 import { fanById, fanRatings } from "../flow/fans";
 import { ASM_HOME, planeIdOf, placePlanes, STD_PLANES, usersOf, withPlanes, worldRef, type StdPlane } from "./planes";
 import { onViewItems } from "../viewItems";
-import { componentPlanes, PlaneTool, rowRef } from "./planeTool";
+import { componentPlanes, featRow, PlaneTool, rowFeature, rowRef } from "./planeTool";
 import { solveAsm } from "./solveAsm";
 import { applySolved, autoExplode, expandPatterns, explodeAt, explodeOffsets, flattenSubs, mirrorAxis, mirrorTf, patternSteps, solveView, topOf, type Expanded } from "./patterns";
 import { STOPPED, type AsmFeatureStatus } from "../model/kernelClient";
 import type { AsmComponentStatus, AsmDoc, AsmFeature, AsmPlane, CompPattern, Component, ExplodeStep, ExplodeView, Mate, MateRef, MirrorHand, MateType, Tf } from "./types";
-import type { BodyProps, Frame, PartDoc, PlaneRef, RouteEnd, V3 } from "../model/types";
+import type { BodyProps, Feature, Frame, PartDoc, PlaneRef, RouteEnd, V3 } from "../model/types";
 import { bodyMasses, combine, rotateSym, type MassBody, type OwnBody } from "../tools/inertia";
 import type { PartData, TreeNode } from "../topology";
 import type { Viewer } from "../viewer/Viewer";
@@ -102,6 +103,8 @@ export interface OpenRequest {
   /** A new part: the plane its first sketch goes on, and the component it becomes. */
   first?: PlaneRef;
   place?: { id: string };
+  /** A feature or sketch of the part to edit at once; the assembly is shown again when that is done. */
+  edit?: { feature: string; sketch: boolean };
 }
 
 export interface AsmHost {
@@ -149,6 +152,8 @@ export interface AsmHost {
 
 const unit = (v: V3): V3 => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
+/** Writes one tree row: id, picture, name, classes, what follows the name, what stands before the picture. */
+type TreeRow = (id: string, icon: string, label: string, cls?: string, extra?: string, pre?: string) => string;
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 /** A component's document: a part, or the assembly of a sub-assembly. */
 interface Source { pd: PartDoc; asm?: AsmDoc }
@@ -3937,6 +3942,7 @@ export class AsmController {
     else if (d.explodes?.some(x => x.id === id)) this.deleteExplode(id);
     else if (d.features?.some(x => x.id === id)) this.deleteFeature(id);
     else if (d.planes?.some(x => x.id === id)) void this.deletePlane(id);
+    else { const rf = rowFeature(id); if (rf) void this.deleteFeatureOf(rf.comp, rf.feature); }
   }
 
   /** Where a new component goes: beside the middle of the view, so it is on screen to be mated (exam #68). */
@@ -4257,7 +4263,8 @@ export class AsmController {
     // Display states, configurations, (exam #80) mates, and every other named row: components, patterns, exploded views, assembly features.
     const named = (d: AsmDoc | null | undefined): { name: string } | undefined => d?.states?.find(s => s.id === id) ?? d?.configs?.find(s => s.id === id) ?? d?.mates?.find(s => s.id === id)
       ?? d?.components.find(s => s.id === id) ?? d?.patterns?.find(s => s.id === id) ?? d?.explodes?.find(s => s.id === id) ?? d?.features?.find(s => s.id === id) ?? d?.planes?.find(s => s.id === id);
-    const st = named(this.doc);
+    const rf = rowFeature(id), ft = rf && this.featureOf(rf.comp, rf.feature);
+    const st = ft ? { name: featureLabel(ft.f.name) } : named(this.doc);
     if (!row || !name || !st) return;
     const inp = document.createElement("input");
     inp.className = "ft-ren";
@@ -4272,7 +4279,8 @@ export class AsmController {
       if (done) return;
       done = true;
       const v = inp.value.trim();
-      if (apply && v && v !== st.name) this.change(d => { const s2 = named(d); if (s2) s2.name = v; });
+      if (ft && apply && v && v !== st.name) this.changePart(rf.comp, d => renameFeature(d, rf.feature, v));
+      else if (apply && v && v !== st.name) this.change(d => { const s2 = named(d); if (s2) s2.name = v; });
       else this.renderTree();
     };
     inp.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); finish(true); } else if (e.key === "Escape") { e.preventDefault(); finish(false); } });
@@ -4299,16 +4307,28 @@ export class AsmController {
   }
 
   /** The part entry a shown component stands for, sub-assembly components included; null for a derived one (a mirrored copy). */
+  /** A sub-assembly inside a sub-assembly: the flat list the view shows holds only the parts in it. */
+  private nestedAsm(id: string): Component | null {
+    const steps = id.split("/");
+    let d: AsmDoc | undefined = this.doc ?? undefined, c: Component | undefined, key = "";
+    if (steps.length < 2) return null;
+    for (const s of steps) { c = d?.components.find(x => x.id === s); if (!c) return null; key = key ? `${key}/${c.part}` : c.part; d = d!.parts[c.part]?.asm; }
+    return d && c ? { ...c, id, part: key } : null;
+  }
+
   private entryOf(id: string) {
-    const c = this.anyComp(id), e = c && this.doc ? entryAt(this.doc, c.part) : null;
-    return c && e ? { c, e } : null;
+    const c = this.anyComp(id) ?? this.nestedAsm(id);
+    if (!c || !this.doc) return null;
+    // An opposite-hand copy is made from the part it mirrors: that is the document to open and edit.
+    const e = entryAt(this.doc, c.part), src = e ? null : c.part.replace(/~m\d$/, ""), from = src && entryAt(this.doc, src);
+    return e ? { c, e } : from ? { c: { ...c, part: src! }, e: from } : null;
   }
 
   /**
    * Open part, Edit in context and Open sub-assembly (FR-ASM-007): the document gets a tab of its own beside the
    * assembly's. What is edited there is in the assembly as soon as the assembly is shown again, as one undo step.
    */
-  editPart(id: string, inContext = false) {
+  editPart(id: string, inContext = false, edit?: OpenRequest["edit"]) {
     const doc = this.doc, got = this.entryOf(id);
     if (!doc || !got || !this.host.openLinked) return;
     const { c, e } = got, key = c.part, ext = e.asm ? ASM_EXT : PART_EXT;
@@ -4320,7 +4340,7 @@ export class AsmController {
       if (this.doc !== doc) return;
       const own = copyDoc(e.asm ?? e.doc), was = path ? this.refBase.get(path.toLowerCase()) : undefined;
       this.host.openLinked!({
-        doc: own, key, ctx, handle: handle ?? undefined, folder: folder ?? undefined,
+        doc: own, key, ctx, edit, handle: handle ?? undefined, folder: folder ?? undefined,
         refBase: folder ? baseFrom(this.refBase, path!) : undefined,
         fileName: handle?.name ?? (e.file?.toLowerCase().endsWith(ext) ? e.file.split("/").at(-1)! : `${e.name}${ext}`),
         unsaved: !!handle && was !== undefined && was !== toJson(own),
@@ -4531,12 +4551,16 @@ export class AsmController {
   private planeItems(id: string): [string, () => void][] {
     const doc = this.doc!, ref = rowRef(doc, id)!, own = doc.planes?.find(p => p.id === id), f = this.planes.frame(ref);
     if (id === "origin" || id.endsWith("|@o:O")) return [];
+    // A part's own reference plane is a feature of that part as well.
+    const rf = rowFeature(id), feat = rf ? this.featureItems(rf.comp, rf.feature) as [string, () => void][] : [];
     return [
+      ...feat.slice(0, 1),
       ...(own ? [[t("Edit plane"), () => this.startPlane(own)] as [string, () => void]] : []),
       ...(ref.comp === ASM_HOME ? [[this.planeHidden(id) ? t("Show") : t("Hide"), () => this.togglePlane(id)] as [string, () => void]] : []),
       ...(f ? [[t("Normal to"), () => this.host.normalTo?.(f.n)], [t("Offset plane…"), () => this.startPlane(undefined, ref)], [t("Section view here"), () => this.host.sectionAt?.(f.o, f.n)], [t("New part on this plane"), () => { this.startPlacing(); this.placeOn(ref); }]] as [string, () => void][] : []),
       ...(own?.size ? [[t("Size to the model"), () => this.change(d => { const p = d.planes?.find(x => x.id === id); if (p) delete p.size; })] as [string, () => void]] : []),
       ...(own ? [[t("Rename"), () => this.renameState(id)], [t("Delete"), () => void this.deletePlane(id)]] as [string, () => void][] : []),
+      ...feat.slice(1),
     ];
   }
 
@@ -4557,11 +4581,21 @@ export class AsmController {
         if (tw && (tw.getAttribute("aria-expanded") === "true") !== (e.key === "ArrowRight")) { e.preventDefault(); tw.click(); }
         return;
       }
+      if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+        e.preventDefault();
+        const b = r.getBoundingClientRect();
+        r.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: b.left + 30, clientY: b.bottom }));
+        return;
+      }
       if (e.key !== "Enter" && e.key !== " ") return;
       // While a command picks, Enter on a row it already took (or cannot take) is the command's ✓.
       const id = r.dataset.id!, ref = this.doc && rowRef(this.doc, id);
       if (this.picking && e.key === "Enter" && (!ref || this.planeMarks().some(([m]) => m.comp === ref.comp && m.face === ref.face))) return;
-      e.preventDefault(); e.stopPropagation(); r.click();
+      e.preventDefault(); e.stopPropagation();
+      // Enter edits a feature, as in the part's own tree; Space selects it.
+      const rf = rowFeature(id);
+      if (rf && e.key === "Enter" && !this.picking) { this.editFeatureOf(rf.comp, rf.feature); return; }
+      r.click();
     });
     let d: { x: number; y: number; id: string } | null = null;
     window.addEventListener("pointerdown", e => {
@@ -4722,7 +4756,7 @@ export class AsmController {
       list.push({ id: "", icon: icon("face"), label: t("Face") });
       const part = own ? src.parts[own.part]?.doc : undefined, fid = this.faceNames[hit.idx]?.[hit.face]?.split(":")[0];
       const f = fid ? part?.features.find(x => x.id === fid) : undefined;
-      if (f) list.push({ id: "", icon: icon("afeat"), label: featureLabel(f.name), info: true });
+      if (f) list.push({ id: featRow(sid, f.id), icon: featureGlyph(f), label: featureLabel(f.name) });
       const parts = sid.split("/");
       for (let k = parts.length; k >= 1; k--) {
         const id = parts.slice(0, k).join("/"), c = this.anyComp(id) ?? src.components.find(x => x.id === id);
@@ -4749,8 +4783,9 @@ export class AsmController {
       b.addEventListener("contextmenu", e => {
         e.preventDefault();
         this.selectCrumb(id);
-        const c = this.comp(id);
-        if (c) this.menu(c, e.clientX, e.clientY);
+        const c = this.comp(id), rf = rowFeature(id);
+        if (rf) this.popup(this.featureItems(rf.comp, rf.feature), e.clientX, e.clientY);
+        else if (c) this.menu(c, e.clientX, e.clientY);
       });
     });
   }
@@ -4759,6 +4794,8 @@ export class AsmController {
 
   /** Selects what a breadcrumb names, as a click on its tree row does. */
   private selectCrumb(id: string) {
+    const rf = rowFeature(id);
+    if (rf) { this.showFeature(rf.comp, rf.feature); return; }
     this.selected = this.anyComp(id) ? id : null;
     this.renderTree();
     this.renderBar();
@@ -4975,6 +5012,7 @@ export class AsmController {
       m.userData.picked = topOf(sid);
       g.add(m);
     });
+    this.drawFeatureLight(g);
     v.invalidate();
   }
   /** The last selection came from a box: one boxed component is tinted too. */
@@ -5100,6 +5138,15 @@ export class AsmController {
     const hit = this.host.partAt(x, y), at = hit ? this.shownIds[hit.idx] ?? "" : "", id = topOf(at), c = this.comp(id);
     const pl = hit ? null : this.planes.planeAt(x, y);
     if (pl) { this.selectPlane(pl); this.popup(this.planeItems(pl), x, y); return; }
+    if (!c && hit && this.entryOf(at)) {
+      // A pattern or mirrored copy: what its row in the tree offers.
+      this.clearPicked();
+      this.selected = at;
+      this.renderTree();
+      this.renderBar();
+      this.popup([...this.otherRow(x, y), ...this.faceFeatureItems(hit, at)], x, y, this.compIcons(at, x, y));
+      return;
+    }
     if (!c) return;
     if (this.picked.length > 1 && this.picked.includes(id)) { this.multiMenu(this.selection(), x, y); return; }
     this.boxed = false;
@@ -5107,7 +5154,7 @@ export class AsmController {
     this.selected = id;
     this.renderTree();
     this.renderBar();
-    this.menu(c, x, y, at, this.otherRow(x, y));
+    this.menu(c, x, y, at, [...this.otherRow(x, y), ...this.faceFeatureItems(hit!, at)]);
   }
 
   /** Deletes several components with their mates as one undo step. */
@@ -6026,6 +6073,7 @@ export class AsmController {
   private renderTree() {
     const box = $("#asm-tree"), at = document.activeElement instanceof HTMLElement && box.contains(document.activeElement) ? document.activeElement.closest<HTMLElement>(".ft-row")?.dataset.id : undefined;
     this.renderTree0();
+    if ((rowFeature(this.selected) ? this.selected : null) !== this.litFeature) this.drawPicked();
     // A redraw while the keyboard is in the tree leaves it on the same row.
     if (at) box.querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(at)}"]`)?.focus();
     this.syncMateValue();
@@ -6053,14 +6101,195 @@ export class AsmController {
       return shown;
     };
     walk(box);
-    if (!any) box.insertAdjacentHTML("beforeend", `<p class="pm-help muted pad" role="status">${esc(t("No component or mate matches “{q}”.", { q: text.trim() }))}</p>`);
+    if (!any) box.insertAdjacentHTML("beforeend", `<p class="pm-help muted pad" role="status">${esc(t("Nothing in the tree matches “{q}”.", { q: text.trim() }))}</p>`);
   }
 
-  /** Components whose own planes are listed under them (view only). */
-  private openPlanes = new Set<string>();
+  /** Components whose features and planes are listed under them, and features or folders whose own rows are folded (view only). */
+  private openComps = new Set<string>();
+  private folded = new Set<string>();
+
+  /** The rows of a part's features under its component, as in the part's own tree: a used sketch under its feature, folders. */
+  private featureRows(c: Component, d: PartDoc, row: TreeRow, all: boolean): string {
+    const fails = new Map((this.statuses.find(s => s.id === c.id)?.fails ?? []).map(s => [s.id, s]));
+    const twist = (id: string) => { const open = all || !this.folded.has(id), l = open ? t("Collapse") : t("Expand"); return { open, html: `<button class="ft-twist icon" tabindex="-1" data-a="twist" aria-expanded="${open}" title="${esc(l)}" aria-label="${esc(l)}">${chev(open ? "down" : "right")}</button>` }; };
+    const one = (f: Feature, rolled: boolean, sketches: Feature[]): string => {
+      const s = f.suppressed || rolled ? undefined : fails.get(f.id), why = s ? statusText(s) : "";
+      const err = s ? `<span class="ft-err" title="${esc(why)}" role="img" aria-label="${esc(t("Error"))}: ${esc(why)}">⚠</span>` : "";
+      // A reference plane keeps its plane row, so mates, sections and offsets take it here too.
+      const plane = f.type === "plane" && !f.suppressed && !rolled, id = plane ? `cp:${c.id}|@pl:${f.id}` : featRow(c.id, f.id), tw = sketches.length ? twist(id) : null;
+      return row(id, featureGlyph(f), featureLabel(f.name), `${plane ? " ft-plane ft-cplane" : ""} ft-feat${f.suppressed ? " sup" : ""}${rolled ? " rolled" : ""}${s ? " bad" : ""}`, err, tw?.html ?? "")
+        + (tw?.open ? `<div class="ft-group" role="group">${sketches.map(k => one(k, rolled, [])).join("")}</div>` : "");
+    };
+    const list = (rows: PartRow[]): string => rows.map(x => {
+      if ("feature" in x) return one(x.feature, x.rolled, x.sketches);
+      const id = `cg:${c.id}|${x.folder.id}`, tw = twist(id);
+      return row(id, icon("folder"), x.folder.name, " ft-pfolder", "", tw.html) + (tw.open ? `<div class="ft-group" role="group">${list(x.rows)}</div>` : "");
+    }).join("");
+    const note = !d.features.length ? [t("No features yet"), t("Open the part to add its first sketch.")]
+      : onlyImported(d) ? [t("No features to edit"), t("This part was read from a file, which keeps its shape but not the steps that made it. Open the part to add features, or to find its holes and fillets with Recognize features.")] : null;
+    return list(partRows(d)) + (note ? `<div class="ft-row ft-empty muted" role="treeitem" aria-selected="false" title="${esc(note[1])}">${esc(note[0])}</div>` : "");
+  }
+
+  /** What unfolds under a component: its planes and origin, then its features, or a sub-assembly's planes. */
+  private innerRows(c: Component, e: AsmDoc["parts"][string], row: TreeRow, all: boolean): string {
+    return componentPlanes(this.doc!, { ...c, part: c.part.replace(/~m\d$/, "") }).filter(p => p.std || e.asm).map(p => row(`cp:${c.id}|${p.face}`, icon(p.face === "@o:O" ? "origin" : p.face === "@o:XY" ? "planeXY" : p.face === "@o:ZX" ? "planeXZ" : p.face === "@o:YZ" ? "planeYZ" : "plane"), p.std ? t(p.label) : p.label, " ft-plane ft-cplane")).join("")
+      + (e.asm ? "" : this.featureRows(c, e.doc, row, all));
+  }
+
+  /** The components of a sub-assembly, however deep, each with its features. */
+  private childRows(id: string, asm: AsmDoc, row: TreeRow, q: string): string {
+    return asm.components.map(k => {
+      const kid = `${id}/${k.id}`, got = this.entryOf(kid);
+      if (!got) return "";
+      const { html, open } = this.twistFor(kid, got.e, q), sub = got.e.asm;
+      return row(kid, icon(sub ? "subasm" : "part"), k.name, ` ft-inst${got.c.hidden || got.c.suppressed ? " sup" : ""}`, this.failMark(kid, got.e), html)
+        + (open ? `<div class="ft-group" role="group">${sub ? this.childRows(kid, sub, row, q) : this.innerRows(got.c, got.e, row, !!q)}</div>` : "");
+    }).join("");
+  }
+
+  /** The ▸ of a component. A filter that finds one of its features unfolds it. */
+  private twistFor(id: string, e: AsmDoc["parts"][string], q: string): { html: string; open: boolean } {
+    const has = (x: AsmDoc["parts"][string]): boolean => x.asm ? x.asm.components.some(k => k.name.toLowerCase().includes(q) || has(x.asm!.parts[k.part])) : x.doc.features.some(f => featureLabel(f.name).toLowerCase().includes(q));
+    const open = this.openComps.has(id) || (!!q && !!e && has(e)), nested = !!e.asm && id.includes("/");
+    const l = e.asm ? (nested ? (open ? t("Hide its components") : t("Show its components")) : open ? t("Hide its planes") : t("Show its planes")) : open ? t("Hide its features") : t("Show its features");
+    return { open, html: `<button class="ft-twist icon" tabindex="-1" data-a="twist" aria-expanded="${open}" title="${esc(l)}" aria-label="${esc(l)}">${chev(open ? "down" : "right")}</button>` };
+  }
+
+  /** ⚠ on a component whose part has a feature that failed, seen while its rows are folded too. */
+  private failMark(id: string, e: AsmDoc["parts"][string]): string {
+    const s = this.statuses.find(x => x.id === id);
+    if (!s || e.asm || (s.ok && !s.fails?.length)) return "";
+    const why = s.fails?.length ? s.fails.map(x => `${featureLabel(e.doc.features.find(f => f.id === x.id)?.name ?? "")}: ${statusText(x)}`).join("\n") : t(s.message ?? "Error");
+    return `<span class="ft-err" title="${esc(why)}" role="img" aria-label="${esc(t("Error"))}: ${esc(why)}">⚠</span>`;
+  }
+
+  // ---------- Features of a component's part (FR-ASM-007) ----------
+
+  private featureOf(comp: string, feature: string) {
+    const got = this.entryOf(comp), f = got?.e.asm ? undefined : got?.e.doc.features.find(x => x.id === feature);
+    return got && f ? { ...got, f, d: got.e.doc } : null;
+  }
+
+  /** Changes a component's part from the assembly's tree: one undo step here, every copy of the part follows. */
+  private changePart(comp: string, fn: (d: PartDoc) => void) {
+    const key = this.entryOf(comp)?.c.part;
+    if (key) this.change(a => { const e = entryAt(a, key); if (e && !e.asm) { fn(e.doc); tidyPart(e.doc); } });
+  }
+
+  /** Edit feature / Edit sketch: opens the part in its place in the assembly with that panel or sketch open. ✓ or ✕ comes back here. */
+  editFeatureOf(comp: string, feature: string) {
+    const got = this.featureOf(comp, feature);
+    if (!got) return;
+    const { f, d } = got, rt = routeOf(d), top = this.comp(comp);
+    hideCtxBar();
+    if (top && rt?.f.id === f.id) { if (rt.f.kind === "cable") this.editCable(top.id); else this.editRoute(top.id); return; }
+    if (frozenFeature(d, f.id)) { toast(t("This feature is above the freeze bar. Move the bar above it to change it."), true); return; }
+    this.selected = f.type === "plane" && !f.suppressed ? `cp:${comp}|@pl:${f.id}` : featRow(comp, f.id);
+    this.editPart(comp, !!top, { feature: f.id, sketch: f.type === "sketch" });
+  }
+
+  private suppressFeatureOf(comp: string, feature: string) {
+    const got = this.featureOf(comp, feature);
+    if (!got) return;
+    if (frozenFeature(got.d, feature)) { toast(t("This feature is above the freeze bar. Move the bar above it to change it."), true); return; }
+    const on = !got.f.suppressed;
+    let along: string[] = [];
+    this.selected = featRow(comp, feature);
+    this.changePart(comp, d => { along = suppressFeature(d, feature, on); });
+    if (along.length) toast(t(on ? "Also suppressed: {list}." : "Also unsuppressed: {list}.", { list: along.map(featureLabel).join(", ") }));
+  }
+
+  private async deleteFeatureOf(comp: string, feature: string) {
+    const got = this.featureOf(comp, feature);
+    if (!got) return;
+    if (frozenFeature(got.d, feature)) { toast(t("This feature is above the freeze bar. Move the bar above it to change it."), true); return; }
+    const name = featureLabel(got.f.name), deps = dependants(got.d, feature);
+    if (deps.length && !(await confirmModal(t("{name} is used by {list}. Delete them too?", { name, list: deps.map(x => featureLabel(x.name)).join(", ") }), t("Delete"), t("Delete feature")))) return;
+    this.selected = comp;
+    this.changePart(comp, d => dropFeature(d, feature));
+    const at = this.rev;
+    this.focusRow();
+    toast(t("{name} deleted from {part}", { name, part: got.c.name.replace(/<\d+>$/, "") }), "info", { label: t("Undo"), run: () => { if (this.rev === at) this.undo(); } });
+  }
+
+  /** A feature's commands: the first ones stand on the toolbar beside its row, all of them in the right-click menu. */
+  private featureItems(comp: string, feature: string, bar = false): PopupItem[] {
+    const got = this.featureOf(comp, feature);
+    if (!got) return [];
+    const { f, d } = got, sks = f.type === "sketch" ? [] : flatRows(d).find(x => x.feature.id === feature)?.sketches ?? [];
+    const word = (k: Feature) => (f.type === "hole" ? t("Edit position sketch") : sks.length > 1 ? `${t("Edit sketch")}: ${featureLabel(k.name)}` : t("Edit sketch"));
+    return [
+      [f.type === "sketch" ? t("Edit sketch") : f.type === "plane" ? t("Edit plane") : t("Edit feature"), () => this.editFeatureOf(comp, feature)],
+      ...sks.map(k => [word(k), () => this.editFeatureOf(comp, k.id)] as PopupItem),
+      [f.suppressed ? t("Unsuppress") : t("Suppress"), () => this.suppressFeatureOf(comp, feature)],
+      ...(bar ? [] : [[t("Rename"), () => this.renameState(this.selected!)], [t("Delete"), () => void this.deleteFeatureOf(comp, feature)]] as PopupItem[]),
+    ];
+  }
+
+  /** On a face of a component: the feature that made it, and the sketch behind that, open from the view too. */
+  private faceFeatureItems(hit: { idx: number; face: number }, comp: string): [string, () => void][] {
+    const got = this.featureOf(comp, this.faceNames[hit.idx]?.[hit.face]?.split(":")[0] ?? "");
+    if (!got) return [];
+    const rows = flatRows(got.d), sk = rows.find(x => x.feature.id === got.f.id)?.sketches ?? [];
+    return [[`${t("Edit feature")}: ${featureLabel(got.f.name)}`, () => { this.showFeature(comp, got.f.id); this.editFeatureOf(comp, got.f.id); }],
+      ...(sk.length === 1 ? [[`${got.f.type === "hole" ? t("Edit position sketch") : t("Edit sketch")}: ${featureLabel(sk[0].name)}`, () => { this.showFeature(comp, sk[0].id); this.editFeatureOf(comp, sk[0].id); }] as [string, () => void]] : [])];
+  }
+
+  /** Selects a feature's row and unfolds everything above it. */
+  private showFeature(comp: string, feature: string) {
+    const got = this.featureOf(comp, feature);
+    if (!got) return;
+    const steps = comp.split("/");
+    steps.forEach((_, k) => { if (k) this.openComps.add(steps.slice(0, k + 1).join("/")); });
+    this.openComps.add(comp);
+    const user = flatRows(got.d).find(x => x.sketches.some(k => k.id === feature)), top = user?.feature.id ?? feature;
+    if (user) this.folded.delete(featRow(comp, top));
+    for (const g of got.d.folders ?? []) if (g.ids.includes(top)) this.folded.delete(`cg:${comp}|${g.id}`);
+    this.clearPicked();
+    this.selected = got.f.type === "plane" && !got.f.suppressed ? `cp:${comp}|@pl:${feature}` : featRow(comp, feature);
+    this.renderTree();
+    this.renderBar();
+    $("#asm-tree").querySelector(`.ft-row[data-id="${CSS.escape(this.selected)}"]`)?.scrollIntoView({ block: "nearest" });
+  }
+
+  /** The keyboard goes to the selected row, as after an edit that was started from it. */
+  focusRow() {
+    if (!this.doc || !this.selected) return;
+    const r = $("#asm-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(this.selected)}"]`);
+    r?.scrollIntoView({ block: "nearest" });
+    r?.focus({ preventScroll: true });
+  }
+
+  /** The feature whose faces are lit in the view, by its row. */
+  private litFeature: string | null = null;
+  /** The faces a selected feature made (a used sketch: those of its feature), over the parts as they stand. */
+  private drawFeatureLight(g: THREE.Group) {
+    const v = this.host.viewer, rf = this.picked.length > 1 ? null : rowFeature(this.selected), got = rf && this.featureOf(rf.comp, rf.feature);
+    this.litFeature = got ? this.selected : null;
+    if (!rf || !got) return;
+    const rows = flatRows(got.d);
+    const id = rows.find(x => x.sketches.some(k => k.id === rf.feature))?.feature.id ?? rf.feature;
+    this.shownIds.forEach((sid, i) => {
+      const p = v.parts[i];
+      if (sid !== rf.comp || !p || !p.group.visible) return;
+      const idx: number[] = [], I = p.data.index;
+      p.data.faces.forEach((f, j) => { if (this.faceNames[i]?.[j]?.split(":")[0] === id) for (let k = f.triStart * 3; k < (f.triStart + f.triCount) * 3; k++) idx.push(I[k]); });
+      if (!idx.length) return;
+      p.mesh.updateMatrixWorld(true);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(p.data.positions, 3));
+      geo.setIndex(idx);
+      const m = new THREE.Mesh(geo, this.selMat);
+      m.matrixAutoUpdate = false;
+      m.matrix.copy(p.mesh.matrixWorld);
+      m.renderOrder = 2201;
+      m.userData.feature = id;
+      g.add(m);
+    });
+  }
 
   private renderTree0() {
-    const box = $("#asm-tree"), search = $<HTMLInputElement>("#asm-search");
+    const box = $("#asm-tree"), search = $<HTMLInputElement>("#asm-search"), q = search.value.trim().toLowerCase();
     search.hidden = !this.doc?.components.length;
     if (!this.doc) { box.innerHTML = ""; search.value = ""; return; }
     const st = new Map(this.statuses.map(s => [s.id, s]));
@@ -6087,10 +6316,9 @@ export class AsmController {
       // A CAD app marks: (f) fixed, (-) under defined, (+) over defined, none when fully defined.
       const sv = this.solved, over = !!sv && (doc.mates ?? []).some(m => (sv.bad.includes(m.id) || sv.missing.includes(m.id)) && (m.a.comp === c.id || m.b.comp === c.id));
       const mark = c.fixed ? "(f) " : over ? "(+) " : sv && sv.dof[c.id] === 0 ? "" : "(-) ";
-      const err = s && !s.ok ? `<span class="ft-err" title="${esc(s.message ?? "")}" role="img" aria-label="${esc(t("Error"))}: ${esc(s.message ?? "")}">⚠</span>` : "";
+      const err = s ? this.failMark(c.id, doc.parts[c.part]) : "";
       const tools = `<span class="ft-tools"><button class="icon${c.hidden ? " off" : ""}" tabindex="-1" data-a="hide" title="${esc(c.hidden ? t("Show component") : t("Hide component"))}" aria-label="${esc(c.hidden ? t("Show component") : t("Hide component"))}">${icon(c.hidden ? "hide" : "show", 16)}</button><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`;
-      const sub = !!doc.parts[c.part]?.asm, open = this.openPlanes.has(c.id), tw = open ? t("Hide its planes") : t("Show its planes");
-      const twist = `<button class="ft-twist icon" tabindex="-1" data-a="twist" aria-expanded="${open}" title="${esc(tw)}" aria-label="${esc(tw)}">${chev(open ? "down" : "right")}</button>`;
+      const sub = !!doc.parts[c.part]?.asm, { html: twist, open } = this.twistFor(c.id, doc.parts[c.part], q);
       const lk = doc.parts[c.part]?.link, gone = this.missingLinks.has(c.part), why = this.refWhy.get(c.part);
       const ltxt = lk ? (!gone ? t("Linked to {file}", { file: lk.path })
         : why === "foreign" ? t("{file} now holds another part. The last loaded copy is shown.", { file: lk.path })
@@ -6106,11 +6334,8 @@ export class AsmController {
       const xt = !xm ? "" : xm.kind === "out" ? t("External references out of context") : xm.kind === "locked" ? t("External references (locked) to {names}", { names: xm.names.join(", ") }) : t("External references to {names}", { names: xm.names.join(", ") });
       const ext = xm ? `<span class="ft-ext" title="${esc(xt)}" role="img" aria-label="${esc(xt)}" translate="no">${xm.kind === "out" ? "->?" : xm.kind === "locked" ? "->*" : "->"}</span>` : "";
       html += row(c.id, icon(sub ? "subasm" : "part"), mark + c.name + pcfg, `${c.hidden || c.suppressed ? " sup" : ""}${this.light ? " ft-light" : ""} ft-comp${sub ? " ft-sub" : ""}${sub && c.flexible ? " ft-flexible" : ""}`, ext + link + flex + rlost + err + tools, twist);
-      if (open) html += `<div class="ft-group" role="group">${componentPlanes(doc, c).map(p => row(`cp:${c.id}|${p.face}`, icon(p.face === "@o:O" ? "origin" : p.face === "@o:XY" ? "planeXY" : p.face === "@o:ZX" ? "planeXZ" : p.face === "@o:YZ" ? "planeYZ" : "plane"), p.std ? t(p.label) : p.label, " ft-plane ft-cplane")).join("")}</div>`;
-      if (sub) {
-        const kids = (this.expanded?.doc.components ?? []).filter(k => k.id.startsWith(`${c.id}/`) && !k.id.slice(c.id.length + 1).includes("/"));
-        if (kids.length) html += `<div class="ft-group" role="group">${kids.map(k => row(k.id, icon("part"), k.name, " ft-inst")).join("")}</div>`;
-      }
+      const inner = (open ? this.innerRows(c, doc.parts[c.part], row, !!q) : "") + (sub ? this.childRows(c.id, doc.parts[c.part].asm!, row, q) : "");
+      if (inner) html += `<div class="ft-group" role="group">${inner}</div>`;
     }
     if (this.viewMates && !doc.components.some(c => c.id === this.viewMates)) this.viewMates = null;
     if (doc.mates?.length) {
@@ -6137,7 +6362,10 @@ export class AsmController {
         const tools = `<span class="ft-tools"><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`;
         html += row(p.id, icon(p.kind === "circular" ? "cpattern" : p.kind === "mirror" ? "mirror" : "lpattern"), p.name, `${p.suppressed ? " sup" : ""} ft-pattern`, err + tools);
         const inst = [...(this.expanded?.instances ?? [])].filter(([, v]) => v.pattern === p.id).map(([id]) => this.anyComp(id)).filter((c): c is Component => !!c);
-        if (inst.length) html += `<div class="ft-group" role="group">${inst.map(c => row(c.id, icon("part"), c.name, " ft-inst")).join("")}</div>`;
+        if (inst.length) html += `<div class="ft-group" role="group">${inst.map(c => {
+          const got = this.entryOf(c.id), part = got && !got.e.asm ? got : null, tw = part && this.twistFor(c.id, part.e, "");
+          return row(c.id, icon(got?.e.asm ? "subasm" : "part"), c.name, " ft-inst", "", tw?.html ?? "") + (tw?.open ? `<div class="ft-group" role="group">${this.innerRows(c, part!.e, row, false)}</div>` : "");
+        }).join("")}</div>`;
       }
     }
     if (doc.features?.length) {
@@ -6172,7 +6400,16 @@ export class AsmController {
       r.addEventListener("click", e => {
         const a = (e.target as HTMLElement).closest<HTMLElement>("[data-a]")?.dataset.a;
         if (a === "vmclear") { this.showMatesOf(null); return; }
-        if (a === "twist") { if (!this.openPlanes.delete(id)) this.openPlanes.add(id); this.renderTree(); return; }
+        if (a === "twist") { const set = /^c[fgp]:/.test(id) ? this.folded : this.openComps; if (!set.delete(id)) set.add(id); this.renderTree(); return; }
+        if (id.startsWith("cg:")) { this.selected = id; this.renderTree(); return; }
+        const rf = id.startsWith("cf:") ? rowFeature(id) : null;
+        if (rf) {
+          if (this.picking) return;
+          this.boxed = false; this.clearPicked();
+          this.selected = id; this.renderTree(); this.renderBar();
+          if (e.detail < 2) this.showFeatureBar(id);
+          return;
+        }
         const ref = this.doc && rowRef(this.doc, id);
         if (ref) {
           if (a === "peye") this.togglePlane(id);
@@ -6193,7 +6430,7 @@ export class AsmController {
         if (pt && a === "del") { this.deletePattern(id); return; }
         if (xv && a === "del") { this.deleteExplode(id); return; }
         if (xv && a === "xp") { this.toggleExplode(id); return; }
-        if (pt || xv || this.anyComp(id)) { this.selected = id; this.renderTree(); this.renderBar(); if (!c) { if (!pt && !xv) this.showRowBar(id); return; } }
+        if (pt || xv || this.anyComp(id) || this.entryOf(id)) { this.selected = id; this.renderTree(); this.renderBar(); if (!c) { if (!pt && !xv) this.showRowBar(id); return; } }
         if (mt && a === "del") { void this.deleteMate(id); return; }
         if (mt) { this.selected = id; this.renderTree(); this.renderBar(); return; }
         if (c && a === "hide") { this.setHidden(id, !c.hidden); return; }
@@ -6207,6 +6444,8 @@ export class AsmController {
         const c = this.comp(id), mt = this.doc?.mates?.find(x => x.id === id), pt = this.doc?.patterns?.find(x => x.id === id), xv = this.doc?.explodes?.find(x => x.id === id);
         const af = this.doc?.features?.find(x => x.id === id);
         if (af) { this.startFeature(af); return; }
+        const rf = rowFeature(id);
+        if (rf) { if (!this.picking) this.editFeatureOf(rf.comp, rf.feature); return; }
         const pl = this.doc?.planes?.find(x => x.id === id);
         if (pl && !this.picking) { hideCtxBar(); this.startPlane(pl); return; }
         if (mt) this.startMate(mt); else if (pt) this.startPattern(pt); else if (xv) this.toggleExplode(id); else if (c && !c.fixed) this.moveComponent(id);
@@ -6214,6 +6453,8 @@ export class AsmController {
       r.addEventListener("contextmenu", e => {
         e.preventDefault();
         const c = this.comp(id), mt = this.doc?.mates?.find(x => x.id === id);
+        const rf = id.startsWith("cf:") ? rowFeature(id) : null;
+        if (rf) { if (!this.picking) { this.clearPicked(); this.selected = id; this.renderTree(); this.renderBar(); hideCtxBar(); this.popup(this.featureItems(rf.comp, rf.feature), e.clientX, e.clientY); } return; }
         const items = this.doc && rowRef(this.doc, id) ? this.planeItems(id) : [];
         if (items.length) { if (!this.picking) { this.selectPlane(id); hideCtxBar(); } this.popup(items, e.clientX, e.clientY); return; }
         if (c && this.picked.length > 1 && this.picked.includes(id)) { this.multiMenu(this.selection(), e.clientX, e.clientY); return; }
@@ -6311,6 +6552,14 @@ export class AsmController {
       ...(e?.link ? [] : [[t("Link to file…"), () => this.linkComponent(c.id)] as PopupItem]),
       ...(e?.link ? [[t("Update links…"), () => this.updateLinks()] as PopupItem] : []),
     ];
+  }
+
+  /** The context toolbar of a feature's row: Edit feature first. */
+  private showFeatureBar(id: string) {
+    const rf = rowFeature(id), row = $("#asm-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`), box = $("#asm-tree").parentElement;
+    if (!rf || !row || !box || this.moving) return;
+    const r = row.getBoundingClientRect();
+    showCtxBar(this.featureItems(rf.comp, rf.feature, true).map(([label, run]) => ({ label, run })), { x: box.getBoundingClientRect().right, y: r.top + r.height / 2 }, true);
   }
 
   /** The context toolbar beside a tree row: at the tree's edge, so it covers no other row. */

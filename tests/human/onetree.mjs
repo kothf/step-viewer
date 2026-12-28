@@ -30,7 +30,7 @@ check("OT-3", shown.length >= 1 && shown.every(n => n.toLowerCase().includes(nam
 await pg.keyboard.type("zzzq");
 await pg.waitForTimeout(300);
 const none = await pg.evaluate(() => [...document.querySelectorAll("#asm-tree p[role=status]")].map(p => p.textContent));
-check("OT-4", none.length === 1 && /No component or mate matches/.test(none[0]), "a filter that matches nothing says so in the tree", none, await snap(pg, "no-match"));
+check("OT-4", none.length === 1 && /Nothing in the tree matches/.test(none[0]), "a filter that matches nothing says so in the tree", none, await snap(pg, "no-match"));
 await pg.keyboard.press("Escape");
 await pg.fill("#asm-search", "");
 await pg.waitForTimeout(300);

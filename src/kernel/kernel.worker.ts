@@ -11,8 +11,8 @@ import { memoOf } from "./memo";
 import { sldToStep } from "./sldFiles";
 import { XtReader } from "../sld/xtReader";
 import { Modeller, type ModelMesh, type Named } from "./model";
-import { Assembler, planesOf } from "./assembly";
-import type { Frame } from "../model/types";
+import { Assembler, failed, planesOf } from "./assembly";
+import type { FeatureStatus, Frame } from "../model/types";
 import { shapeBin } from "./drawing";
 import type { AsmDoc } from "../asm/types";
 import { faceLooks, hasLooks, lookColors, paintLooks } from "../model/looks";
@@ -33,7 +33,7 @@ import xtWasm from "../sld/xt.wasm?url";
 /** A part another worker evaluated for a parallel assembly build: BREP + face order + analysed mesh, or why it has no body. */
 /** A reply's `planes` entry, left out when a part has no reference planes. */
 const withPlanes = (planes: Record<string, Frame> | undefined) => (planes ? { planes } : {});
-export interface Prebuilt { brep?: string; order?: number[]; names?: string[]; data?: PartData; oldEdges?: CtxEdgeSeen[]; planes?: Record<string, Frame>; error?: string }
+export interface Prebuilt { brep?: string; order?: number[]; names?: string[]; data?: PartData; oldEdges?: CtxEdgeSeen[]; planes?: Record<string, Frame>; error?: string; fails?: FeatureStatus[] }
 
 export type KernelRequest =
   | { id: number; type: "init"; base: string; module: WebAssembly.Module }
@@ -250,11 +250,12 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
       let out: Prebuilt;
       try {
         const res = m.evaluate(r.doc);
-        const bad = res.statuses.find(x => !x.ok && x.code !== "suppressed");
+        const fails = failed(res.statuses), bad = fails[0];
         const t = res.body && m.toTransport(res.body);
         if (!res.body) out = { error: bad?.message ?? "The part has no body." };
         else if (!t) throw new Error("The part body could not be sent.");
         else out = { ...t, names: res.body.names, data: analysePart(res.body, m.mesh(res.body, r.doc.name, [0.72, 0.74, 0.78], r.quality), r.doc.name), ...(res.oldEdges.length ? { oldEdges: res.oldEdges } : {}), ...withPlanes(planesOf(r.doc, res.frames)) };
+        if (fails.length) out.fails = fails;
       } catch (err) {
         out = { error: errorText(kernel?.module, err) };
       }
@@ -271,7 +272,7 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
         const t = assembler.transport(r.key);
         const data = shared.get(p.src)?.data;
         const oldEdges = assembler.oldEdges(r.key);
-        if (t && data) pre = { ...t, names: p.body.names, data, ...(oldEdges ? { oldEdges } : {}), ...withPlanes(assembler.planes(r.key)) };
+        if (t && data) pre = { ...t, names: p.body.names, data, ...(oldEdges ? { oldEdges } : {}), ...withPlanes(assembler.planes(r.key)), ...(assembler.fails(r.key)?.length ? { fails: assembler.fails(r.key) } : {}) };
       }
       post({ id: r.id, ok: true, pre });
     } else if (r.type === "asm") {
