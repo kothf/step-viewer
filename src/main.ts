@@ -245,7 +245,7 @@ const modeller = new ModelController({
     return askParams(got.plugin.name, got.cmd, f.params);
   },
   viewer,
-  saved: (name, bytes) => { void recentAdd([{ name, data: bytes }]); recentPicture(300); },
+  saved: (name, bytes) => { shownAs(name); void recentAdd([{ name, data: bytes }]); recentPicture(300); },
   openAsmIn: async (name, bytes, folder, docId) => {
     await rememberAsmFolder(docId, folder);
     const file = new File([bytes as BlobPart], name);
@@ -332,7 +332,7 @@ const modeller = new ModelController({
 const asm = new AsmController({
   viewer,
   openNames: () => (docs?.tabs ?? []).map(x => x.label.replace(/\s*•$/, "").replace(/\.[^.]+$/, "")),
-  saved: (name, bytes) => { void recentAdd([{ name, data: bytes }]); recentPicture(300); },
+  saved: (name, bytes) => { shownAs(name); void recentAdd([{ name, data: bytes }]); recentPicture(300); },
   partFiles: (files, subs) => { linked.savedWith(subs); tiePartTabs(files); },
   vp: vpEl,
   show: (parts, tree, first) => { autoColors(parts, asm.autoParts(), toneBook(asm.doc?.id ?? "")); showModelled(parts, tree, tree.name, first); },
@@ -666,7 +666,7 @@ const drawing = new DrawingWorkspace({
       return { name: modeller.partName.replace(/\s*•$/, "") || live.name, part: JSON.parse(JSON.stringify(live)), info: { title: live.props.title || live.name, number: live.props.partNumber, revision: live.props.revision, author: live.props.author, material: m?.name, density: m?.density } };
     }
     // An open assembly (FR-DRW-030): its document and the expanded one the kernel builds.
-    if (asm.active && asm.doc) return { name: asm.doc.name, asm: { doc: JSON.parse(JSON.stringify(asm.doc)), flat: JSON.parse(JSON.stringify(asm.expanded?.doc ?? flattenSubs(asm.doc))) }, info: { title: asm.doc.name } };
+    if (asm.active && asm.doc) return { name: asm.fileStem(), asm: { doc: JSON.parse(JSON.stringify(asm.doc)), flat: JSON.parse(JSON.stringify(asm.expanded?.doc ?? flattenSubs(asm.doc))) }, info: { title: asm.fileStem() } };
     if (!viewer.parts.length || isPcbMode()) return null;
     if (kernelOff) { toast(t("Drawings need the geometry kernel, which is turned off (?nokernel)."), true); return null; }
     if (kernelJob && kernel.status === "loading") { toast(t("Loading the geometry kernel…")); await kernelJob; }
@@ -842,7 +842,7 @@ async function drawingsOf(keys: ModelKey[], o?: PackNames): Promise<{ id: string
 function liveModelKey(): { key: ModelKey; name: string } | null {
   if (drawing.open) return null;
   if (modeller.active && modeller.store) return { key: { part: modeller.store.doc.id }, name: plainLabel(modeller.partName) || modeller.store.doc.name };
-  if (asm.active && asm.doc) return { key: { asm: asm.doc.id }, name: asm.doc.name };
+  if (asm.active && asm.doc) return { key: { asm: asm.doc.id }, name: asm.fileStem() };
   if (viewer.parts.length && !isPcbMode() && state.fileName) return { key: { file: state.fileName }, name: state.fileName };
   return null;
 }
@@ -1972,6 +1972,18 @@ function warmDrawing() {
 /** Which tone each part of a document has, kept while the app runs so a part keeps its tone when others come and go. */
 const toneBooks = new Map<string, ToneBook>();
 function toneBook(id: string) { let b = toneBooks.get(id); if (!b) toneBooks.set(id, b = new ToneBook()); return b; }
+
+/** The part or assembly on screen was saved under `file`: the view, Properties, exports and the window title take that name at once. */
+function shownAs(file: string) {
+  const name = file.replace(/\.[^.]+$/, ""), was = state.fileName;
+  if (!name || name === was) return;
+  state.fileName = name;
+  document.title = `${name} · MöbiusCAD`;
+  if (modeller.active) for (const p of viewer.parts) if (p.data.name === was) p.data.name = name;
+  if (viewer.tree) viewer.tree.name = name;
+  buildTree();
+  renderProps();
+}
 
 /** A modelled part's body after a rebuild: the first time like a newly opened file, later keeping the view and tools. */
 function showPartModel(data: PartData | null, name: string, first: boolean) {
@@ -5089,7 +5101,7 @@ const aiHost: import("./ai/panel").AiHost = {
   settings: () => openSettings("assistant"),
   busy(on) { aiBusy = on; syncAiBtn(); },
   pick: () => (modeller.active ? modeller.aiSelection() : NO_PICK),
-  partName: () => (modeller.active ? modeller.store?.doc.name ?? "" : ""),
+  partName: () => (modeller.active ? modeller.fileStem() : ""),
   async picture() {
     if (!viewer.parts.length) return null;
     const c = snapshot(viewer, annotations, { scale: 1, transparent: false, background: bgColor() });

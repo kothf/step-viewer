@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1061.0] - 2026-12-28
+
+### Fixed
+
+- An assembly is called after its file. Its tree said "Assembly1" while its tab said "FAN_Assy.mcadasm"; now the tree, the tab, the window title, exported files and drawings of it use the file's name, also for assemblies saved before.
+- A part file renamed outside the app shows its new name in the tree too, and files exported right after the first save get the new name instead of "Part1".
+- A drawing's PDF, DXF, DWG and picture files are named after the drawing's file.
+
+### Changed
+
+- Part properties: the name of a saved part comes from its file. Save as gives it another one.
+
 ## [1.1060.0] - 2026-12-28
 
 ### Added
@@ -7882,7 +7894,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1060.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1061.0...HEAD
+[1.1061.0]: https://github.com/kothf/step-viewer/compare/v1.1060.0...v1.1061.0
 [1.1060.0]: https://github.com/kothf/step-viewer/compare/v1.1059.0...v1.1060.0
 [1.1059.0]: https://github.com/kothf/step-viewer/compare/v1.1058.0...v1.1059.0
 [1.1058.0]: https://github.com/kothf/step-viewer/compare/v1.1057.0...v1.1058.0
