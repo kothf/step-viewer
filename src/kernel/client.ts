@@ -9,6 +9,7 @@ import { nativePatch, type NativeExact } from "./nativeExact";
 import { nativeExact } from "../nativeImport";
 import type { SwReport } from "./sldFiles";
 import { takeWorker } from "./spare";
+import { occtUrl } from "../occtUrl";
 import { cacheGet, cacheKey, cachePut } from "../buildCache";
 
 export type KernelStatus = "off" | "loading" | "ready" | "partial" | "error";
@@ -17,7 +18,7 @@ let wasm: Promise<WebAssembly.Module> | null = null;
 /** Compiles the full OpenCASCADE WASM once per page; workers get the module. */
 export function compile(base: string) {
   wasm ??= (async () => {
-    const url = `${base}opencascade.full.wasm?v=${__APP_VERSION__}`;
+    const url = occtUrl(base, "opencascade.full.wasm");
     try { return await WebAssembly.compileStreaming(fetch(url)); }
     catch { return WebAssembly.compile(await (await fetch(url)).arrayBuffer()); }
   })();

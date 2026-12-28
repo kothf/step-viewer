@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import credits from "./scripts/credits-plugin.mjs";
@@ -37,10 +37,18 @@ const iconUrls: Plugin = {
   },
 };
 
+// The files in occt/ keep their names from release to release; "?v=<hash of the content>" is their address for the
+// page and for the service worker alike (src/occtUrl.ts), so an unchanged kernel is not downloaded again.
+const occtMarks = () => {
+  const dir = new URL("./public/occt/", import.meta.url);
+  if (!existsSync(dir)) return {};
+  return Object.fromEntries(readdirSync(dir).filter(f => /\.(js|wasm)$/.test(f)).map(f => [f, createHash("sha256").update(readFileSync(new URL(f, dir))).digest("hex").slice(0, 8)]));
+};
+
 // Relative base so the build works from any sub-path (e.g. aerocat.tech/tools/step-viewer/).
 export default defineConfig({
   base: "./",
-  define: { __APP_VERSION__: JSON.stringify(version), __BUILD_IDS__: JSON.stringify(buildIds()) },
+  define: { __APP_VERSION__: JSON.stringify(version), __BUILD_IDS__: JSON.stringify(buildIds()), __OCCT_MARKS__: JSON.stringify(occtMarks()) },
   worker: { format: "es" },
   // credits.json + THIRD-PARTY-LICENSES.txt for the About page; occt-import-js is loaded from occt/ at runtime
   plugins: [icons, iconUrls, sw({ version }), credits({

@@ -14,6 +14,7 @@ import { modelItems, type CutInfo, type WeldInfo } from "./items";
 import { cutList, type WeldHost } from "../weldments/kernel";
 import { beadSym, cutPropsOf, itemDensity, itemMatText, splitSubs, type CutItem, type WeldBeadFeature } from "../weldments/types";
 import { activate } from "../model/configs";
+import { occtUrl } from "../occtUrl";
 
 export type DrawingRequest =
   | { id: number; type: "init"; base: string; module: WebAssembly.Module; fast?: number; angle?: number }
@@ -276,7 +277,7 @@ self.onmessage = async (e: MessageEvent<DrawingRequest>) => {
   const r = e.data;
   try {
     if (r.type === "init") {
-      const factory = (await import(/* @vite-ignore */ `${r.base}opencascade.full.js?v=${__APP_VERSION__}`)).default;
+      const factory = (await import(/* @vite-ignore */ occtUrl(r.base, "opencascade.full.js"))).default;
       oc = await factory({
         print: () => {}, printErr: () => {},
         instantiateWasm: (imports: WebAssembly.Imports, done: (inst: WebAssembly.Instance) => void) => { WebAssembly.instantiate(r.module, imports).then(done); return {}; },

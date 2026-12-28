@@ -9,6 +9,7 @@ export const RU: Record<string, string> = {
   // ---------- header ----------
   "Toggle side panel (Ctrl+[)": "Показать или скрыть боковую панель (Ctrl+[)",
   "Toggle right panel (Ctrl+])": "Показать или скрыть правую панель (Ctrl+])",
+  "Could not load Russian. Check the connection and try again.": "Не удалось загрузить русский язык. Проверьте соединение и попробуйте ещё раз.",
   "Open file": "Открыть файл",
   "Open": "Открыть",
   "No file open": "Файл не открыт",

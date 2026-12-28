@@ -24,7 +24,7 @@ await build({
   format: "esm",
   outExtension: { ".js": ".mjs" },
   external: ["opencascade.js"],
-  define: { __APP_VERSION__: '"test"', __BUILD_IDS__: '{"all":"test"}' },
+  define: { __APP_VERSION__: '"test"', __BUILD_IDS__: '{"all":"test"}', __OCCT_MARKS__: "{}" },
   logLevel: "warning",
   // Vite's `?url` imports become the file's absolute path, so modules that fetch assets still bundle.
   plugins: [{
