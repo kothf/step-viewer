@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1055.0] - 2026-12-28
+
+### Added
+
+- Sketch: Select chain in the right-click menu now works on every curve with ends, not only on a single line or arc. Splines, elliptical arcs, construction curves and corner points count too, and curves that only touch are joined as well. With several curves selected it takes the chain of each.
+- Sketch: right-click a model edge ▸ Select chain picks the edges round the face, ready for Convert entities. It also works with a drawing tool on and inside Convert entities, Mirror and the sketch patterns.
+
+### Changed
+
+- Sketch: a double-click selects the same chain, so it follows splines and curves that only touch too.
+
 ## [1.1054.0] - 2026-12-28
 
 ### Added
@@ -7791,7 +7802,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1054.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1055.0...HEAD
+[1.1055.0]: https://github.com/kothf/step-viewer/compare/v1.1054.0...v1.1055.0
 [1.1054.0]: https://github.com/kothf/step-viewer/compare/v1.1053.0...v1.1054.0
 [1.1053.0]: https://github.com/kothf/step-viewer/compare/v1.1052.0...v1.1053.0
 [1.1052.0]: https://github.com/kothf/step-viewer/compare/v1.1051.0...v1.1052.0
