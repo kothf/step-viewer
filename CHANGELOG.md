@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- Studies with contact, large deflection, plasticity or 3D printing do not have the smaller cells yet: their results and report say that the peak beside small holes can read up to a third too high.
 - The highest real stress on a plot is labelled Max. A reversed force or pressure says pull in the study.
 - Study panels no longer repeat their own name over the value, and the deformation scale shows its whole number.
 
