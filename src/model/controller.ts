@@ -1631,11 +1631,11 @@ export class ModelController {
   private showPreview(bytes: Uint8Array | null) {
     this.filePreview = bytes;
     if (!bytes || this.shownOnce || !this.store?.doc.features.length) return;
-    const data = decodePreview(bytes, this.doc.name);
+    const data = decodePreview(bytes, this.fileStem());
     if (!data) return;
     this.shownOnce = true;
     this.previewShown = true;
-    this.host.show(data, this.doc.name, true);
+    this.host.show(data, this.fileStem(), true);
     this.host.setDoc(this.docLabel());
     this.drawDecor();
   }
@@ -1715,7 +1715,7 @@ export class ModelController {
       // A new part needs no kernel to show: the origin and the three planes go up at once (the kernel
       // still loads in the background for the first feature).
       this.shownOnce = true;
-      this.host.show(null, doc.name, true);
+      this.host.show(null, this.fileStem(), true);
       this.host.setDoc(this.docLabel());
       this.host.viewer.viewFrom(new THREE.Vector3(1, -1, 0.8), false);
       this.drawDecor();
@@ -1767,6 +1767,8 @@ export class ModelController {
   /** The open part's file name ("" when none is open). */
   get partName() { return this.store ? this.displayName() : ""; }
 
+  /** The part's file name without its extension (its own name before the first save): the tree, the view and downloads call it so. */
+  fileStem() { return this.fileName ? this.fileName.replace(/\.[^.]+$/, "") : this.store?.doc.name || "Part"; }
   private displayName() { return this.fileName || `${this.store?.doc.name ?? ""}${PART_EXT}`; }
 
   // ---------- document changes and rebuilds ----------
@@ -1870,7 +1872,7 @@ export class ModelController {
     if (m.kind === "none" && this.shownRolled && this.fullData && !quiet) {
       // Leaving a sketch of a slow part: show the model as it was, greyed, until the new one comes (exam #16).
       const old = this.fullData;
-      this.staleTimer = window.setTimeout(() => { if (gen === this.rebuildGen && this.store) { this.host.show(old, this.doc.name, false); this.setStale(true); } }, 250);
+      this.staleTimer = window.setTimeout(() => { if (gen === this.rebuildGen && this.store) { this.host.show(old, this.fileStem(), false); this.setStale(true); } }, 250);
     }
     const r = await this.kernel.rebuild(doc, doc.color ?? DEFAULT_COLOR, qualityFactor(getPref("quality")), previewAt, getPref("verify"));
     if (!quiet) this.setBusy(-1);
@@ -1894,7 +1896,7 @@ export class ModelController {
     const first = !this.shownOnce;
     this.shownOnce = true;
     this.previewShown = false;
-    this.host.show(r.data, this.doc.name, first);
+    this.host.show(r.data, this.fileStem(), first);
     this.host.setDoc(this.docLabel());
     if (first && !r.data) this.host.viewer.viewFrom(new THREE.Vector3(1, -1, 0.8), false);
     this.drawDecor();
@@ -4222,7 +4224,7 @@ export class ModelController {
     if (!this.last?.data) { toast(t("There is no body to export yet."), true); return; }
     try {
       const bytes = await this.kernel.step(this.doc.name, this.doc.color ?? DEFAULT_COLOR);
-      downloadBlob(new Blob([bytes as BlobPart], { type: "model/step" }), `${this.doc.name}.step`);
+      downloadBlob(new Blob([bytes as BlobPart], { type: "model/step" }), `${this.fileStem()}.step`);
       toast(t("Saved as STEP"), "success");
     } catch (err) { toast(t("Export failed: {err}", { err: t(String((err as Error)?.message ?? err)) }), true); }
   }
@@ -5331,12 +5333,12 @@ export class ModelController {
       try {
         const { entitiesDwg } = await import("../drawing/dwg");
         const d = flatDrawing(st);
-        downloadBlob(new Blob([entitiesDwg(d.entities, d.min, d.max) as BlobPart], { type: "application/acad" }), `${this.doc.name}-flat.dwg`);
+        downloadBlob(new Blob([entitiesDwg(d.entities, d.min, d.max) as BlobPart], { type: "application/acad" }), `${this.fileStem()}-flat.dwg`);
         toast(t("Flat pattern saved as DWG."));
       } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); }
       return;
     }
-    downloadBlob(new Blob([flatDxf(st, this.doc.name)], { type: "image/vnd.dxf" }), `${this.doc.name}-flat.dxf`);
+    downloadBlob(new Blob([flatDxf(st, this.doc.name)], { type: "image/vnd.dxf" }), `${this.fileStem()}-flat.dxf`);
     toast(t("Flat pattern saved as DXF."));
   }
 
@@ -9102,7 +9104,7 @@ export class ModelController {
     h.setAttribute("aria-expanded", String(!this.flyClosed));
     h.title = this.flyClosed ? t("Show the feature tree") : t("Fold the feature tree");
     fly.querySelector(".mc-treefly-tw")!.innerHTML = chev(this.flyClosed ? "right" : "down");
-    fly.querySelector(".mc-treefly-n")!.textContent = this.doc.name;
+    fly.querySelector(".mc-treefly-n")!.textContent = this.fileStem();
     fly.classList.toggle("closed", this.flyClosed);
     tree.hidden = this.flyClosed;
   }
@@ -9828,7 +9830,7 @@ export class ModelController {
     const m = this.mode;
     const row = (id: string, icon: string, label: string, extra = "", cls = "", aria = "") =>
       `<div class="ft-row${cls}${this.selected === id || this.treePicks.has(id) ? " sel" : ""}" role="treeitem" aria-selected="${this.selected === id || this.treePicks.has(id)}"${aria} tabindex="${this.selected === id ? 0 : -1}" data-id="${esc(id)}"><span class="ft-ico" aria-hidden="true">${icon}</span><span class="ft-name" translate="no">${esc(label)}</span>${extra}</div>`;
-    let html = row("part", ICONS.part, d.name, "", " ft-root");
+    let html = row("part", ICONS.part, this.fileStem(), "", " ft-root");
     html += `<div class="ft-group" role="group">`;
     html += row("material", ICONS.material, d.material ? t(d.material.name) : t("Material <not specified>"), "", " ft-plane");
     html += row("configs", icon("config"), t("Configuration: {name}", { name: d.config ?? "Default" }), "", " ft-plane");
@@ -12068,7 +12070,7 @@ export class ModelController {
       inp.addEventListener("change", commit);
       inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commit(); } });
     });
-    pm.querySelector("[data-a=cfgcsv]")!.addEventListener("click", () => download(new Blob([configTable(this.doc)], { type: "text/csv" }), `${this.doc.name || "part"}-configurations.csv`));
+    pm.querySelector("[data-a=cfgcsv]")!.addEventListener("click", () => download(new Blob([configTable(this.doc)], { type: "text/csv" }), `${this.fileStem()}-configurations.csv`));
     pm.querySelector("[data-a=cfgin]")!.addEventListener("click", () => askFile(".csv,.txt", async f => this.importConfigTable(await f.text())));
     pm.querySelector("[data-a=add]")!.addEventListener("click", () => {
       const name = nextConfigName(d);
@@ -12190,7 +12192,9 @@ export class ModelController {
     const col = d.color ?? materialTone(d.material) ?? DEFAULT_COLOR;
     const hex = `#${col.map(c => Math.round(c * 255).toString(16).padStart(2, "0")).join("")}`;
     pm.innerHTML = okHead(t("Part properties"))
-      + text("name", t("Name"), d.name) + text("title", t("Title"), d.props.title) + text("partNumber", t("Part number"), d.props.partNumber)
+      // a saved part is named after its file: a name typed here would differ from the one on its tab
+      + (this.fileName ? `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-v="partname" value="${esc(this.fileStem())}" readonly aria-describedby="pm-namehelp" translate="no" /></label><p class="pm-help muted" id="pm-namehelp">${esc(t("Taken from the file name. Save as gives it another one."))}</p>` : text("name", t("Name"), d.name))
+      + text("title", t("Title"), d.props.title) + text("partNumber", t("Part number"), d.props.partNumber)
       + text("description", t("Description"), d.props.description) + text("revision", t("Revision"), d.props.revision) + text("author", t("Author"), d.props.author)
       + this.propTables(d)
       + `<div class="pm-field"><span>${esc(t("Material"))}</span><button type="button" class="btn small pm-mat" data-a="matpick" title="${esc(t("Choose a material from the library"))}"><span translate="no">${esc(d.material ? t(d.material.name) : t("Not specified"))}</span> …</button></div>`
