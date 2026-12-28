@@ -903,12 +903,12 @@ body.dragging-val input:is([type=text], [type=number]):not([disabled]):not([read
 }
 input[type=number] { appearance: textfield; -moz-appearance: textfield; }
 input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-input:is([type=number], [inputmode=decimal], [inputmode=numeric]):not(:disabled, :read-only, [data-nostep]) { background-image: var(--num-up), var(--num-down) !important; background-repeat: no-repeat !important; background-size: 8px 5px !important; background-position: right 5px top calc(50% - 5px), right 5px top calc(50% + 5px) !important; padding-right: 16px !important; }
+input:is([type=number], [inputmode=decimal], [inputmode=numeric], [data-spin]):not(:disabled, :read-only, [data-nostep]) { background-image: var(--num-up), var(--num-down) !important; background-repeat: no-repeat !important; background-size: 8px 5px !important; background-position: right 5px top calc(50% - 5px), right 5px top calc(50% + 5px) !important; padding-right: 16px !important; }
 /* Narrow fields in lists and tables keep their room: the arrows come with the pointer or the focus. */
-:is(td, li, .pm-n, .pm-hpts) input:is([type=number], [inputmode=decimal], [inputmode=numeric]):not(:hover, :focus), input.pm-n:not(:hover, :focus) { background-image: none !important; padding-right: 4px !important; }
-input[data-arrow] { cursor: pointer; }
-input[data-arrow=up]:not(:disabled, :read-only, [data-nostep]) { background-image: var(--num-up-on), var(--num-down) !important; }
-input[data-arrow=down]:not(:disabled, :read-only, [data-nostep]) { background-image: var(--num-up), var(--num-down-on) !important; }
+:is(td, li, .pm-n, .pm-hpts) input:is([type=number], [inputmode=decimal], [inputmode=numeric], [data-spin]):not(:hover, :focus), input.pm-n:not(:hover, :focus) { background-image: none !important; padding-right: 4px !important; }
+input[arrow-on] { cursor: pointer; }
+input[arrow-on=up]:not(:disabled, :read-only, [data-nostep]) { background-image: var(--num-up-on), var(--num-down) !important; }
+input[arrow-on=down]:not(:disabled, :read-only, [data-nostep]) { background-image: var(--num-up), var(--num-down-on) !important; }
 input.drop-val { outline: 2px solid var(--accent) !important; background: var(--accent-soft) !important; }
 /* Mouse gestures (FR-UI-024): the radial guide around the right-button press. */
 .mc-gesture { position: fixed; z-index: 75; width: 0; height: 0; pointer-events: none; }

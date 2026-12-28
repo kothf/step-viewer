@@ -1251,7 +1251,7 @@ export const RU: Record<string, string> = {
   "Mirror face/plane": "Грань/плоскость отражения",
   "Spacing": "Шаг",
   "Instances": "Экземпляры",
-  "For a direction, click a straight edge, a flat face (its normal) or a reference axis in the tree.": "Для направления щёлкните прямое ребро, плоскую грань (её нормаль) или вспомогательную ось в дереве.",
+  "For a direction, click a straight or round edge, a flat face (its normal), a round face (its axis) or a reference axis.": "Для направления щёлкните прямое или круглое ребро, плоскую грань (её нормаль), круглую грань (её ось) или вспомогательную ось.",
   "Equal spacing": "Равный шаг",
   "For the axis, click a round edge or face, a straight edge, or a reference axis in the tree.": "Для оси щёлкните круглое ребро или грань, прямое ребро или вспомогательную ось в дереве.",
   "Enter a whole number from 1 to 500.": "Введите целое число от 1 до 500.",
@@ -1268,8 +1268,7 @@ export const RU: Record<string, string> = {
   "The spacing must be more than 0.": "Шаг должен быть больше 0.",
   "Use a straight or round edge.": "Используйте прямое или круглое ребро.",
   // Axis picks, number field arrows and command previews (1.1054.0)
-  "Against a face or edge": "Против грани или ребра",
-  "Along a face or edge": "Вдоль грани или ребра",
+  "Face or edge": "Грань или ребро",
   "Angle between copies": "Угол между копиями",
   "Axis of a round edge": "Ось круглого ребра",
   "Axis of {name}": "Ось: {name}",

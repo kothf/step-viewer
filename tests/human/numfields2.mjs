@@ -12,10 +12,10 @@ const escape = async () => { for (let k = 0; k < 4 && (await pg.evaluate(() => w
 const seen = new Map(), stuck = [];
 /** Presses the up arrow of every number field in `scope` once. */
 async function press(scope, where) {
-  const n = await pg.locator(`${scope} input:is([type=number],[inputmode=decimal],[inputmode=numeric]):not(:disabled):not([readonly])`).count();
+  const n = await pg.locator(`${scope} input:is([type=number],[inputmode=decimal],[inputmode=numeric],[data-spin]):not(:disabled):not([readonly])`).count();
   let did = 0;
   for (let i = 0; i < n; i++) {
-    const f = pg.locator(`${scope} input:is([type=number],[inputmode=decimal],[inputmode=numeric]):not(:disabled):not([readonly])`).nth(i);
+    const f = pg.locator(`${scope} input:is([type=number],[inputmode=decimal],[inputmode=numeric],[data-spin]):not(:disabled):not([readonly])`).nth(i);
     if (!(await f.isVisible().catch(() => false))) continue;
     await f.scrollIntoViewIfNeeded().catch(() => {});
     const b = await f.boundingBox().catch(() => null), was = await f.inputValue().catch(() => null);

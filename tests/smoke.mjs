@@ -25097,7 +25097,7 @@ return res.maxDisplacement;`);
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const np = await ctx.newPage(), errs = [];
     np.on("pageerror", e => errs.push(e.message));
-    await np.goto(`${base}/index.html?debug&lang=en`);
+    await np.goto(`${origin}/index.html?debug&lang=en`);
     await np.setInputFiles("#file-input", resolve("tests/fixtures/patterns/tapped-disc.mcadprt"));
     await np.waitForFunction(() => window.__sv?.model?.last()?.props, null, { timeout: 90000 });
     const quiet = async () => { await np.waitForTimeout(300); await np.waitForFunction(() => document.querySelector("#mc-busy").hidden, null, { timeout: 90000 }); await np.waitForTimeout(150); };

@@ -1,6 +1,6 @@
 /**
  * Up/down arrows on number fields (FR-UI-080). Every number field of the app (an `inputmode` of decimal or numeric, or
- * type=number) shows small arrows at its right end; they, the ↑/↓ keys and the mouse wheel change the value by a step
+ * type=number, or `data-spin` where units are typed too) shows small arrows at its right end; they, the ↑/↓ keys and the mouse wheel change the value by a step
  * for its kind: lengths, angles and whole numbers have theirs in Settings ▸ Units, other values go by a tenth of their
  * size. Shift is ×10, Alt ×0.1. One set of document listeners serves every panel, so panels that redraw need nothing:
  * the arrows are drawn by style.css over the field, not as elements. A field opts out with `data-nostep`.
@@ -19,7 +19,7 @@ function field(e: Event): HTMLInputElement | null {
   const el = e.target;
   if (!(el instanceof HTMLInputElement) || el.disabled || el.readOnly || el.dataset.nostep !== undefined) return null;
   if (el.type === "number") return el;
-  return el.type === "text" && (el.inputMode === "decimal" || el.inputMode === "numeric") ? el : null;
+  return el.type === "text" && (el.dataset.spin !== undefined || el.inputMode === "decimal" || el.inputMode === "numeric") ? el : null;
 }
 
 /** What the unit shown beside a field says: the next element's text, or the end of its label ("Offset (mm)"). */
@@ -51,7 +51,7 @@ let bound = false;
 export function bindNumSteps() {
   if (bound || typeof document === "undefined") return;
   bound = true;
-  let pending: { el: HTMLInputElement; key: string; at: number } | null = null, timer = 0, hold = 0, rest = 0, told = "";
+  let pending: { el: HTMLInputElement; key: string; at: number } | null = null, timer = 0, hold = 0, rest = 0, told = "", left = false;
 
   /** Tells the panel: `change`, as if the value had been typed and the field left. */
   const commit = () => {
@@ -61,8 +61,10 @@ export function bindNumSteps() {
     if (!el || !p) return;
     const had = document.activeElement === el;
     el.dispatchEvent(new Event("change", { bubbles: true }));
-    // A panel that redraws itself on the change drops the focus with the old field: the new one takes it.
-    if (had) requestAnimationFrame(() => { if (document.activeElement === document.body) again(p.el, p.key, p.at)?.focus({ preventScroll: true }); });
+    // A panel that redraws itself on the change (some do twice) drops the focus with the old field: the new one takes
+    // it, unless the person has gone on to something else.
+    if (had) for (const ms of [0, 80, 200, 400]) setTimeout(() => { if (document.activeElement === document.body && !left) again(p.el, p.key, p.at)?.focus({ preventScroll: true }); }, ms);
+    left = false;
   };
   const later = (el: HTMLInputElement, ms: number) => {
     const id = place(el);
@@ -123,6 +125,8 @@ export function bindNumSteps() {
     step(el, d < 0 ? 1 : -1, e, 250);
   }, { capture: true, passive: false });
 
+  document.addEventListener("pointerdown", () => { left = true; }, true);
+  window.addEventListener("keydown", e => { if (e.key === "Tab" || e.key === "Escape" || e.key === "Enter") left = true; }, true);
   document.addEventListener("pointerdown", e => {
     const el = field(e);
     if (!el || e.button !== 0) return;
@@ -147,7 +151,8 @@ export function bindNumSteps() {
   window.addEventListener("blur", e => { if (e.target === window) release(); });
   document.addEventListener("pointermove", e => {
     const el = field(e), n = el && onArrows(el, e.clientX, e.clientY);
-    document.querySelectorAll<HTMLElement>("input[data-arrow]").forEach(x => { if (x !== el || !n) delete x.dataset.arrow; });
-    if (el && n) el.dataset.arrow = n > 0 ? "up" : "down";
+    // Not a data- attribute: those tell fields apart (`controlKey`), and this one goes with the pointer.
+    document.querySelectorAll<HTMLElement>("input[arrow-on]").forEach(x => { if (x !== el || !n) x.removeAttribute("arrow-on"); });
+    if (el && n) el.setAttribute("arrow-on", n > 0 ? "up" : "down");
   }, { passive: true });
 }

@@ -739,7 +739,7 @@ export class Modeller {
     const oc = this.oc;
     const line = (o: V3, d: V3) => frameFrom(o, Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], unit(d));
     if (f.mode === "edge") {
-      if (!f.edge) throw new FeatureError("E-REF-PICK", "Pick a straight edge.");
+      if (!f.edge) throw new FeatureError("E-REF-PICK", "Click a round face, a straight or round edge, or two flat faces: the type follows the click.");
       const ad = new oc.BRepAdaptor_Curve_2(this.resolveEdge(body, f.edge));
       // A round edge: the line through its centre, square to it.
       if (ad.GetType() === oc.GeomAbs_CurveType.GeomAbs_Circle) { const ax = ad.Circle().Axis(); return line(this.xyz(ax.Location()), this.xyz(ax.Direction())); }

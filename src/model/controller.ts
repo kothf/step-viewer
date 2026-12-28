@@ -2078,19 +2078,19 @@ export class ModelController {
   }
 
   /**
-   * What a click means where an axis is asked for, the same in every command: a sketch line or a reference axis drawn
-   * near the pointer, a straight or round edge, a round face (its axis), and with `flat` a flat face (its normal).
+   * What a click means where an axis is asked for, the same in every command: a sketch line near the pointer,
+   * a straight or round edge, a reference axis, a round face (its axis), and with `flat` a flat face (its normal).
    */
   private axisAt(e: { clientX: number; clientY: number }, before: number, own: (name: string) => boolean = () => false, flat = false): LineRef | null {
     const sl = this.sketchLineAt(e.clientX, e.clientY, before);
     if (sl) return { sk: sl };
-    const ax = this.refAxisAt(e.clientX, e.clientY, before);
-    if (ax) return { axis: ax };
     const hit = this.host.edgeAt(e.clientX, e.clientY);
     if (hit?.edge) {
       const er = ["line", "circle", "arc"].includes(hit.edge.type) ? this.refOfEdge(hit.edge) : null;
       if (er && !er.faces.some(own)) return { edge: er };
     }
+    const ax = this.refAxisAt(e.clientX, e.clientY, before);
+    if (ax) return { axis: ax };
     const id = hit?.faceId ?? this.host.faceAt(e.clientX, e.clientY)?.faceId;
     const face = id != null ? this.host.viewer.parts[0]?.data.faces[id] : undefined, fr = id != null ? this.faceRef(id) : null;
     return fr && !own(fr.name) && (faceAxis(face) || (flat && face?.type === "plane")) ? { face: fr } : null;
@@ -10721,7 +10721,7 @@ export class ModelController {
         : f.type === "point" && f.mode === "vertex" ? t("Click an edge near the end you want.") : t(f.type === "axis" ? "Click a round face, a straight or round edge, or two flat faces: the type follows the click." : "Click an edge of the model.");
       body = group(t("Selections"), `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="mode">${opts.map(([v, l]) => `<option value="${v}"${f.mode === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
         + `<div class="pm-field"><span>${esc(t("Reference"))}</span><button class="pm-box focus" data-k="focus-ref" translate="no">${esc(picked)}</button></div>`)
-        + `<p class="pm-help muted">${esc(help)}</p>`;
+        + `<p class="pm-help muted pm-ask">${esc(help)}</p>`;
     }
     if (f.type === "csys") {
       title = t("Coordinate system");
@@ -10976,7 +10976,7 @@ export class ModelController {
             + (f.dir2 || m.focus === "dir2" ? box("dir2", t("Direction"), this.lineLabel(f.dir2)) + how("total2", mode2) + (mode2 === "ref" ? refPart(true) : numField("spacing2", f.total2 ? t("Distance") : t("Spacing"), f.spacing2 ?? { v: f.spacing.v }, "length")) + intField("count2", t("Instances"), f.count2 ?? 2) + chk("flip2", f.flip2, t("Reverse direction"))
               + chk("seedOnly", f.seedOnly, t("Pattern seed only")) : ""))
           + seedGroup + skip
-          + `<p class="pm-help muted pm-ask">${esc(t("For a direction, click a straight edge, a flat face (its normal) or a reference axis in the tree."))}</p>`;
+          + `<p class="pm-help muted pm-ask">${esc(t("For a direction, click a straight or round edge, a flat face (its normal), a round face (its axis) or a reference axis."))}</p>`;
       } else if (f.type === "spattern") {
         title = f.src === "table" ? t("Table driven pattern") : f.src === "curve" ? t("Curve driven pattern") : f.src === "fill" ? t("Fill pattern") : t("Sketch driven pattern");
         if (f.src === "fill") {
