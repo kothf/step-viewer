@@ -25042,6 +25042,38 @@ return res.maxDisplacement;`);
       `insert open documents: an open STEP file and an open assembly go in, an empty part is off with the reason (${JSON.stringify({ offered, first, sub, errs })})`);
     await ctx.close();
   }
+  // ---------- features of the parts in an assembly's tree: listed, edited from there and back, suppressed, a failed one marked ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    const errs = [];
+    dp.on("pageerror", e => errs.push(e.message));
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    await dp.setInputFiles("#file-input", resolve("tests/fixtures/ai/part-rows.mcadasm"));
+    await dp.waitForFunction(() => window.__sv.viewer.parts.length === 6, null, { timeout: 90000 });
+    const idle = async () => { await dp.waitForTimeout(200); await dp.evaluate(() => window.__sv.asm.idle); await dp.waitForTimeout(200); };
+    const inTab = c => dp.waitForFunction(c => document.querySelector("#app").classList.contains(c), c, { timeout: 60000 });
+    const high = () => dp.evaluate(() => window.__sv.viewer.parts.filter(p => Math.abs(p.data.bboxMax[2] - p.data.bboxMin[2] - 25) < 1e-6).length);
+    await idle();
+    await dp.click('#asm-tree .ft-comp >> nth=0 >> [data-a="twist"]');
+    const rows = await dp.$$eval("#asm-tree .ft-feat .ft-name", e => e.map(x => x.textContent));
+    const mark = await dp.getAttribute("#asm-tree .ft-comp >> nth=1 >> .ft-err", "title");
+    await dp.dblclick('#asm-tree .ft-feat:has-text("Extrude1")');
+    await dp.waitForSelector('#mc-pm input[data-num="depth"]', { timeout: 60000 });
+    await dp.fill('#mc-pm input[data-num="depth"]', "25"); await dp.keyboard.press("Tab");
+    await dp.waitForTimeout(300); await dp.waitForFunction(() => document.querySelector("#mc-busy").hidden, null, { timeout: 60000 });
+    await dp.click("#mc-pm .pm-ok");
+    await inTab("asm"); await idle();
+    const after = await high(), ghosts = await dp.evaluate(() => { let n = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.ctx) n++; }); return n; });
+    await dp.click('#asm-tree .ft-feat:has-text("Cut1")');
+    await dp.click("#asm-cbar button >> nth=2"); await idle();
+    const sup = await dp.evaluate(() => Object.values(window.__sv.asm.doc.parts).flatMap(p => p.doc.features).filter(f => f.suppressed).map(f => f.name));
+    await dp.keyboard.press("Control+z"); await dp.keyboard.press("Control+z"); await idle();
+    check(rows.join() === "Extrude1,Sketch1,Cut1,Sketch2,Half" && /^Fillet1: /.test(mark ?? "") && after === 3 && !ghosts && sup.includes("Cut1") && (await high()) === 0 && !errs.length,
+      `part features in an assembly: listed under the part, edited from there and back, suppressed, undone, a failed one marked (${JSON.stringify({ rows, mark, after, ghosts, sup, errs })})`);
+    await ctx.close();
+  }
   // ---------- planes of an assembly: made from a face, followed by a mate, mirrored about, kept in the file ----------
   if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
