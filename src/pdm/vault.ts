@@ -26,7 +26,17 @@ export interface VDir {
   stat?(name: string): Promise<{ size: number; sha: string } | null>;
   /** The time all users of the directory go by (a cloud vault's server), in ms; absent: this computer's clock. */
   clock?(): number;
+  /** Where the directory stands now, for `claim` (a cloud vault). Take it before reading what the claim rests on. */
+  mark?(): Promise<string>;
+  /**
+   * Writes the file only while nothing whose name starts with `like` changed since `mark`, checked and written in one
+   * step where all users meet. "moved" = something did, nothing written; "unsure" = written, but unchecked (an older server).
+   */
+  claim?(name: string, data: string, mark: string, like: string): Promise<Claimed>;
 }
+export type Claimed = "yes" | "moved" | "unsure";
+/** How often a claim is tried again before the record is simply written. */
+const CLAIMS = 12;
 
 export const STORE = ".mcadvault";
 export const DEFAULT_STATE = "Work in progress";
@@ -155,6 +165,8 @@ function guarded(d: VDir, ok: () => boolean): VDir {
     async remove(name) { stop(); return d.remove(name); },
     ...(d.clock ? { clock: () => d.clock!() } : {}),
     ...(d.stat ? { stat: (name: string) => d.stat!(name) } : {}),
+    ...(d.mark ? { mark: () => d.mark!() } : {}),
+    ...(d.claim ? { claim: async (name: string, data: string, mark: string, like: string) => { stop(); return d.claim!(name, data, mark, like); } } : {}),
   };
 }
 
@@ -364,17 +376,19 @@ export class Vault {
   /** Lock records by file id (all files, or one). */
   private async lockRecords(only?: string) {
     const dir = await this.sub("locks");
-    const out = new Map<string, LockRec[]>();
+    const out = new Map<string, LockRec[]>(), names = new Map<LockRec, string>();
     for (const e of await dir.list()) {
       if (e.kind !== "file" || (only && !e.name.startsWith(`${only}~`))) continue;
       const raw = await dir.read(e.name);
       if (!raw) continue;
       try {
         const id = e.name.split("~")[0], r = JSON.parse(dec.decode(raw)) as LockRec;
+        names.set(r, e.name);
         out.set(id, [...(out.get(id) ?? []), r]);
       } catch { /* skip */ }
     }
-    for (const l of out.values()) l.sort((a, b) => a.at.localeCompare(b.at));
+    for (const l of out.values()) // Two records of the same millisecond: by name, so every computer puts them in the same order.
+      l.sort((a, b) => a.at.localeCompare(b.at) || (names.get(a)! < names.get(b)! ? -1 : 1));
     return out;
   }
 
@@ -403,9 +417,14 @@ export class Vault {
     return f;
   }
 
-  private async writeLock(id: string, r: Omit<LockRec, "user" | "computer" | "at">) {
-    const at = this.now();
-    await (await this.sub("locks")).write(`${id}~${at.replace(/[:.]/g, "-")}~${newId()}.json`, json({ user: this.user, computer: this.computer, at, ...r }));
+  /** Adds a lock record after the ones there are, also when this computer's clock is behind; with `mark` as a claim. */
+  private async writeLock(id: string, r: Omit<LockRec, "user" | "computer" | "at">, mark?: string): Promise<Claimed> {
+    const dir = await this.sub("locks"), last = (await this.lockRecords(id)).get(id)?.at(-1);
+    const at = new Date(Math.max(Date.parse(this.now()), (last ? Date.parse(last.at) || 0 : 0) + 1)).toISOString();
+    const name = `${id}~${at.replace(/[:.]/g, "-")}~${newId()}.json`, rec = json({ user: this.user, computer: this.computer, at, ...r });
+    if (mark !== undefined && dir.claim) return dir.claim(name, rec, mark, `${id}~`);
+    await dir.write(name, rec);
+    return "unsure";
   }
 
   /** Lock records that lost to an earlier lock (both users see them, FR-PDM-071). */
@@ -433,12 +452,17 @@ export class Vault {
     return (await this.files()).find(f => f.path.toLowerCase() === p) ?? null;
   }
 
-  private async saveRec(f: FileRec) {
+  private async saveRec(f: FileRec, mark?: string): Promise<Claimed> {
     f.seq = (f.seq ?? 0) + 1;
     const dir = await this.sub("files");
-    await dir.write(`${f.id}.json`, json(f));
+    let done: Claimed = "unsure";
+    if (mark !== undefined && dir.claim) {
+      done = await dir.claim(`${f.id}.json`, json(f), mark, "");
+      if (done === "moved") { f.seq--; return done; }
+    } else await dir.write(`${f.id}.json`, json(f));
     // Shared: every record also as its own file, so a writer whose copy of `<id>.json` is overwritten by a sync is not lost.
     if (this.info.shared) await dir.write(`${f.id}@${String(f.seq).padStart(8, "0")}-${newId()}.json`, json(f));
+    return done;
   }
 
   /** Every record file of `id` (a file added twice at once on two computers: the later one goes). */
@@ -581,14 +605,20 @@ export class Vault {
     }
     const sha = await this.putObject(data);
     const refs = await this.indexRefs(path, data);
-    // Taken just before the record is written: when two computers add the same path, the earlier record keeps it.
-    const stamp = this.root.clock?.() ?? performance.timeOrigin + performance.now();
-    const at = new Date(Math.floor(stamp)).toISOString();
-    const f: FileRec = { id: newId(), path, kind: kindOf(path), created: at, stamp, state, card, versions: [{ n: 1, sha, size: data.length, at, user: this.user, comment, state, refs, card: { ...card } }] };
-    if (extra) Object.assign(f, extra);
-    await this.saveRec(f);
-    const p = path.toLowerCase();
-    const first = (await this.files()).filter(x => x.path.toLowerCase() === p).sort((x, y) => (x.stamp ?? Date.parse(x.created)) - (y.stamp ?? Date.parse(y.created)) || x.id.localeCompare(y.id))[0];
+    const p = path.toLowerCase(), id = newId(), dir = await this.sub("files");
+    let f: FileRec, done: Claimed;
+    for (let go = 0; ; go++) {
+      // On a server the record is claimed: it goes in only while no other record did since the path was found free.
+      const mark = go < CLAIMS ? await dir.mark?.() : undefined;
+      if ((go || mark !== undefined) && await this.byPath(path)) throw new VaultError("{path} is already in the vault.", { path });
+      // Taken just before the record is written: when two computers add the same path, the earlier record keeps it.
+      const stamp = this.root.clock?.() ?? performance.timeOrigin + performance.now();
+      const at = new Date(Math.floor(stamp)).toISOString();
+      f = { id, path, kind: kindOf(path), created: at, stamp, state, card, versions: [{ n: 1, sha, size: data.length, at, user: this.user, comment, state, refs, card: { ...card } }] };
+      if (extra) Object.assign(f, extra);
+      if ((done = await this.saveRec(f, mark)) !== "moved") break;
+    }
+    const first = done === "yes" ? null : (await this.files()).filter(x => x.path.toLowerCase() === p).sort((x, y) => (x.stamp ?? Date.parse(x.created)) - (y.stamp ?? Date.parse(y.created)) || x.id.localeCompare(y.id))[0];
     if (first && first.id !== f.id) {
       await this.dropRecords(f.id);
       throw new VaultError("{path} is already in the vault.", { path });
@@ -647,20 +677,27 @@ export class Vault {
 
   /** Check out (FR-PDM-010): the file becomes editable here; others see the lock. */
   async checkOut(id: string): Promise<FileRec> {
-    const f = await this.file(id);
-    if (f.checkout) {
-      if (f.checkout.user === this.user && f.checkout.computer === this.computer) return f;
-      throw new VaultError("Checked out by {user}.", { user: f.checkout.user });
+    const locks = await this.sub("locks");
+    let f: FileRec, base: number, done: Claimed;
+    for (let go = 0; ; go++) {
+      // On a server the lock is claimed: it goes in only while no other lock record of the file did since we looked,
+      // so of two people at the same moment one gets the file, however slow a connection is.
+      const mark = go < CLAIMS ? await locks.mark?.() : undefined;
+      f = await this.file(id);
+      if (f.checkout) {
+        if (f.checkout.user === this.user && f.checkout.computer === this.computer) return f;
+        throw new VaultError("Checked out by {user}.", { user: f.checkout.user });
+      }
+      if (!this.stateOf(f.state).checkout) throw new VaultError("A file in the state {state} cannot be checked out.", { state: f.state });
+      base = this.latest(f).n;
+      if ((done = await this.writeLock(id, { kind: "lock", base }, mark)) !== "moved") break;
     }
-    if (!this.stateOf(f.state).checkout) throw new VaultError("A file in the state {state} cannot be checked out.", { state: f.state });
-    const base = this.latest(f).n;
-    await this.writeLock(id, { kind: "lock", base });
-    // Someone else's lock record may have arrived first (a synced folder): the earliest wins. A record time-stamped
+    // In a folder there is nobody to ask. Someone else's lock record may have arrived first (a synced folder): the earliest wins. A record time-stamped
     // before ours can still be on its way (taken, not yet written) when we read back, so a shared vault reads again
     // after `Vault.settleMs`; whoever loses takes its claim back, so it never shows as a conflict.
     let now = await this.file(id);
     const theirs = (r: FileRec) => !!r.checkout && (r.checkout.user !== this.user || r.checkout.computer !== this.computer);
-    if (!theirs(now) && this.info.shared && Vault.settleMs > 0) {
+    if (done !== "yes" && !theirs(now) && this.info.shared && Vault.settleMs > 0) {
       await new Promise(r => setTimeout(r, Vault.settleMs));
       now = await this.file(id);
     }
@@ -1030,12 +1067,19 @@ export class Vault {
   /** Issues the next number of the vault's numbering scheme (FR-PDM-041); numbers are never reused. */
   async issueNumber(card: Record<string, string> = {}): Promise<string> {
     const dir = await this.sub("numbers");
-    let max = 0;
-    for (const e of await dir.list()) { const n = parseInt(e.name, 10); if (n > max) max = n; }
-    const n = max + 1;
-    const value = formatNumber(this.numbering.pattern, n, card);
-    // Its own record, named by the counter: concurrent writers never overwrite each other (FR-PDM-071).
-    await dir.write(`${String(n).padStart(8, "0")}-${newId()}.json`, json({ n, value, at: this.now(), user: this.user }));
+    let value = "";
+    for (let go = 0; ; go++) {
+      const mark = go < CLAIMS ? await dir.mark?.() : undefined;
+      let max = 0;
+      for (const e of await dir.list()) { const n = parseInt(e.name, 10); if (n > max) max = n; }
+      const n = max + 1;
+      value = formatNumber(this.numbering.pattern, n, card);
+      // Its own record, named by the counter: concurrent writers never overwrite each other (FR-PDM-071). On a server
+      // the number is claimed, so two people never get the same one.
+      const name = `${String(n).padStart(8, "0")}-${newId()}.json`, rec = json({ n, value, at: this.now(), user: this.user });
+      if (mark === undefined || !dir.claim) { await dir.write(name, rec); break; }
+      if (await dir.claim(name, rec, mark, "") !== "moved") break;
+    }
     await this.log("issue number", { details: value });
     return value;
   }

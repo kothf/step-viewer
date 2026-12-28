@@ -96,6 +96,83 @@ test("two people check out at the same moment, 10 times: one gets it each time",
   }
 });
 
+/** Holds back the first request of `who`'s next record in `folder` by `ms`: a slow connection. */
+function slowRecord(folder: string, ms: number) {
+  const real = globalThis.fetch; let held = false;
+  globalThis.fetch = (async (u: string, o?: RequestInit) => {
+    if (!held && o?.method === "PUT" && decodeURIComponent(String(u)).includes(`path=.mcadvault/${folder}/`)) { held = true; await new Promise(r => setTimeout(r, ms)); }
+    return real(u, o);
+  }) as typeof fetch;
+  return () => { globalThis.fetch = real; };
+}
+
+test("two check-outs in the same millisecond: one gets it, and both sides name the same person", async () => {
+  const s = await cloudServer(), x = await s.device(), y = await s.device("b@example.com"), real = Date.now;
+  await x.create("V");
+  const a = await Vault.create(x.dir("V"), "V", "Andrey", CLOUD_COMPUTER, true), o = await open(y, "V", "Boris");
+  for (let i = 0; i < 6; i++) {
+    const f = await a.add(`f${i}.txt`, b(`${i}`)), t = real() + 5;
+    s.store.now = () => t; Date.now = () => t;
+    let r; try { r = await Promise.allSettled([a.checkOut(f.id), o.checkOut(f.id)]); } finally { s.store.now = () => real(); Date.now = real; }
+    assert.equal(r.filter(k => k.status === "fulfilled").length, 1, `round ${i}`);
+    await new Promise(k => setTimeout(k, 120));
+    const who = (await a.file(f.id)).checkout!.user;
+    assert.equal(who, r[0].status === "fulfilled" ? "Andrey" : "Boris");
+    assert.equal((await o.file(f.id)).checkout!.user, who);
+  }
+});
+
+test("a server from before 1.1057 that cannot check a claim: the check-out still works, one at a time", async () => {
+  const s = await cloudServer(), x = await s.device(), y = await s.device("b@example.com"), put = s.store.put.bind(s.store);
+  s.store.put = async (n: string, q: Record<string, unknown>, body: unknown) => { const { checked, ...r } = await put(n, { ...q, guard: undefined }, body); void checked; return r; };
+  await x.create("V");
+  const a = await Vault.create(x.dir("V"), "V", "Andrey", CLOUD_COMPUTER, true), o = await open(y, "V", "Boris");
+  for (let i = 0; i < 3; i++) {
+    const f = await a.add(`f${i}.txt`, b(`${i}`)), r = await Promise.allSettled([a.checkOut(f.id), o.checkOut(f.id)]);
+    assert.equal(r.filter(k => k.status === "fulfilled").length, 1, `round ${i}`);
+  }
+});
+
+test("a check-out over a slow connection, started first, lands after another one is done: only one has the file", async () => {
+  const s = await cloudServer(), x = await s.device(), y = await s.device("b@example.com");
+  await x.create("V");
+  const a = await Vault.create(x.dir("V"), "V", "Andrey", CLOUD_COMPUTER, true), o = await open(y, "V", "Boris"), f = await a.add("f.txt", b("1"));
+  const back = slowRecord("locks", 900);
+  try {
+    const first = a.checkOut(f.id).then(() => "got it", e => String(e.message));
+    await new Promise(r => setTimeout(r, 60));
+    assert.equal((await o.checkOut(f.id)).checkout?.user, "Boris");
+    assert.equal(await first, "Checked out by Boris.");
+  } finally { back(); }
+  await new Promise(r => setTimeout(r, 120));
+  for (const v of [a, o]) { assert.equal((await v.file(f.id)).checkout?.user, "Boris"); assert.deepEqual(await v.lockConflicts(f.id), []); }
+});
+
+test("two people add the same path, the first one over a slow connection: one file in the vault", async () => {
+  const s = await cloudServer(), x = await s.device(), y = await s.device("b@example.com");
+  await x.create("V");
+  const a = await Vault.create(x.dir("V"), "V", "Andrey", CLOUD_COMPUTER, true), o = await open(y, "V", "Boris");
+  const back = slowRecord("files", 900);
+  try {
+    const first = a.add("same.txt", b("a")).then(() => "added", e => String(e.message));
+    await new Promise(r => setTimeout(r, 60));
+    await o.add("same.txt", b("b"));
+    assert.match(await first, /already in the vault/);
+  } finally { back(); }
+  await new Promise(r => setTimeout(r, 120));
+  for (const v of [a, o]) assert.equal((await v.files()).length, 1);
+  assert.equal(text(await a.working("same.txt")), "b");
+});
+
+test("two people take part numbers at the same time: no number twice", async () => {
+  const s = await cloudServer(), x = await s.device(), y = await s.device("b@example.com");
+  await x.create("V");
+  const a = await Vault.create(x.dir("V"), "V", "Andrey", CLOUD_COMPUTER, true), o = await open(y, "V", "Boris");
+  const got: string[] = [];
+  for (let i = 0; i < 5; i++) got.push(...await Promise.all([a.issueNumber(), o.issueNumber()]));
+  assert.equal(new Set(got).size, 10, got.join());
+});
+
 test("a full cloud: the file is refused with the sizes, nothing else changes, and purging makes room", async () => {
   const s = await cloudServer(10_000_000), c = await s.device();
   await c.refresh(); await c.create("V");

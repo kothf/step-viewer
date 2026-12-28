@@ -162,6 +162,30 @@ test("a full vault refuses files, says how full it is, and can still be tidied",
   store.reserved = 0;
 });
 
+test("a guarded write goes in only while nothing under its prefix changed: of ten at once one is taken", async () => {
+  const { key } = (await signIn()).body, d = n => Buffer.from(`record ${n}`), like = p => encodeURIComponent(p);
+  await call(key, "POST", "vaults", { name: "Guard" });
+  const rev = async () => (await call(key, "GET", "tree/Guard")).body.rev;
+  await put(key, "Guard", "locks/a~0", d("0"));
+  const since = await rev();
+  const all = await Promise.all(Array.from({ length: 10 }, (_, i) => put(key, "Guard", `locks/a~${i + 1}`, d(i + 1), `&since=${since}&like=${like("locks/a~")}`)));
+  assert.deepEqual(all.map(r => r.status).sort(), [200, ...Array(9).fill(409)]);
+  assert.deepEqual(all.filter(r => r.status === 409).map(r => r.body.error), Array(9).fill("moved"));
+  const won = all.findIndex(r => r.status === 200) + 1;
+  assert.equal(all[won - 1].body.checked, true);
+  assert.deepEqual(Object.keys((await call(key, "GET", "tree/Guard")).body.files).sort(), ["locks/a~0", `locks/a~${won}`].sort());
+  // Sent again because the answer got lost: it is in already, so that is fine. Another file's records do not count.
+  assert.equal((await put(key, "Guard", `locks/a~${won}`, d(won), `&since=${since}&like=${like("locks/a~")}`)).status, 200);
+  assert.equal((await put(key, "Guard", "locks/b~1", d("b"), `&since=${since}&like=${like("locks/b~")}`)).status, 200);
+  // A removed file is a change too, and a revision the server cannot place is refused.
+  const now = await rev();
+  await call(key, "DELETE", `file/Guard?path=locks/a~0`);
+  assert.equal((await put(key, "Guard", "locks/a~x", d("x"), `&since=${now}&like=${like("locks/a~")}`)).status, 409);
+  for (const bad of ["", "zz.1", `${now.split(".")[0]}.999`, `${now.split(".")[0]}.`]) assert.equal((await put(key, "Guard", "locks/c~1", d("c"), `&since=${bad}&like=locks`)).status, 409, bad);
+  assert.equal((await put(key, "Guard", "locks/a~x", d("x"), `&since=${await rev()}&like=${like("locks/a~")}`)).status, 200);
+  await call(key, "DELETE", `deleted/${(await call(key, "DELETE", "vaults/Guard")).body.id}`);
+});
+
 test("ten writers at once: all in, and the count stays right", async () => {
   const { key } = (await signIn()).body, was = store.used;
   await Promise.all(Array.from({ length: 10 }, (_x, i) => put(key, "Gearbox", `.mcadvault/locks/${i}.json`, Buffer.from(`lock ${i}`))));

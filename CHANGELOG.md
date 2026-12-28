@@ -32,6 +32,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Mates: deleting a component left broken mates behind when it was only their symmetry plane or second face, or when they were on a part inside a flexible sub-assembly.
 - Mates: Flip and Unsuppress in the tree find the same positions as the Mate panel, and say why when there is none.
 
+## [1.1059.0] - 2026-12-28
+
+### Fixed
+
+- Cloud vault: two people checking out one file at the same moment, or over a slow connection, could both be told they had it. The server now decides who was first. The same goes for two people adding a file of one name, or taking a part number, at once.
+- Vault in a shared folder: two check-outs in the very same millisecond no longer both succeed.
+
 ## [1.1058.0] - 2026-12-28
 
 ### Fixed
@@ -7876,6 +7883,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1060.0...HEAD
 [1.1060.0]: https://github.com/kothf/step-viewer/compare/v1.1059.0...v1.1060.0
+[1.1059.0]: https://github.com/kothf/step-viewer/compare/v1.1058.0...v1.1059.0
 [1.1058.0]: https://github.com/kothf/step-viewer/compare/v1.1057.0...v1.1058.0
 [1.1057.0]: https://github.com/kothf/step-viewer/compare/v1.1056.0...v1.1057.0
 [1.1056.0]: https://github.com/kothf/step-viewer/compare/v1.1055.0...v1.1056.0

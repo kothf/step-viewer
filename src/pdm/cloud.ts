@@ -26,7 +26,7 @@ const T = {
   slow: "Too many tries in a short time. Wait a minute and try again.",
 } as const;
 export class CloudError extends VaultError {
-  constructor(readonly kind: keyof typeof T | "old" | "denied" | "nofile" | "upload", params: Record<string, string | number> = {}, readonly status = 0) { super(T[kind as keyof typeof T] ?? T.server, params); }
+  constructor(readonly kind: keyof typeof T | "old" | "denied" | "nofile" | "upload" | "moved", params: Record<string, string | number> = {}, readonly status = 0) { super(T[kind as keyof typeof T] ?? T.server, params); }
 }
 
 /** A size in words, up to gigabytes. */
@@ -113,7 +113,7 @@ export class Cloud {
     const e = await r.json().catch(() => ({})) as { error?: string; used?: number; limit?: number };
     if (r.status === 401) { this.key = null; this.set("signedout"); throw new CloudError("signedout", {}, 401); }
     if (e.error === "full") { if (this.me && e.used !== undefined) { this.me.used = e.used; this.me.limit = e.limit ?? this.me.limit; this.full = true; this.tell(true); } throw new CloudError("full", { used: cloudSize(e.used ?? 0), limit: cloudSize(e.limit ?? 0) }, 507); }
-    const kinds: Record<string, CloudError["kind"]> = { novault: "gone", taken: "taken", name: "name", path: "path", slow: "slow", old: "old", denied: "denied", nofile: "nofile", upload: "upload" };
+    const kinds: Record<string, CloudError["kind"]> = { novault: "gone", taken: "taken", name: "name", path: "path", slow: "slow", old: "old", denied: "denied", nofile: "nofile", upload: "upload", moved: "moved" };
     throw new CloudError(kinds[e.error ?? ""] ?? "server", {}, r.status);
   }
   private async ask<R>(method: string, path: string, o: Parameters<Cloud["request"]>[2] = {}): Promise<R> { return await (await this.request(method, path, o)).json() as R; }
@@ -277,19 +277,20 @@ class Tree {
     return out;
   }
 
-  private async write(path: string, data: Uint8Array) {
+  /** Writes a file; with `guard` only while nothing under `like` changed since. True = the server checked that. */
+  private async write(path: string, data: Uint8Array, guard?: { since: string; like: string }): Promise<boolean> {
     const sha = await sha256(data);
     await this.fresh();
-    if (this.files.get(path)?.[1] === sha) return;
-    const to = `file/${this.v}?path=${encodeURIComponent(path)}`;
+    if (this.files.get(path)?.[1] === sha) return false;
+    const to = `file/${this.v}?path=${encodeURIComponent(path)}${guard ? `&since=${encodeURIComponent(guard.since)}&like=${encodeURIComponent(guard.like)}` : ""}`;
     const placed = () => { this.files.set(path, [data.length, sha]); this.keep(sha, data.slice()); };
     try {
       // The server has this content (a check-in's working copy and stored version are the same): nothing to send.
-      if ([...this.files.values()].some(x => x[1] === sha)) {
-        try { await this.c.request("PUT", `${to}&copy=${sha}`); placed(); return; } catch (e) { if (!(e instanceof CloudError && e.kind === "nofile")) throw e; }
+      if (!guard && [...this.files.values()].some(x => x[1] === sha)) {
+        try { await this.c.request("PUT", `${to}&copy=${sha}`); placed(); return false; } catch (e) { if (!(e instanceof CloudError && e.kind === "nofile")) throw e; }
       }
       for (let go = 0; ; go++) {
-        try { await this.send(to, path, data, sha); placed(); return; }
+        try { const sure = await this.send(to, path, data, sha); placed(); return sure; }
         catch (e) { if (!(e instanceof CloudError) || (e.kind !== "offline" && e.kind !== "upload") || go >= 2) throw e; await wait(800 * (go + 1)); }
       }
     } catch (e) {
@@ -297,16 +298,18 @@ class Tree {
       throw e;
     } finally { this.c.shown(null); await this.changed(); }
   }
-  private async send(to: string, path: string, data: Uint8Array, sha: string) {
-    let at = 0, upload = "";
+  private async send(to: string, path: string, data: Uint8Array, sha: string): Promise<boolean> {
+    let at = 0, upload = "", sure = false;
     const name = path.startsWith(".mcadvault/") ? "" : path.split("/").pop()!;
     do {
       const piece = data.subarray(at, at + PIECE);
       this.c.shown({ name, up: true, done: at, total: data.length });
-      const r = await (await this.c.request("PUT", `${to}&size=${data.length}&sha=${sha}&at=${at}${upload ? `&upload=${upload}` : ""}`, { body: piece as BodyInit, ms: 120_000 })).json() as { upload?: string };
+      const r = await (await this.c.request("PUT", `${to}&size=${data.length}&sha=${sha}&at=${at}${upload ? `&upload=${upload}` : ""}`, { body: piece as BodyInit, ms: 120_000 })).json() as { upload?: string; checked?: boolean };
       at += piece.length;
       upload = r.upload ?? "";
+      sure = !!r.checked;
     } while (at < data.length);
+    return sure;
   }
 
   at(folder: string): VDir {
@@ -319,7 +322,12 @@ class Tree {
       dir: async (n, create = false) => { if (!create && !made.has(pre + n)) { await this.fresh(); if (!isDir(pre + n) && !(folder === ".mcadvault" && isDir(folder))) return null; } if (create) made.add(pre + n); return this.at(pre + n); },
       clock: () => Date.now() + this.ahead,
       read: n => this.read(pre + n),
-      write: (n, d) => this.write(pre + n, typeof d === "string" ? new TextEncoder().encode(d) : d),
+      write: async (n, d) => { await this.write(pre + n, typeof d === "string" ? new TextEncoder().encode(d) : d); },
+      mark: async () => { await this.fresh(); return this.rev; },
+      claim: async (n, d, since, like) => {
+        try { return await this.write(pre + n, new TextEncoder().encode(d), { since, like: pre + like }) ? "yes" : "unsure"; }
+        catch (e) { if (e instanceof CloudError && e.kind === "moved") return "moved"; throw e; }
+      },
       stat: async n => { await this.fresh(); const f = this.files.get(pre + n); return f ? { size: f[0], sha: f[1] } : null; },
       list: async () => {
         await this.fresh();
