@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - The first opening is faster. On a 20 Mbit line a first visit downloads 23 MB instead of 41 MB, and a new part is ready after 12 s instead of 19 s. The offline copy no longer downloads the modelling kernel, the app's script and the import engine a second time, and it waits until the kernel has arrived instead of sharing the line with it.
-- The modelling kernel starts downloading as soon as the app's script runs, not 2 s later.
+- The modelling kernel starts loading as soon as the app is up, not 2 s later. In the desktop app a first part is ready after 3.8 s instead of 4.6 s.
 - The app's script is 13 % smaller at the start and comes as pieces loaded side by side. The Russian texts are loaded only when Russian is shown; otherwise they come in idle time, so the language button still switches at once.
 - An update downloads only what changed: about 2 MB instead of 25 MB. Before, each new version downloaded every file again, the 13 MB kernel included; now the kernel, the import engine, the fonts and every other unchanged file are taken from the copy the browser already has.
 

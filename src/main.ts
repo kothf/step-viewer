@@ -121,9 +121,6 @@ import { bindAppMenu } from "./appMenu";
 import { handleOf, installDesktop, isDesktop, pickFiles, tApp } from "./desktop";
 import { installDesktopMenu } from "./desktopMenu";
 
-// The modelling kernel's download (13 MB on a first visit) starts before anything else here runs; the worker that sets
-// it up follows when the page has settled (warmSpare below).
-if (sparesOn() && !new URLSearchParams(location.search).has("nokernel")) compile(new URL("occt/", document.baseURI).href).catch(() => { /* the first document asks again */ });
 
 /** A plural count ("{n} face|{n} faces") with the number written in the locale's style (1,234). */
 const counted = (key: string, n: number) => t(key, { n }).replace(String(n), n.toLocaleString());
@@ -1282,6 +1279,10 @@ let loadToken = 0;
   // take this spare worker, so even the first document opens without waiting for that set-up.
   if (!new URLSearchParams(location.search).has("nokernel")) {
     const base = new URL("occt/", document.baseURI).href;
+    // Its download (13 MB on a first visit) starts as soon as the page's own start-up is over, not with the worker
+    // 2 s later. Not before: compiling it beside the start-up showed the app 0.2 s later in Chromium and 0.75 s
+    // later in the desktop app's WebKit.
+    if (sparesOn()) setTimeout(() => { compile(base).catch(() => { /* the first document asks again */ }); }, 0);
     setTimeout(() => warmSpare(base), 2000);
   }
 }
