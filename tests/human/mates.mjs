@@ -36,6 +36,7 @@ export async function makePart(pg, { w = 0, h = 0, r = 0, depth = 20 }) {
 export const faceSpot = (pg, i, test) => pg.evaluate(([i, test]) => {
   const v = window.__sv.viewer, fn = new Function("f", `return (${test})(f)`), r = v.renderer.domElement.getBoundingClientRect();
   const V2 = v.camera.position.constructor;
+  v.scene.updateMatrixWorld(true); // a preview put back shows only with the next frame
   for (let n = 12; n <= 192; n *= 2)
     for (let a = 1; a < n; a++) for (let b = 1; b < n; b++) {
       const x = (a / n) * 2 - 1, y = (b / n) * 2 - 1;
