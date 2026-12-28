@@ -29,10 +29,12 @@ const enabled = (pg, type) => pg.evaluate(t => { const b = document.querySelecto
 const mates = pg => pg.evaluate(() => (window.__sv.asm.doc.mates ?? []).map(m => ({ type: m.type, ratio: m.ratio, a: m.a.face, b: m.b.face, value: m.value, mode: m.pathMode })));
 
 /** Mate: click a then b, pick `type`, set the ratio, ✓ and close. Returns what the draft held before ✓. */
-async function mate(pg, a, b, type, { ratio, before } = {}) {
-  await pg.click('#asm-tools [data-ac="mate"]'); await pg.waitForTimeout(400);
+async function mate(pg, a, b, type, { ratio, before, first } = {}) {
+  // `first` = both picked before the command, the second with Ctrl.
+  if (!first) { await pg.click('#asm-tools [data-ac="mate"]'); await pg.waitForTimeout(400); }
   await clickAt(pg, a); await pg.waitForTimeout(400);
-  await clickAt(pg, b); await pg.waitForTimeout(700);
+  await clickAt(pg, b, first ? { modifiers: ["Control"] } : undefined); await pg.waitForTimeout(700);
+  if (first) { await pg.click('#asm-tools [data-ac="mate"]'); await pg.waitForTimeout(500); }
   const on = await enabled(pg, type);
   if (!on) console.log("not offered", type, await draft(pg), await pg.evaluate(() => { const a = window.__sv.asm, m = a.mating; return m && [m.a, m.b].map(r => r && a.worldGeo?.(r)); }), await pg.evaluate(() => [...document.querySelectorAll(".toast")].map(t => t.textContent)));
   if (!on) { await pg.click('#asm-pm [data-a="cancel"]').catch(() => {}); return { on }; }
@@ -113,6 +115,7 @@ const straight = "e => e.type === 'line'";
   const curve = await edgeSpot(pg, ti, "e => e.type !== 'line' && e.type !== 'circle' && e.type !== 'arc'");
   const rim = await edgeSpot(pg, 1, "e => e.type === 'circle' || e.type === 'arc'");
   const r = curve && rim ? await mate(pg, curve, rim, "path", {
+    first: true,
     before: async () => {
       const mode = pg.locator('#asm-pm [data-a="pmode"]');
       if (await mode.count()) { await mode.selectOption("pct").catch(() => {}); await pg.waitForTimeout(300); }
@@ -124,6 +127,17 @@ const straight = "e => e.type === 'line'";
   const bad = await pg.evaluate(() => window.__sv.asm.solveBad?.() ?? []);
   if (!r.on) console.log("MM-4", { curve, rim }, await pg.evaluate(([x, y]) => { const e = window.__sv.asm.host.edgeAt?.(x, y); return e && { idx: e.idx, edge: e.edge, end: e.end, type: window.__sv.viewer.parts[e.idx]?.data.edges[e.edge]?.type }; }, rim));
   check("MM-4", r.on && m?.type === "path" && /^@p:/.test(m.a + m.b) , "Path mate on an elliptical edge, placed by percent along it", { parts, curve: !!curve, rim: !!rim, items, draft: r.d, mate: m, bad }, r.img ?? await snap(pg, "path"));
+  // Edited and closed with ✓, the path mate keeps its place: 25 %, not free to slide.
+  if (r.on) {
+    const keep = () => pg.evaluate(() => { const q = window.__sv.asm.doc.mates.at(-1); return [q.type, q.pathMode, q.value]; });
+    const was = await keep();
+    if (await pg.isVisible('#asm-pm [data-a="cancel"]')) await pg.click('#asm-pm [data-a="cancel"]');
+    await pg.locator("#asm-tree .ft-mate").last().dblclick(); await pg.waitForTimeout(500);
+    const shown = await pg.inputValue('#asm-pm [data-a="pmode"]').catch(() => "none"), img = await snap(pg, "path-edit");
+    await pg.click('#asm-pm [data-a="ok"]'); await pg.waitForTimeout(800); await idle(pg);
+    const now = await keep();
+    check("MM-4-edit", was[1] === "pct" && shown === "pct" && JSON.stringify(was) === JSON.stringify(now), "Edit mate on the path mate keeps its percent", { was, shown, now }, img);
+  }
 }
 
 check("MM-0", pg.errors.length === 0, "no errors in the console", pg.errors.slice(0, 5));

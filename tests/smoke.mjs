@@ -9333,7 +9333,7 @@ try {
     const re = await mp.evaluate(async () => { const b = await window.__sv.asm.bytes(); await window.__sv.asm.openFile({ name: "m.mcadasm", data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }); return window.__sv.asm.doc.mates?.map(m => m.type).join(); });
     check(pick.a && pick.b && pick.a !== pick.b && pick.type === "concentric" && pick.title === "Mate" && pick.boxes.every(t => /: Cylindrical face$/.test(t)) && pick.moved && pick.picks === 2
       && m2.n === 2 && m2.types === "concentric,coincident" && m2.dof === 1 && Math.abs(m2.at[0] - 5) < 1e-3 && Math.abs(m2.at[1]) < 1e-3 && Math.abs(m2.at[2] - 10) < 1e-3 && m2.mark === "(-) pin<1>" && m2.rows === 2 && /^2 components · Under defined, 1 DOF( · pin<1>: 1 DOF)?$/.test(m2.status) && m2.panel
-      && conflict.n === 2 && /over-defined/.test(conflict.problem) && conflict.err === "pm-err"
+      && conflict.n === 2 && /does not fit together with Coincident1/.test(conflict.problem) && conflict.err === "pm-err"
       && Math.abs(drag[0] - 5) < 1e-3 && Math.abs(drag[1]) < 1e-3 && Math.abs(drag[2] - 10) < 1e-3 && after.n === 1 && after.dof === 2 && re === "concentric",
       `asm 1.62: mates picked in the view, previewed, DOF, conflict refused, constrained drag, delete (FR-MATE-003/008, AT-P4-1/3) (${JSON.stringify({ pick, m2, conflict, drag, after, re })})`);
     await ctx.close();
@@ -9614,11 +9614,11 @@ try {
     await mp.evaluate(ids => window.__sv.asm.change(d => { d.mates = [{ id: "m1", name: "Coincident1", type: "coincident", align: "anti", a: { comp: ids.top, face: "x:end" }, b: { comp: `${ids.sub}/${ids.kid}`, face: "x:start" } }]; }), ids);
     await mp.waitForFunction(id => { const a = window.__sv.asm, i = a.shownIds.indexOf(id); return !a.building && i >= 0 && Math.abs(window.__sv.viewer.parts[i].data.bboxMin[2] - 10) < 1e-3; }, `${ids.sub}/${ids.kid}`, { timeout: 120000 });
     const flex = { z: await zOf(), mark: await mp.evaluate(() => document.querySelector("#asm-tree .ft-flexible .ft-flex")?.textContent ?? null), ok: await mp.evaluate(() => !!window.__sv.asm.solved?.ok) };
-    // Rigid again: the box goes back where A has it, and the mate cannot reach it.
+    // Rigid again: the box goes back where A has it; A is fixed, so the mate on a part inside it cannot hold.
     await mp.evaluate(ids => window.__sv.asm.setFlexible(ids.sub, false), ids);
     await mp.waitForFunction(id => { const a = window.__sv.asm, i = a.shownIds.indexOf(id); return !a.building && i >= 0 && Math.abs(window.__sv.viewer.parts[i].data.bboxMin[2]) < 1e-3; }, `${ids.sub}/${ids.kid}`, { timeout: 120000 });
-    const rigid = { z: await zOf(), missing: await mp.evaluate(() => window.__sv.asm.solved?.missing ?? []) };
-    check(flex.z === 10 && flex.mark === "flexible" && flex.ok && rigid.z === 0 && rigid.missing.includes("m1"),
+    const rigid = { z: await zOf(), bad: await mp.evaluate(() => window.__sv.asm.solved?.bad ?? []) };
+    check(flex.z === 10 && flex.mark === "flexible" && flex.ok && rigid.z === 0 && rigid.bad.includes("m1"),
       `asm 1.74: flexible sub-assembly solves its parts with the parent's mates; rigid puts them back (FR-ASM-006) (${JSON.stringify({ flex, rigid })})`);
     // Linked component: link the top box to box.mcadprt, change the file to a 20 mm tall box and update links from the folder.
     await mp.evaluate(ids => window.__sv.asm.change(d => { delete d.mates; }), ids);
@@ -25081,6 +25081,61 @@ return res.maxDisplacement;`);
     const sub = await dp.evaluate(() => Object.values(window.__sv.asm.doc.parts).some(p => p.asm));
     check(offered.length === 3 && /^\+.*cube/i.test(offered[0]) && /^-.*Blank.*the part is empty/.test(offered[1]) && first.startsWith("cube") && sub && !errs.length,
       `insert open documents: an open STEP file and an open assembly go in, an empty part is off with the reason (${JSON.stringify({ offered, first, sub, errs })})`);
+    await ctx.close();
+  }
+  // ---------- assembly mates: way round, a face inside a sub-assembly, a pattern's copy, a refused value, a conflict named ----------
+  if (inShard(6)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    const errs = [];
+    dp.on("pageerror", e => errs.push(e.message));
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    await dp.setInputFiles("#file-input", resolve("tests/fixtures/ai/mates.mcadasm"));
+    await dp.waitForFunction(() => window.__sv.viewer.parts.length === 7, null, { timeout: 90000 });
+    const idle = async () => { await dp.waitForTimeout(200); await dp.evaluate(() => window.__sv.asm.idle); await dp.waitForTimeout(200); };
+    await idle();
+    // A click on a face of the n-th shown part whose name starts so, well inside it.
+    const click = async (name, n, kind, ctrl) => {
+      const p = await dp.evaluate(([name, n, kind]) => {
+        const v = window.__sv.viewer, a = window.__sv.asm, i = a.shownIds.map((id, i) => [i, a.anyComp(id)?.name]).filter(x => x[1]?.startsWith(name))[n][0], r = v.renderer.domElement.getBoundingClientRect(), part = v.parts[i];
+        for (let k = 24; k <= 192; k *= 2) for (let x = 1; x < k; x++) for (let y = 1; y < k; y++) {
+          const h = v.pickMeshes({ x: (x / k) * 2 - 1, y: (y / k) * 2 - 1 });
+          if (!h || h.object.userData.partIdx !== i) continue;
+          const f = part.data.faces[part.triFace[h.faceIndex]];
+          if (kind === "top" ? !(f.type === "plane" && f.normal[2] > 0.99) : f.type !== "cylinder") continue;
+          const sx = (x / k) * r.width, sy = (1 - y / k) * r.height, s = window.__sv.snapper.pick(sx, sy, true);
+          if (s?.edge && s.px <= 8) continue;
+          return [r.left + sx, r.top + sy];
+        }
+      }, [name, n, kind]);
+      if (ctrl) await dp.keyboard.down("Control");
+      await dp.mouse.click(...p);
+      if (ctrl) await dp.keyboard.up("Control");
+      await dp.waitForTimeout(250);
+    };
+    const comp = name => dp.evaluate(name => window.__sv.asm.doc.components.find(c => c.name === name).tf, name);
+    const ok = async () => { await dp.click('#asm-pm [data-a="ok"]'); await idle(); };
+    // Four faces picked before Mate: a hinge, with every selection filled.
+    await click("Pin", 0, "round"); await click("Pin", 0, "top", true); await click("Plate", 0, "round", true); await click("Plate", 0, "top", true);
+    await dp.click('#asm-tools [data-ac="mate"]');
+    const first = await dp.evaluate(() => { const m = window.__sv.asm.mating; return [m.type, !!m.a && !!m.b && !!m.c && !!m.d]; });
+    await dp.click('#asm-pm [data-a="clear"]');
+    await click("Pin", 0, "round"); await click("Stud", 2, "round");
+    await dp.click('#asm-pm [data-al="anti"]'); await ok();
+    const pin = await comp("Pin");
+    await dp.click('#asm-pm [data-mt="distance"]');
+    await click("High", 0, "top"); await click("Plate", 0, "top");
+    await dp.fill('#asm-pm [data-mk="mv"]', "abc"); await dp.press('#asm-pm [data-mk="mv"]', "Tab");
+    const refused = await dp.textContent("#mate-bad-mv");
+    await dp.fill('#asm-pm [data-mk="mv"]', "100/2"); await dp.press('#asm-pm [data-mk="mv"]', "Enter"); await idle();
+    const cart = await comp("Cart"), top = cart[10] * 30 + cart[11];
+    await dp.click('#asm-pm [data-mt="distance"]');
+    await click("High", 0, "top"); await click("Plate", 0, "top");
+    await dp.fill('#asm-pm [data-mk="mv"]', "7"); await dp.press('#asm-pm [data-mk="mv"]', "Tab"); await dp.waitForTimeout(400);
+    const why = await dp.textContent("#asm-pm [data-mstatus]"), n = await dp.evaluate(() => window.__sv.asm.doc.mates.length);
+    check(Math.abs(pin[3] - 90) < 1e-3 && Math.abs(pin[7]) < 1e-3 && pin[10] < -0.999 && /Type a number/.test(refused) && Math.abs(Math.abs(top - 20) - 50) < 1e-3 && /Distance1/.test(why) && first[0] === "hinge" && first[1] && n === 2 && !errs.length,
+      `assembly mates: four faces picked before Mate start a hinge, the pin turned over on a pattern copy, a sub-assembly 50 mm over the plate by a face inside it, a refused value and a conflict explained (${JSON.stringify({ first, at: [pin[3], pin[7], pin[10]], refused, top, why, n, errs })})`);
     await ctx.close();
   }
   // ---------- features of the parts in an assembly's tree: listed, edited from there and back, suppressed, a failed one marked ----------

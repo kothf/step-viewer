@@ -185,7 +185,7 @@ if (on("H")) {
     const dd = await full();
     const tf0 = dd.components[1].tf, n0 = dd.mates?.length ?? 0;
     await coinc();
-    const d2 = await full(), msg = await toastText();
+    const d2 = await full(), msg = `${await toastText()} ${await pg.textContent("#asm-pm [data-mstatus]").catch(() => "")}`;
     const marks = await pg.$$eval("#asm-tree .ft-row", rs => rs.map(r => r.textContent.trim()).filter(t => /\(\+\)|over/i.test(t)));
     const img = await snap(pg, "H2-repeat");
     const moved = d2.components[1].tf.some((v, i) => Math.abs(v - tf0[i]) > 1e-6);

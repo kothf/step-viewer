@@ -98,7 +98,7 @@ function addJson(f: Feature) {
 // ---------- assemblies (FR-SC-175, SC12b) ----------
 
 /** Mate keys a recording can write with `asm.mate`; a mate with any other key is listed as not recorded. */
-const MATE_KEYS = new Set(["id", "name", "type", "a", "b", "align", "value", "flip", "suppressed", "rel"]);
+const MATE_KEYS = new Set(["id", "name", "type", "a", "b", "align", "way", "value", "flip", "suppressed", "rel"]);
 const SCRIPTED_MATES = new Set(["coincident", "parallel", "perpendicular", "tangent", "concentric", "distance", "angle", "lock"]);
 const PATTERN_KEYS = new Set(["id", "name", "kind", "seeds", "dir", "count", "spacing", "equal", "flip"]);
 /** Assembly keys a recording writes; a change to any other one is listed as not recorded. */
@@ -186,7 +186,7 @@ export function recordAsmChange(before: AsmDoc, after: AsmDoc, name = after.name
       const opt: string[] = [];
       if (m.value != null) opt.push(`value: ${round(m.type === "angle" ? m.value * R2D : m.value)}`);
       if (m.flip) opt.push("flip: true");
-      if (m.align) opt.push(`align: ${js(m.align)}`);
+      if (m.way ?? m.align) opt.push(`align: ${js(m.way ?? m.align)}`);
       opt.push(`name: ${js(m.name)}`);
       out.push(`a.mate(${js(m.type)}, ${ref(after, m.a)}, ${ref(after, m.b)}, { ${opt.join(", ")} });`);
       if (m.suppressed) out.push(`a.suppressMate(${js(m.name)});`);

@@ -88,6 +88,25 @@ export function placePlanes(doc: AsmDoc, geo: PartGeo, find: Find = id => doc.co
   return out;
 }
 
+/**
+ * A face, edge or vertex of a component inside a rigid sub-assembly, as geometry of the sub-assembly itself: `@in:<child
+ * path>|<face>`. A mate stores it as the shown component (`<sub>/<child>`); the solver sees the whole sub-assembly move.
+ */
+export const innerRef = (path: string, face: string) => `@in:${path}|${face}`;
+export function innerOf(face: string): { path: string; face: string } | null {
+  if (!face.startsWith("@in:")) return null;
+  const i = face.indexOf("|");
+  return { path: face.slice(4, i), face: face.slice(i + 1) };
+}
+function innerGeo(sub: AsmDoc, part: string, path: string, face: string, geo: PartGeo, depth: number): Geo | null {
+  if (depth > 8) return null;
+  const [head, ...rest] = path.split("/"), c = sub.components.find(x => x.id === head);
+  if (!c || c.suppressed) return null;
+  const e = sub.parts[c.part], key = `${part}/${c.part}`;
+  const g = rest.length ? (e?.asm ? innerGeo(e.asm, key, rest.join("/"), face, geo, depth + 1) : null) : geo(key, face);
+  return g && placeGeo(g, c.tf);
+}
+
 /** `geo` with a sub-assembly's own origin and planes added (its part entry holds an assembly). */
 function geoOf(doc: AsmDoc, geo: PartGeo, depth: number): PartGeo {
   const subs = new Map<string, Map<string, PlacedPlane>>();
@@ -96,6 +115,8 @@ function geoOf(doc: AsmDoc, geo: PartGeo, depth: number): PartGeo {
     if (!sub) return geo(part, face);
     const o = originOf(face);
     if (o) return originGeo(o);
+    const inside = innerOf(face);
+    if (inside) return innerGeo(sub, part, inside.path, inside.face, geo, depth);
     const id = planeIdOf(face);
     if (!id || depth > 8) return null;
     let m = subs.get(part);
@@ -105,14 +126,20 @@ function geoOf(doc: AsmDoc, geo: PartGeo, depth: number): PartGeo {
   };
 }
 
-/** `geo` for a mate solve or a pattern: the assembly's origin and planes answer too. `placed` = `placePlanes` of the document. */
-export function withPlanes(doc: AsmDoc, geo: PartGeo, placed: Map<string, PlacedPlane>): PartGeo {
+/**
+ * `geo` for a mate solve or a pattern: the assembly's origin and planes answer too. `placed` = `placePlanes` of the
+ * document, `copies` = the components patterns and mirrors add, by id (`@in:<id>|<face>` of the assembly).
+ */
+export function withPlanes(doc: AsmDoc, geo: PartGeo, placed: Map<string, PlacedPlane>, copies?: Map<string, { part: string; tf: Tf }>): PartGeo {
   const inner = geoOf(doc, geo, 0);
   return (part, face) => {
     if (face.startsWith("@pa:")) { const l = placed.get(face.slice(4))?.local; return l ? planeGeo(l) : null; }
     if (part !== ASM_HOME) return inner(part, face);
     const o = originOf(face);
     if (o) return originGeo(o);
+    // A pattern's or mirror's copy: where it stands now.
+    const copy = innerOf(face), at = copy && copies?.get(copy.path), g = at && inner(at.part, copy!.face);
+    if (copy) return at && g ? placeGeo(g, at.tf) : null;
     const w = placed.get(planeIdOf(face) ?? "")?.world;
     return w ? planeGeo(w) : null;
   };

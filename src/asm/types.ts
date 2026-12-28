@@ -123,6 +123,9 @@ export interface Mate {
   b: MateRef;
   /** Normals the same way (aligned) or opposite (anti, the default for face to face). */
   align?: "aligned" | "anti";
+  /** The same for Concentric, Parallel, Limit distance and two axes, and the side of the face for Tangent (aligned = in
+   * front of it); absent = either (`solver.ts` `alignField`). */
+  way?: "aligned" | "anti";
   /** Distance (mm) or angle (rad). */
   value?: number;
   /** Distance or angle measured to the other side. */
