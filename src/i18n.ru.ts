@@ -9191,6 +9191,8 @@ export const RU: Record<string, string> = {
   "Clean up all renames, fully defines what it can and removes empty sketches and folders in one undo step. Linking sizes and deleting sketches with curves are left to you": "«Убрать всё» переименует, полностью определит что сможет и удалит пустые эскизы и папки одним шагом отмены. Связать размеры и удалить эскизы с кривыми решаете вы",
   "New name for {name}": "Новое имя для {name}",
   "Rename {name}": "Переименовать {name}",
+  "{name} is already in this part. Type another name.": "{name} уже есть в этой детали. Введите другое имя.",
+  "Equations use this sketch's dimensions: name it with letters, digits, _ and dots, without spaces.": "Размеры этого эскиза используются в уравнениях: в его имени допустимы буквы, цифры, _ и точки, без пробелов.",
   "{n} free direction|{n} free directions": "{n} свободное направление|{n} свободных направления|{n} свободных направлений",
   "Fully define": "Определить полностью",
   "Fully define {name}": "Полностью определить {name}",

@@ -11,8 +11,10 @@ import type { Viewer } from "../viewer/Viewer";
 import { panelLack, toast } from "../ui";
 import { viewItemShown } from "../viewItems";
 import { guessHows, HOW_ICON, HOW_LABEL, howsOf, type PlaneHow, type PlanePlace, type RefGeo } from "../refPlane";
+import { entryAt } from "../docLinks";
+import { stdLabel } from "../stdLabel";
 import type { V3 } from "../model/types";
-import { ASM_HOME, frameOfGeo, planeIdOf, planeName, placePlanes, planeRef, stdPlace, STD_PLANES, worldRef, type PartGeo, type PlacedPlane } from "./planes";
+import { ASM_HOME, frameOfGeo, planeIdOf, planeName, placePlanes, planeRef, stdKeyOf, stdPlace, STD_PLANES, worldRef, type PartGeo, type PlacedPlane } from "./planes";
 import { originOf, refKind } from "./refGeo";
 import type { Geo } from "./solver";
 import type { AsmDoc, AsmPlane, AsmPlaneRef, Component, MateRef, Tf } from "./types";
@@ -76,11 +78,11 @@ export function rowFeature(id: string | null): { comp: string; feature: string }
   return id.startsWith("cp:") && rest.startsWith("@pl:") ? { comp: id.slice(3, k), feature: rest.slice(4) } : null;
 }
 
-/** A component's own planes for its tree rows and names: the standard ones, its origin and its reference planes. */
+/** A component's own planes for its tree rows and names (as shown): the standard ones, its origin and its reference planes. */
 export function componentPlanes(doc: AsmDoc, c: Component): { face: string; label: string; std: boolean }[] {
-  const e = doc.parts[c.part];
+  const e = entryAt(doc, c.part) ?? entryAt(doc, c.part.replace(/~m\d$/, "")), from = e?.asm ?? e?.doc;
   const own = e?.asm ? (e.asm.planes ?? []).map(p => ({ id: p.id, name: p.name })) : (e?.doc.features ?? []).filter(f => f.type === "plane" && !f.suppressed).map(f => ({ id: f.id, name: f.name }));
-  return [...STD_PLANES.map(([, face, label]) => ({ face, label, std: true })), { face: "@o:O", label: "Origin", std: true }, ...own.map(p => ({ face: `@pl:${p.id}`, label: p.name, std: false }))];
+  return [...STD_PLANES.map(([k, face]) => ({ face, label: stdLabel(from, k), std: true })), { face: "@o:O", label: stdLabel(from, "O"), std: true }, ...own.map(p => ({ face: `@pl:${p.id}`, label: p.name, std: false }))];
 }
 
 export class PlaneTool {
@@ -119,12 +121,11 @@ export class PlaneTool {
   }
 
   name(r: MateRef): string {
-    const doc = this.host.doc(), s = STD_PLANES.find(x => x[1] === r.face);
-    if (s) return t(s[2]);
-    if (r.face === "@o:O") return t("Origin");
+    const doc = this.host.doc(), std = stdKeyOf(r.face);
+    if (r.comp === ASM_HOME && std) return stdLabel(doc, std);
     if (r.comp === ASM_HOME) return doc?.planes?.find(p => p.id === planeIdOf(r.face))?.name ?? t("Missing plane");
     const c = this.host.find(r.comp);
-    return (doc && c && componentPlanes(doc, c).find(p => p.face === r.face)?.label) || t("Missing plane");
+    return (doc && c && componentPlanes(doc, c).find(p => p.face === r.face)?.label) || (std ? stdLabel(null, std) : t("Missing plane"));
   }
 
   // ---------- the view ----------
@@ -154,7 +155,7 @@ export class PlaneTool {
       this.group.add(planeArt(v, f, { centre, half: [s, s], color, opacity: strong ? 0.16 : hov ? 0.12 : wants ? 0.09 : 0.05, width: strong ? 2 : 1.2, name, key, depth: !strong && !hov && !wants }));
       marks.delete(key);
     };
-    for (const [k, , label] of STD_PLANES) add(`std:${k}`, stdPlace(k), t(label), wants || (on && !!doc.stdShown?.includes(k)), PLANE_COLORS[k], new THREE.Vector3());
+    for (const [k] of STD_PLANES) add(`std:${k}`, stdPlace(k), stdLabel(doc, k), wants || (on && !!doc.stdShown?.includes(k)), PLANE_COLORS[k], new THREE.Vector3());
     const find = (id: string) => { const c = this.host.find(id); return c && tfs?.[id] ? { ...c, tf: tfs[id] } : c; };
     const placed = doc.planes?.length ? placePlanes(doc, this.host.geo, find) : new Map<string, PlacedPlane>();
     for (const p of doc.planes ?? []) {

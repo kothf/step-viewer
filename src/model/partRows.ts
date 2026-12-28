@@ -71,6 +71,22 @@ export function tidyPart(d: PartDoc) {
   if (d.freezeAfter && !have.has(d.freezeAfter)) delete d.freezeAfter;
 }
 
+/** Why a feature cannot have a name (an interface text and its values), or null. `shown` = a feature's name as the tree shows it. */
+export function featureNameProblem(d: PartDoc, id: string, name: string, shown: (name: string) => string): { key: string; params: Record<string, string> } | null {
+  const f = d.features.find(x => x.id === id);
+  if (!f) return null;
+  if (d.features.some(g => g !== f && (g.name === name || shown(g.name) === name))) return { key: "{name} is already in this part. Type another name.", params: { name } };
+  // Expressions read a dimension as one word, "D1@Sketch1", so a sketch they use keeps to letters and digits.
+  if (f.type === "sketch" && /[^\w.а-я]/i.test(name)) {
+    const probe = JSON.parse(JSON.stringify(d)) as PartDoc;
+    renameFeature(probe, id, name);
+    const now = probe.features.find(x => x.id === id)!;
+    now.name = f.name;
+    if (JSON.stringify(probe) !== JSON.stringify(d)) return { key: "Equations use this sketch's dimensions: name it with letters, digits, _ and dots, without spaces.", params: {} };
+  }
+  return null;
+}
+
 /** Renames a feature; dimensions are used as "D1@Sketch1", so expressions follow a sketch's new name (FR-SK-065). */
 export function renameFeature(d: PartDoc, id: string, name: string) {
   const f = d.features.find(x => x.id === id);

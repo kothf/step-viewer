@@ -30,7 +30,10 @@ import { materialTone, NO_COLOR } from "../viewer/autoColor";
 import type { EdgeInfo, FaceInfo, PartData } from "../topology";
 import { pickFacts, NO_PICK, type Pick } from "../ai/pick";
 import { edgeLoop, sameEdges, tangentChain } from "./chain";
-import { absorbedBy, absorbs, renameFeature, tidyPart } from "./partRows";
+import { absorbedBy, absorbs, featureNameProblem, renameFeature, tidyPart } from "./partRows";
+import { setStdName, STD_LABEL, type StdKey } from "./stdNames";
+import { stdLabel } from "../stdLabel";
+import { renameField } from "../renameField";
 import { DocStore, dependants, featureRefs, moved, newPart, nextName, orderProblem, parents, setSuppressed, uid } from "./doc";
 import { hasHolePoints, holeSketchPoints, syncHole } from "./holePos";
 import { canCopy, copyClip, pasteClip, type Clip } from "./paste";
@@ -243,7 +246,6 @@ type Mode =
 type ScopedFeature = ExtrudeFeature | RevolveFeature | SweepFeature | LoftFeature | HoleFeature;
 const isScoped = (f: Feature): f is ScopedFeature => f.type === "extrude" || f.type === "revolve" || f.type === "sweep" || f.type === "loft" || f.type === "hole";
 /** The Plane panel's boxes and conditions (shared words with the assembly's Plane command). */
-const STD_LABEL = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" } as const;
 const PLANE_SLOTS = ["First reference", "Second reference", "Third reference"];
 type Focus = "pr1" | "pr2" | "wbodies" | "wbound" | "wfaces" | "wf1" | "wf2" | "tsurf" | "ttool" | "keep" | "fs1" | "fs2" | "fc" | "main" | "bodies" | "base" | "axis" | "upto" | "start" | "origin" | "cx" | "cz" | "seeds" | "psketch" | "hupto" | "upbody" | "upto2" | "upbody2" | "mthick" | "dir" | "dir2" | "mplane" | "faces" | "hplane" | "hsketch" | "pts" | "nplane" | "sbv" | "contours" | "skip" | "pref" | "pref2" | "scope" | "smvertex" | "cpath" | "fregion" | "hold" | "dfrom" | "dtool";
 type CopyFeature = MirrorFeature | LinearPatternFeature | CircularPatternFeature | SketchPatternFeature;
@@ -280,7 +282,6 @@ const SEED_TYPES = new Set(["extrude", "revolve", "mirror", "lpattern", "cpatter
 const canSeed = (f: Feature | undefined) => !!f && (SEED_TYPES.has(f.type) || f.type === "thread");
 
 const DEFAULT_COLOR: V3 = NO_COLOR;
-const STD_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
 /** Tree icons by feature type. */
 /** Feature commands that never take a plane: the standard planes stay out of the view while they are open. */
 const NO_PLANES = new Set<string>(["smbase", "smflange", "smhem", "smflat", "smtab", "smbend", "smjog", "smcorner", "smclosed", "smmiter", "smswept", "smloft", "smcross", "smvent", "smform", "smunfold", "smfold", "smrelief", "smgusset", "smcut", "smconvert", "sminsert", "smtabslot", "smrip", "member", "endcap", "gusset", "weldbead", "trimext", "extrude", "revolve", "fillet", "chamfer", "shell", "thread", "sweep", "loft", "rib", "delface", "moveface", "dome", "wrap", "deform", "combine", "indent", "delbody", "movebody", "scale", "heal", "import", "sketch3d", "custom", "helix", "curve", "point", "csys", "lpattern", "cpattern", "spattern", "flex", "intersect", "split", "knit", "thicken", "offsurf", "extendsurf", "untrimsurf", "fillsurf", "loftsurf", "sweepsurf", "planesurf", "extsurf", "revsurf", "replaceface"]);
@@ -323,6 +324,9 @@ const eyeButton = (hidden: boolean, name: string) => {
 
 /** A feature's picture in a tree (a markup string). */
 export const featureGlyph = (f: Feature) => (f.type === "extrude" && f.op === "cut" ? ICONS.cut : f.type === "custom" && f.icon ? esc(f.icon) : ICONS[f.type] ?? icon("body"));
+
+/** The standard plane or origin a tree row shows. */
+const stdOfRow = (id: string): StdKey | null => (id === "origin" ? "O" : id.startsWith("std:") ? id.slice(4) as StdKey : null);
 
 /** A default feature name ("Extrude2") in the interface language; renamed features stay as typed. */
 export function featureLabel(name: string) {
@@ -3158,8 +3162,8 @@ export class ModelController {
     // A step with its own translation ("Delete sketch items") is used whole, not as Delete + a feature name.
     const tr = t(label);
     if (tr !== label) return tr;
-    const m = /^(Add|Edit|Delete) (.+)$/.exec(label);
-    if (m) return t(`${m[1]} {name}`, { name: featureLabel(m[2]) });
+    const m = /^(Add|Edit|Delete|Rename) (.+)$/.exec(label);
+    if (m) return t(`${m[1]} {name}`, { name: Object.values(STD_LABEL).includes(m[2]) ? t(m[2]) : featureLabel(m[2]) });
     return tr === label && lang() !== "en" ? null : tr;
   }
   private undoTip(redo = false) {
@@ -3511,6 +3515,12 @@ export class ModelController {
     if (id.startsWith("folder:")) {
       const g = this.doc.folders?.find(x => `folder:${x.id}` === id), v = name.trim();
       if (g && v && v !== g.name) this.store!.change(`Rename ${g.name}`, d => { d.folders!.find(x => x.id === g.id)!.name = v; });
+      return;
+    }
+    const std = stdOfRow(id);
+    if (std) {
+      const old = this.doc.stdNames?.[std] ?? STD_LABEL[std];
+      if (name.trim() !== stdLabel(this.doc, std)) this.store!.change(`Rename ${old}`, d => setStdName(d, std, name, t(STD_LABEL[std])));
       return;
     }
     const f = this.store?.feature(id);
@@ -4565,7 +4575,7 @@ export class ModelController {
     // Delete on a body or folder row does what its menu's Delete does (it did nothing).
     else if ((k === "delete" || k === "backspace") && inTree && m.kind === "none" && this.selected?.startsWith("body:")) { stop(); this.deleteBody(this.selected.slice(5)); }
     else if ((k === "delete" || k === "backspace") && inTree && m.kind === "none" && this.selected?.startsWith("folder:") && this.selected !== "folder:bodies" && this.selected !== "folder:cutlist") { stop(); this.deleteFolder(this.selected.slice(7)); }
-    else if (k === "f2" && feat) { stop(); this.startRename(feat.id); }
+    else if (k === "f2" && (feat || (m.kind === "none" && this.renamable(this.selected)))) { stop(); this.startRename(this.selected!); }
   }
 
   private pickPlane(e: PointerEvent) {
@@ -5060,7 +5070,7 @@ export class ModelController {
 
   private refLabel(r: PlaneRef | undefined): string {
     if (!r) return t("None");
-    if ("std" in r) return t(STD_NAMES[r.std]);
+    if ("std" in r) return stdLabel(this.doc, r.std);
     if ("plane" in r) { const f = this.store?.feature(r.plane); return f ? featureLabel(f.name) : t("Missing"); }
     // A plane of the assembly or of a component is named itself; a face by what it is on.
     if ("ctx" in r) return r.ctx.face.startsWith("@") ? t("{name} (external)", { name: r.ctx.label ?? r.ctx.comp }) : t("Face of {name} (external)", { name: r.ctx.label ?? r.ctx.comp });
@@ -7725,7 +7735,7 @@ export class ModelController {
   private planeOf(id: string): (SizedPlane & { name: string }) | null {
     const v = this.host.viewer, b = v.parts.length ? v.bounds : null, ok = !!b && !b.isEmpty();
     const s = ok ? Math.max(b!.getSize(new THREE.Vector3()).length() * 0.45, 20) : 60;
-    if (id.startsWith("std:")) { const k = id.slice(4) as "XY" | "XZ" | "YZ", f = STD_FRAMES[k]; return f ? { id, frame: f, centre: new THREE.Vector3(), half: s, name: t(STD_LABEL[k]) } : null; }
+    if (id.startsWith("std:")) { const k = id.slice(4) as "XY" | "XZ" | "YZ", f = STD_FRAMES[k]; return f ? { id, frame: f, centre: new THREE.Vector3(), half: s, name: stdLabel(this.doc, k) } : null; }
     const f = this.store?.feature(id), fr = this.last?.frames[id];
     if (f?.type !== "plane" || !fr) return null;
     const c = ok ? b!.getCenter(new THREE.Vector3()) : new THREE.Vector3(), n = new THREE.Vector3(...fr.n);
@@ -7753,7 +7763,7 @@ export class ModelController {
     const plot = !std && !!this.simHook?.plotting();
     for (const k of ["XY", "XZ", "YZ"] as const) {
       const sel = this.selected === `std:${k}`;
-      if (std || sel || (!plot && viewItemShown("planes") && (this.stdOn(k) || (wanted && !this.doc.stdHidden?.includes(k))))) square(STD_FRAMES[k], sel ? 0xf08c00 : colors[k], { std: k }, std ? 0.12 : sel ? 0.14 : 0.05, true, undefined, !std && !sel, std || sel ? t(STD_LABEL[k]) : undefined);
+      if (std || sel || (!plot && viewItemShown("planes") && (this.stdOn(k) || (wanted && !this.doc.stdHidden?.includes(k))))) square(STD_FRAMES[k], sel ? 0xf08c00 : colors[k], { std: k }, std ? 0.12 : sel ? 0.14 : 0.05, true, undefined, !std && !sel, std || sel ? stdLabel(this.doc, k) : undefined);
     }
     // Reference planes, centred where the model's centre projects onto them.
     const centre = b && !b.isEmpty() ? b.getCenter(new THREE.Vector3()) : new THREE.Vector3();
@@ -9837,9 +9847,9 @@ export class ModelController {
     html += row("equations", icon("equations"), d.vars?.length ? t("Equations ({n})", { n: d.vars.length }) : t("Equations"), "", " ft-plane");
     for (const std of ["XZ", "XY", "YZ"] as const) {
       const hid = !this.stdOn(std);
-      html += row(`std:${std}`, icon(`plane${std}`), t(STD_NAMES[std]), `<span class="ft-tools">${eyeButton(hid, t(STD_NAMES[std]))}</span>`, ` ft-plane${hid ? " hid" : ""}`);
+      html += row(`std:${std}`, icon(`plane${std}`), stdLabel(d, std), `<span class="ft-tools">${eyeButton(hid, stdLabel(d, std))}</span>`, ` ft-plane${hid ? " hid" : ""}`);
     }
-    html += row("origin", icon("origin"), t("Origin"), "", " ft-plane");
+    html += row("origin", icon("origin"), stdLabel(d, "O"), "", " ft-plane");
     html += this.bodiesRows(row);
     html += cutListRows(this.cutItems(), !this.closedFolders.has("cutlist"), row, this.doc.cutProps, this.doc.subWelds);
     html += `</div>`;
@@ -9963,11 +9973,11 @@ export class ModelController {
         const a = (e.target as HTMLElement).closest<HTMLElement>("[data-a]")?.dataset.a;
         // Ctrl+click picks several bodies or cut list items, so the menu's Hide, Material… and sub-weldment act on all (exam #12).
         const kind = !a && this.mode.kind === "none" ? this.multiKind(id) : null;
-        // Two slow clicks on a feature's name rename it, as in other CAD apps and file managers (two quick ones edit it).
+        // Two slow clicks on a name rename the row, as in other CAD apps and file managers (two quick ones edit it).
         const was = this.slowClick, plain = !e.ctrlKey && !e.metaKey && !e.shiftKey && !!(e.target as HTMLElement).closest(".ft-name");
         clearTimeout(this.slowTimer);
-        this.slowClick = plain && kind === "feature" ? { id, at: e.timeStamp } : null;
-        if (plain && was?.id === id && this.selected === id && kind === "feature" && e.detail === 1 && e.timeStamp - was.at > 600 && e.timeStamp - was.at < 2500)
+        this.slowClick = plain && !a && this.mode.kind === "none" && this.renamable(id) ? { id, at: e.timeStamp } : null;
+        if (plain && was?.id === id && this.selected === id && this.slowClick && e.detail === 1 && e.timeStamp - was.at > 600 && e.timeStamp - was.at < 2500)
           this.slowTimer = window.setTimeout(() => { if (this.mode.kind === "none" && this.selected === id) this.startRename(id); }, 450);
         if (kind) {
           // Shift+click takes every row from the selected one to this one.
@@ -10127,7 +10137,7 @@ export class ModelController {
         else if (e.key === "Enter" && id === "configs") { e.preventDefault(); this.editConfigs(); }
         else if (id.startsWith("folder:") && (e.key === "Enter" || (e.key === "ArrowLeft") === !this.closedFolders.has(id.slice(7)) && (e.key === "ArrowLeft" || e.key === "ArrowRight"))) { e.preventDefault(); this.toggleFolder(id.slice(7)); $("#mc-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`)?.focus(); }
         else if (r.classList.contains("ft-parentrow") && (e.key === "ArrowLeft") === !this.closedFeats.has(id) && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); this.toggleFeat(id); $("#mc-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`)?.focus(); }
-        else if ((id.startsWith("folder:") || id.startsWith("wsub:") || id.startsWith("body:")) && e.key === "F2") { e.preventDefault(); this.startRename(id); }
+        else if ((id.startsWith("folder:") || id.startsWith("wsub:") || id.startsWith("body:") || (!!stdOfRow(id) && this.mode.kind === "none")) && e.key === "F2") { e.preventDefault(); this.startRename(id); }
         else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && this.store!.feature(id)) {
           // Alt+↑/↓ moves the feature past its neighbour (keyboard reorder).
           e.preventDefault();
@@ -10241,6 +10251,7 @@ export class ModelController {
     if (this.clip && (id.startsWith("std:") || (f?.type === "plane" && !f.suppressed))) items.push([t("Paste (Ctrl+V)"), () => this.pasteFeature(id.startsWith("std:") ? { std: id.slice(4) as "XY" } : { plane: id })]);
     if (id.startsWith("std:") || f?.type === "plane") items.push([t("Sketch on this plane"), () => void this.createSketch(id.startsWith("std:") ? { std: id.slice(4) as "XY" } : { plane: id })]);
     if (id.startsWith("std:")) items.push([!this.stdOn(id.slice(4) as "XY") ? t("Show") : t("Hide"), () => this.toggleHidden(id)]);
+    if (stdOfRow(id) && this.mode.kind === "none") items.push([t("Rename"), () => this.startRename(id)]);
     if (f?.type === "sketch") items.push([this.sketchShown(f) ? t("Hide") : t("Show"), () => this.toggleHidden(f.id)]);
     if (f) {
       items.push([f.type === "sketch" ? t("Edit sketch") : t("Edit feature"), () => this.editFeature(f.id)]);
@@ -10335,7 +10346,6 @@ export class ModelController {
 
   private closeMenu() { const m = document.getElementById("mc-menu"); if (m && !m.hidden) { m.hidden = true; m.innerHTML = ""; } }
 
-  /** Rename in place (F2, or the menu). */
   /** A body's name in the Bodies folder: the user's, else the feature that made it (with [k] for its later bodies). */
   bodyName(key: string): string {
     const own = this.doc.bodies?.[key]?.name;
@@ -10435,36 +10445,29 @@ export class ModelController {
     this.renderTree();
   }
 
+  /** Rows whose name can be changed: features, planes and the origin, bodies, folders and sub-weldments. */
+  private renamable(id: string | null) { return !!id && id !== "folder:bodies" && id !== "folder:cutlist" && (!!stdOfRow(id) || /^(folder|body|wsub):/.test(id) || !!this.store?.feature(id)); }
+
+  /** Rename in place (F2, the menu, or a second slow click). */
   startRename(id: string) {
     const folder = id.startsWith("folder:") ? this.doc.folders?.find(g => `folder:${g.id}` === id) : undefined;
     const body = id.startsWith("body:") ? id.slice(5) : null;
     const sw = id.startsWith("wsub:") ? this.doc.subWelds?.find(x => `wsub:${x.id}` === id) : undefined;
-    const f = this.store?.feature(id);
+    const f = this.store?.feature(id), std = stdOfRow(id);
     const row = $("#mc-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`);
     const name = row?.querySelector<HTMLElement>(".ft-name");
-    if ((!f && !folder && !body && !sw) || !row || !name) return;
-    const inp = document.createElement("input");
-    inp.className = "ft-ren";
-    inp.value = folder ? folder.name : sw ? sw.name : body ? this.bodyName(body) : featureLabel(f!.name);
-    inp.setAttribute("aria-label", t("New name"));
-    inp.setAttribute("translate", "no");
-    name.replaceWith(inp);
-    inp.focus();
-    inp.select();
-    let done = false;
-    const finish = (apply: boolean) => {
-      if (done) return;
-      done = true;
-      if (apply) this.rename(id, inp.value);
-      this.renderTree();
-      $("#mc-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`)?.focus();
-    };
-    inp.addEventListener("keydown", e => {
-      e.stopPropagation();
-      if (e.key === "Enter") { e.preventDefault(); finish(true); }
-      else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+    if ((!f && !folder && !body && !sw && !std) || !row || !name) return;
+    clearTimeout(this.slowTimer);
+    renameField(name, {
+      value: folder ? folder.name : sw ? sw.name : body ? this.bodyName(body) : std ? stdLabel(this.doc, std) : featureLabel(f!.name),
+      empty: std ? t(STD_LABEL[std]) : undefined,
+      problem: f && (v => { const p = featureNameProblem(this.doc, id, v, featureLabel); return p ? t(p.key, p.params) : ""; }),
+      done: v => {
+        if (v !== null) this.rename(id, v);
+        this.renderTree();
+        $("#mc-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`)?.focus();
+      },
     });
-    inp.addEventListener("blur", () => finish(true));
   }
 
   // ---------- Property panel ----------
@@ -10663,7 +10666,7 @@ export class ModelController {
         + `<div class="pm-field"><span>${esc(t("X axis"))}</span><button class="pm-box${ed.pickX ? " focus" : ""}" data-a="xpick" title="${esc(t("Click, then click a straight edge: the sketch X axis runs along it"))}">${esc(ed.xAxis ? t("Edge") : t("Plane direction"))}</button></div>`
         + (ed.xAxis ? `<label class="chk pm-chk"><input type="checkbox" data-a="xflip"${ed.xAxis.flip ? " checked" : ""} />${esc(t("Reverse X axis"))}</label><button class="btn small" data-a="xclear">${esc(t("Use the plane direction"))}</button>` : "")
         : head(t("Sketch"), this.afterSketch ? t("Pick a plane or a flat face for the sketch, or a sketch in the tree.") : t("Pick a plane or a flat face for the sketch.")))
-        + `<div class="pm-planes">${(["XY", "XZ", "YZ"] as const).map(s => `<button class="btn small" data-std="${s}">${esc(t(STD_NAMES[s]))}</button>`).join("")}</div>`;
+        + `<div class="pm-planes">${(["XY", "XZ", "YZ"] as const).map(s => `<button class="btn small" data-std="${s}">${esc(stdLabel(this.doc, s))}</button>`).join("")}</div>`;
       pm.querySelectorAll<HTMLElement>("[data-std]").forEach(b => b.addEventListener("click", () => this.planePicked({ std: b.dataset.std as "XY" })));
       pm.querySelector("[data-a=ok]")?.addEventListener("click", () => this.ok());
       pm.querySelector("[data-a=cancel]")?.addEventListener("click", () => void this.cancel());

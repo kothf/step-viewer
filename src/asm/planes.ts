@@ -3,6 +3,7 @@
 // the origin, `@pl:<id>` for a plane. A plane whose references all sit on one component belongs to that component (its
 // `home`): it moves with it, and the mate solver sees it as that component's geometry (`@pa:<id>`).
 import { frameOn, placePlane, PlaneError, type PlanePlace, type RefGeo } from "../refPlane";
+import type { StdKey } from "../model/stdNames";
 import type { V3 } from "../model/types";
 import { applyDir, applyPoint, compose, IDENTITY, invert } from "./math";
 import { originGeo, originOf } from "./refGeo";
@@ -16,6 +17,8 @@ export const planeIdOf = (face: string) => (face.startsWith("@pl:") ? face.slice
 /** The assembly's standard planes as references, with their names: Front, Top, Right as other CAD apps list them. */
 export const STD_PLANES = [["XZ", "@o:ZX", "Front (XZ)"], ["XY", "@o:XY", "Top (XY)"], ["YZ", "@o:YZ", "Right (YZ)"]] as const;
 export type StdPlane = (typeof STD_PLANES)[number][0];
+/** The standard plane or origin a reference names, or null. */
+export const stdKeyOf = (face: string): StdKey | null => (face === "@o:O" ? "O" : STD_PLANES.find(s => s[1] === face)?.[0] ?? null);
 
 /** Geometry of a named reference in its part's (or sub-assembly's) coordinates, by part key. */
 export type PartGeo = (part: string, face: string) => Geo | null;

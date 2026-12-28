@@ -1143,12 +1143,13 @@ try {
     const w0 = await pg.$eval("#g-canvas", c => c.getBoundingClientRect().width);
     const dur = await pg.$eval("#app", a => parseFloat(getComputedStyle(a).transitionDuration) * 1000);
     await pg.keyboard.press("Control+BracketLeft");
-    await pg.waitForTimeout(300);
+    // The 180 ms slide takes longer on a busy runner: wait for the width it ends at, not a fixed time.
+    await pg.waitForFunction(w => document.querySelector("#g-canvas").getBoundingClientRect().width > w + 200, w0, { timeout: 5000 }).catch(() => {});
     const col = await pg.evaluate(() => ({ cls: document.querySelector("#app").classList.contains("no-left"), w: document.querySelector("#g-canvas").getBoundingClientRect().width, exp: document.querySelector("#nav-toggle").getAttribute("aria-expanded") }));
     await openBoard(pg, "light");
     const kept = await pg.evaluate(() => document.querySelector("#app").classList.contains("no-left"));
     await pg.click("#nav-toggle");
-    await pg.waitForTimeout(300);
+    await pg.waitForFunction(() => getComputedStyle(document.querySelector("#g-left")).display !== "none", null, { timeout: 5000 }).catch(() => {});
     const back = await pg.evaluate(() => !document.querySelector("#app").classList.contains("no-left") && getComputedStyle(document.querySelector("#g-left")).display !== "none");
     check(col.cls && col.w > w0 + 200 && col.exp === "false" && kept && back && dur > 0 && dur < 200, `ui: Ctrl+[ / hamburger collapse the layer panel (${dur} ms), state kept after reload`);
 
@@ -25224,6 +25225,17 @@ return res.maxDisplacement;`);
     await dp.keyboard.press("Control+z"); await dp.keyboard.press("Control+z"); await idle();
     check(rows.join() === "Extrude1,Sketch1,Cut1,Sketch2,Half" && /^Fillet1: /.test(mark ?? "") && after === 3 && !ghosts && sup.includes("Cut1") && (await high()) === 0 && !errs.length,
       `part features in an assembly: listed under the part, edited from there and back, suppressed, undone, a failed one marked (${JSON.stringify({ rows, mark, after, ghosts, sup, errs })})`);
+    // Renamed in place: the assembly's Front plane by F2, a part's by its menu, two features never by one name (1.1062).
+    await dp.click('#asm-tree [data-id="std:XZ"] .ft-name'); await dp.keyboard.press("F2");
+    await dp.fill("#asm-tree .ft-ren", "Wall"); await dp.keyboard.press("Enter"); await idle();
+    await dp.click('#asm-tree .ft-cplane[data-id$="|@o:ZX"] >> nth=0', { button: "right" });
+    await dp.click('#asm-menu button:has-text("Rename")');
+    await dp.fill("#asm-tree .ft-ren", "Mounting face"); await dp.keyboard.press("Enter"); await idle();
+    await dp.click('#asm-tree .ft-feat:has-text("Cut1") .ft-name'); await dp.keyboard.press("F2");
+    await dp.fill("#asm-tree .ft-ren", "Extrude1"); await dp.keyboard.press("Enter");
+    const twice = await dp.textContent("#asm-tree .ft-renwhy"); await dp.keyboard.press("Escape"); await idle();
+    const kept = await dp.evaluate(() => { const d = window.__sv.asm.doc; return [d.stdNames?.XZ, Object.values(d.parts).map(p => p.doc.stdNames?.XZ).filter(Boolean).join(), document.querySelector('#asm-tree [data-id="std:XZ"] .ft-name').textContent]; });
+    check(kept.join() === "Wall,Mounting face,Wall" && /^Extrude1 is already/.test(twice) && !errs.length, `rename planes in an assembly and in a part, a name used twice is refused in place (${JSON.stringify({ kept, twice, errs })})`);
     await ctx.close();
   }
   // ---------- planes of an assembly: made from a face, followed by a mate, mirrored about, kept in the file ----------

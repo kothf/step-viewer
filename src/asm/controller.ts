@@ -23,7 +23,10 @@ import { journalDrop } from "../model/journal";
 import { overwriteAsk, saveFailText, writeHandle } from "../saveFile";
 import { t, onLangChange } from "../i18n";
 import { featureGlyph, featureLabel, statusText } from "../model/controller";
-import { deleteFeature as dropFeature, flatRows, frozenFeature, onlyImported, partRows, renameFeature, tidyPart, type PartRow } from "../model/partRows";
+import { setStdName, STD_LABEL } from "../model/stdNames";
+import { stdLabel } from "../stdLabel";
+import { renameField } from "../renameField";
+import { deleteFeature as dropFeature, featureNameProblem, flatRows, frozenFeature, onlyImported, partRows, renameFeature, tidyPart, type PartRow } from "../model/partRows";
 import { panelLack, askFileName, confirmModal, focusPanel, toast, untoast } from "../ui";
 import { pickColour } from "../colorPick";
 import { askAsmProps } from "./propsDlg";
@@ -74,7 +77,7 @@ import { findMaterial, toRef, type MatRef } from "../tools/materials";
 import { FASTENERS, TOOLBOX_GROUPS, defaultLength, fastenerInfo, fastenerOfId, fastenerLengths, fastenerName, fastenerPart, fastenerSizes, lengthFor, lengthLabel, searchFasteners, sizeForHole, type FastenerKind, type ToolboxGroup } from "./fasteners";
 import { fastenerShape, shapeSvg, shapeVolume, type ToolShape } from "./toolboxShape";
 import { fanById, fanRatings } from "../flow/fans";
-import { ASM_HOME, planeIdOf, placePlanes, STD_PLANES, usersOf, withPlanes, worldRef, type StdPlane } from "./planes";
+import { ASM_HOME, planeIdOf, placePlanes, stdKeyOf, STD_PLANES, usersOf, withPlanes, worldRef, type StdPlane } from "./planes";
 import { onViewItems } from "../viewItems";
 import { componentPlanes, featRow, PlaneTool, rowFeature, rowRef } from "./planeTool";
 import { solveAsm } from "./solveAsm";
@@ -168,7 +171,6 @@ type PopupItem = [string, () => void] | DocRow;
 const SOURCE_TYPES = `${PART_EXT},${ASM_EXT},.step,.stp,.iges,.igs,.brep`;
 const FOREIGN = /\.(step|stp|iges|igs|brep)$/i;
 const MATE_TYPES: MateType[] = ["coincident", "parallel", "perpendicular", "tangent", "concentric", "lock", "distance", "angle"];
-const STD_PLANE_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
 const ADV_TYPES: MateType[] = ["symmetric", "width", "limitdist", "limitangle"];
 const MECH_TYPES: MateType[] = ["hinge", "slot", "gear", "screw", "rack", "coupler", "ujoint", "path", "cam", "pcentre"];
 const MATE_ICON: Record<MateType, string> = iconSet<MateType>({
@@ -474,11 +476,11 @@ export class AsmController {
         const d = this.doc;
         if (!d) return "";
         if (this.simKey?.doc !== d) {
-          const { studies: _s, motions: _m, views: _v, explodes: _e, states: _t, name: _n, ...rest } = d as AsmDoc & { states?: unknown };
+          const { studies: _s, motions: _m, views: _v, explodes: _e, states: _t, name: _n, stdNames: _sn, ...rest } = d as AsmDoc & { states?: unknown };
           // a component's colour and transparency are looks: results stay valid when a display state changes them;
           // the names and places of the files (set by a save into the folder) and the parts' own studies do not
           // change the model either, so results kept with the file still fit when it is opened again
-          const parts = Object.fromEntries(Object.entries(rest.parts).map(([k, { file: _f, link: _l, doc, ...p }]) => { const { studies: _ps, ...pd } = doc; return [k, { ...p, doc: pd }]; }));
+          const parts = Object.fromEntries(Object.entries(rest.parts).map(([k, { file: _f, link: _l, doc, ...p }]) => { const { studies: _ps, stdNames: _pn, ...pd } = doc; return [k, { ...p, doc: pd }]; }));
           const text = stableJson({ ...rest, parts, components: rest.components.map(({ color: _c, opacity: _o, ...c }) => c) });
           let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
           for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
@@ -757,7 +759,7 @@ export class AsmController {
 
   /** A change a lightweight assembly can show without building: no part, mate, pattern or feature changes, and no mated component moves. */
   private lightSafe(a: AsmDoc, b: AsmDoc) {
-    const rest = (d: AsmDoc) => JSON.stringify({ ...d, components: 0, name: 0, props: 0, views: 0, explodes: 0, states: 0, activeState: 0, motions: 0, studies: 0, stdShown: 0 });
+    const rest = (d: AsmDoc) => JSON.stringify({ ...d, components: 0, name: 0, props: 0, views: 0, explodes: 0, states: 0, activeState: 0, motions: 0, studies: 0, stdShown: 0, stdNames: 0 });
     if (rest(a) !== rest(b)) return false;
     const mated = new Set<string>();
     for (const m of b.mates ?? []) if (!m.suppressed) for (const r of JSON.stringify(m).matchAll(/"comp":"([^"]*)"/g)) mated.add(topOf(r[1]));
@@ -983,7 +985,9 @@ export class AsmController {
     if (!top || !this.doc) return t(redo ? "Redo (Ctrl+Y)" : "Undo (Ctrl+Z)");
     const other = restore<AsmDoc>(top);
     const n = redo ? stepName(this.doc, other) : stepName(other, this.doc);
-    if (n.params && STD_PLANES.some(([, , l]) => l === n.params!.name)) n.params = { ...n.params, name: t(String(n.params.name)) };
+    const say = (v: string | number) => (Object.values(STD_LABEL).includes(String(v)) ? t(String(v)) : featureLabel(String(v)));
+    if (n.params?.old !== undefined) n.params = { old: say(n.params.old), name: say(n.params.name) };
+    else if (n.params?.name !== undefined && Object.values(STD_LABEL).includes(String(n.params.name))) n.params = { ...n.params, name: t(String(n.params.name)) };
     return t(redo ? "Redo: {what} (Ctrl+Y)" : "Undo: {what} (Ctrl+Z)", { what: t(n.key, n.params) });
   }
 
@@ -2866,7 +2870,7 @@ export class AsmController {
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Mirror components"))}</h3><span class="pm-okc"><button class="pm-ok" data-a="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-a="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + `<fieldset class="pm-group"><legend>${esc(t("Mirror plane"))}</legend><div class="pm-field"><span>${esc(t("Reference"))}</span><button class="pm-box${p.focus === "dir" ? " focus" : ""}" data-focus="dir" translate="no">${esc(p.dir ? this.refText(p.dir) : t("Click a face"))}</button></div>`
       + `<p class="pm-help muted">${esc(t("Click a flat face, or a plane in the view or the tree."))}</p>`
-      + `<div class="pm-planes" role="group" aria-label="${esc(t("Planes of the assembly"))}">${STD_PLANES.map(([, f, label]) => `<button class="btn small${p.dir?.comp === ASM_HOME && p.dir.face === f ? " on" : ""}" data-mporg="${f}" aria-pressed="${p.dir?.comp === ASM_HOME && p.dir.face === f}">${esc(t(label))}</button>`).join("")}</div>`
+      + `<div class="pm-planes" role="group" aria-label="${esc(t("Planes of the assembly"))}">${STD_PLANES.map(([k, f]) => `<button class="btn small${p.dir?.comp === ASM_HOME && p.dir.face === f ? " on" : ""}" data-mporg="${f}" aria-pressed="${p.dir?.comp === ASM_HOME && p.dir.face === f}">${esc(stdLabel(this.doc, k))}</button>`).join("")}</div>`
       + `</fieldset>`
       + `<fieldset class="pm-group"><legend>${esc(t("Components to mirror"))}</legend><div class="pm-field"><span>${esc(t("Seeds"))}</span><button class="pm-box${p.focus === "seeds" ? " focus" : ""}" data-focus="seeds" translate="no">${esc(seeds)}</button></div></fieldset>`
       + (p.seeds.length ? `<fieldset class="pm-group"><legend>${esc(t("Opposite hand"))}</legend><ul class="pm-list asm-hands">${rows}</ul><p class="pm-help muted">${esc(t("Ticked: a mirrored version (left and right hand), made from the part and updated with it. Not ticked: the same part, turned round."))}</p></fieldset>` : "");
@@ -4527,33 +4531,48 @@ export class AsmController {
     if ((this.doc?.states?.length ?? 0) < 2) { toast(t("An assembly keeps at least one display state."), true); return; }
     this.change(d => { deleteState(d, id); });
   }
-  private renameState(id: string) {
-    const row = $("#asm-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`), name = row?.querySelector<HTMLElement>(".ft-name");
-    // Display states, configurations, (exam #80) mates, and every other named row: components, patterns, exploded views, assembly features.
-    const named = (d: AsmDoc | null | undefined): { name: string } | undefined => d?.states?.find(s => s.id === id) ?? d?.configs?.find(s => s.id === id) ?? d?.mates?.find(s => s.id === id)
-      ?? d?.components.find(s => s.id === id) ?? d?.patterns?.find(s => s.id === id) ?? d?.explodes?.find(s => s.id === id) ?? d?.features?.find(s => s.id === id) ?? d?.planes?.find(s => s.id === id);
-    const rf = rowFeature(id), ft = rf && this.featureOf(rf.comp, rf.feature);
-    const st = ft ? { name: featureLabel(ft.f.name) } : named(this.doc);
-    if (!row || !name || !st) return;
-    const inp = document.createElement("input");
-    inp.className = "ft-ren";
-    inp.value = st.name;
-    inp.setAttribute("aria-label", t("New name"));
-    inp.setAttribute("translate", "no");
-    name.replaceWith(inp);
-    inp.focus();
-    inp.select();
-    let done = false;
-    const finish = (apply: boolean) => {
-      if (done) return;
-      done = true;
-      const v = inp.value.trim();
-      if (ft && apply && v && v !== st.name) this.changePart(rf.comp, d => renameFeature(d, rf.feature, v));
-      else if (apply && v && v !== st.name) this.change(d => { const s2 = named(d); if (s2) s2.name = v; });
-      else this.renderTree();
+  /** The name a tree row can change, and how: the assembly's planes, components, mates and every other named item, and what a component holds (its planes, origin and features). */
+  private nameOf(id: string): { value: string; empty?: string; problem?(v: string): string; set(v: string): void } | null {
+    const doc = this.doc;
+    if (!doc) return null;
+    const ref = rowRef(doc, id), std = ref && stdKeyOf(ref.face), rf = rowFeature(id);
+    /** What a component holds, changed in the entry itself: every copy of it follows. */
+    const inside = (comp: string, fn: (d: PartDoc | AsmDoc) => void) => {
+      const key = this.entryOf(comp)?.c.part;
+      if (key) this.change(a => { const e = entryAt(a, key); if (e) fn(e.asm ?? e.doc); });
     };
-    inp.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); finish(true); } else if (e.key === "Escape") { e.preventDefault(); finish(false); } });
-    inp.addEventListener("blur", () => finish(true));
+    if (ref && std) {
+      const e = ref.comp === ASM_HOME ? null : this.entryOf(ref.comp)?.e, at = ref.comp === ASM_HOME ? doc : e?.asm ?? e?.doc;
+      return at ? { value: stdLabel(at, std), empty: t(STD_LABEL[std]), set: v => (at === doc ? this.change(d => setStdName(d, std, v, t(STD_LABEL[std]))) : inside(ref.comp, d => setStdName(d, std, v, t(STD_LABEL[std])))) } : null;
+    }
+    if (rf && !id.startsWith("cg:")) {
+      const ft = this.featureOf(rf.comp, rf.feature), pl = ft ? undefined : this.entryOf(rf.comp)?.e.asm?.planes?.find(p => p.id === rf.feature);
+      if (pl) return { value: pl.name, set: v => inside(rf.comp, d => { const p = (d as AsmDoc).planes?.find(x => x.id === pl.id); if (p) p.name = v; }) };
+      return ft && {
+        value: featureLabel(ft.f.name),
+        problem: v => { const p = featureNameProblem(ft.d, rf.feature, v, featureLabel); return p ? t(p.key, p.params) : ""; },
+        set: v => this.changePart(rf.comp, d => renameFeature(d, rf.feature, v)),
+      };
+    }
+    const named = (d: AsmDoc): { name: string } | undefined => [d.states, d.configs, d.mates, d.components, d.patterns, d.explodes, d.features, d.planes].flatMap(l => (l ?? []) as { id: string; name: string }[]).find(x => x.id === id);
+    const it = named(doc);
+    return it ? { value: it.name, set: v => this.change(d => { const x = named(d); if (x) x.name = v; }) } : null;
+  }
+
+  /** Rename in place (F2, the menu, or a second slow click on the name). */
+  private renameState(id: string) {
+    const name = $("#asm-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"] .ft-name`), n = this.nameOf(id);
+    if (!name || !n) return;
+    clearTimeout(this.slowTimer);
+    hideCtxBar();
+    renameField(name, {
+      value: n.value, empty: n.empty, problem: n.problem,
+      done: v => {
+        if (v !== null && v !== n.value && (v || n.empty)) n.set(v);
+        else this.renderTree();
+        $("#asm-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+      },
+    });
   }
 
   /** The assembly this sub-assembly was opened from, and how to show it again (set by the document tabs). */
@@ -4686,7 +4705,7 @@ export class AsmController {
       + `<p id="asm-pn-err" class="pm-err" role="alert"${r.err ? "" : " hidden"}>${esc(r.err ?? "")}</p>`
       + `<p class="pm-help muted">${esc(this.doc?.components.length ? t("Click a flat face of a component: the first sketch goes on it and follows it.") : t("No component to sketch on yet: use a plane of the assembly origin."))}</p>`
       + `<p class="pm-help muted">${esc(t("Or sketch on a plane of the assembly origin:"))}</p>`
-      + `<div class="pm-planes">${(["XY", "XZ", "YZ"] as const).map(s => `<button class="btn small" data-std="${s}">${esc(t(STD_PLANE_NAMES[s]))}</button>`).join("")}</div>`
+      + `<div class="pm-planes">${(["XY", "XZ", "YZ"] as const).map(s => `<button class="btn small" data-std="${s}">${esc(stdLabel(this.doc, s))}</button>`).join("")}</div>`
       + `<div class="pm-bare"><button class="btn small" data-a="origin">${esc(t("Start without a sketch"))}</button></div>`
       + `<p class="pm-help muted">${esc(t("It opens in its own tab. Return to assembly adds it, fixed in place, and Save writes its own file beside the assembly."))}</p></fieldset>`;
     const ni = pm.querySelector<HTMLInputElement>("[data-pn]")!;
@@ -4821,7 +4840,7 @@ export class AsmController {
   /** What can be done with a plane row: icons for the toolbar, and the right-click menu's list. */
   private planeItems(id: string): [string, () => void][] {
     const doc = this.doc!, ref = rowRef(doc, id)!, own = doc.planes?.find(p => p.id === id), f = this.planes.frame(ref);
-    if (id === "origin" || id.endsWith("|@o:O")) return [];
+    if (id === "origin" || id.endsWith("|@o:O")) return [[t("Rename"), () => this.renameState(id)]];
     // A part's own reference plane is a feature of that part as well.
     const rf = rowFeature(id), feat = rf ? this.featureItems(rf.comp, rf.feature) as [string, () => void][] : [];
     return [
@@ -4830,7 +4849,8 @@ export class AsmController {
       ...(ref.comp === ASM_HOME ? [[this.planeHidden(id) ? t("Show") : t("Hide"), () => this.togglePlane(id)] as [string, () => void]] : []),
       ...(f ? [[t("Normal to"), () => this.host.normalTo?.(f.n)], [t("Offset plane…"), () => this.startPlane(undefined, ref)], [t("Section view here"), () => this.host.sectionAt?.(f.o, f.n)], [t("New part on this plane"), () => { this.startPlacing(); this.placeOn(ref); }]] as [string, () => void][] : []),
       ...(own?.size ? [[t("Size to the model"), () => this.change(d => { const p = d.planes?.find(x => x.id === id); if (p) delete p.size; })] as [string, () => void]] : []),
-      ...(own ? [[t("Rename"), () => this.renameState(id)], [t("Delete"), () => void this.deletePlane(id)]] as [string, () => void][] : []),
+      ...(feat.length ? [] : [[t("Rename"), () => this.renameState(id)] as [string, () => void]]),
+      ...(own ? [[t("Delete"), () => void this.deletePlane(id)] as [string, () => void]] : []),
       ...feat.slice(1),
     ];
   }
@@ -6496,7 +6516,7 @@ export class AsmController {
 
   /** What unfolds under a component: its planes and origin, then its features, or a sub-assembly's planes. */
   private innerRows(c: Component, e: AsmDoc["parts"][string], row: TreeRow, all: boolean): string {
-    return componentPlanes(this.doc!, { ...c, part: c.part.replace(/~m\d$/, "") }).filter(p => p.std || e.asm).map(p => row(`cp:${c.id}|${p.face}`, icon(p.face === "@o:O" ? "origin" : p.face === "@o:XY" ? "planeXY" : p.face === "@o:ZX" ? "planeXZ" : p.face === "@o:YZ" ? "planeYZ" : "plane"), p.std ? t(p.label) : p.label, " ft-plane ft-cplane")).join("")
+    return componentPlanes(this.doc!, { ...c, part: c.part.replace(/~m\d$/, "") }).filter(p => p.std || e.asm).map(p => row(`cp:${c.id}|${p.face}`, icon(p.face === "@o:O" ? "origin" : p.face === "@o:XY" ? "planeXY" : p.face === "@o:ZX" ? "planeXZ" : p.face === "@o:YZ" ? "planeYZ" : "plane"), p.label, " ft-plane ft-cplane")).join("")
       + (e.asm ? "" : this.featureRows(c, e.doc, row, all));
   }
 
@@ -6599,6 +6619,9 @@ export class AsmController {
       ...(sk.length === 1 ? [[`${got.f.type === "hole" ? t("Edit position sketch") : t("Edit sketch")}: ${featureLabel(sk[0].name)}`, () => { this.showFeature(comp, sk[0].id); this.editFeatureOf(comp, sk[0].id); }] as [string, () => void]] : [])];
   }
 
+  private slowClick: { id: string; at: number } | null = null;
+  private slowTimer = 0;
+
   /** Selects a feature's row and unfolds everything above it. */
   private showFeature(comp: string, feature: string) {
     const got = this.featureOf(comp, feature);
@@ -6647,7 +6670,7 @@ export class AsmController {
     // The assembly's own planes above its components, as in other CAD apps (FR-ASM-044); a hidden one is greyed.
     const eye = (id: string) => { const off = this.planeHidden(id), l = off ? t("Show") : t("Hide"); return `<button class="icon${off ? " off" : ""}" tabindex="-1" data-a="peye" title="${esc(l)}" aria-label="${esc(l)}">${icon(off ? "hide" : "show", 16)}</button>`; };
     const pls = this.planes.placed();
-    html += `<div class="ft-group" role="group">${STD_PLANES.map(([k, , label]) => row(`std:${k}`, icon(`plane${k}`), t(label), ` ft-plane${this.planeHidden(`std:${k}`) ? " off" : ""}`, `<span class="ft-tools">${eye(`std:${k}`)}</span>`)).join("")}${row("origin", icon("origin"), t("Origin"), " ft-plane")}</div>`;
+    html += `<div class="ft-group" role="group">${STD_PLANES.map(([k]) => row(`std:${k}`, icon(`plane${k}`), stdLabel(doc, k), ` ft-plane${this.planeHidden(`std:${k}`) ? " off" : ""}`, `<span class="ft-tools">${eye(`std:${k}`)}</span>`)).join("")}${row("origin", icon("origin"), stdLabel(doc, "O"), " ft-plane")}</div>`;
     for (const p of doc.planes ?? []) {
       // While the parts are not built yet a face has no place: that is no error.
       const e = this.light || (this.building && !this.geo.size) ? undefined : pls.get(p.id)?.error, msg = e ? t(e.message) : "";
@@ -6743,6 +6766,11 @@ export class AsmController {
       const id = r.dataset.id!;
       r.addEventListener("click", e => {
         const a = (e.target as HTMLElement).closest<HTMLElement>("[data-a]")?.dataset.a;
+        // Two slow clicks on a name rename the row, as in a part's tree (two quick ones edit it).
+        const was = this.slowClick, plain = !a && !this.picking && !e.ctrlKey && !e.metaKey && !e.shiftKey && !!(e.target as HTMLElement).closest(".ft-name") && !!this.nameOf(id);
+        clearTimeout(this.slowTimer);
+        this.slowClick = plain ? { id, at: e.timeStamp } : null;
+        if (plain && was?.id === id && e.detail === 1 && e.timeStamp - was.at > 600 && e.timeStamp - was.at < 2500) this.slowTimer = window.setTimeout(() => { if (!this.picking) this.renameState(id); }, 450);
         if (a === "vmclear") { this.showMatesOf(null); return; }
         if (a === "twist") { const set = /^c[fgp]:/.test(id) ? this.folded : this.openComps; if (!set.delete(id)) set.add(id); this.renderTree(); return; }
         if (id.startsWith("cg:")) { this.selected = id; this.renderTree(); return; }
@@ -6785,7 +6813,9 @@ export class AsmController {
         this.renderBar();
         if (c && e.detail < 2) this.showRowBar(id);
       });
-      r.addEventListener("dblclick", () => {
+      r.addEventListener("dblclick", e => {
+        clearTimeout(this.slowTimer);
+        if ((e.target as HTMLElement).matches("input")) return;
         const c = this.comp(id), mt = this.doc?.mates?.find(x => x.id === id), pt = this.doc?.patterns?.find(x => x.id === id), xv = this.doc?.explodes?.find(x => x.id === id);
         const af = this.doc?.features?.find(x => x.id === id);
         if (af) { this.startFeature(af); return; }
@@ -7090,6 +7120,9 @@ export class AsmController {
     const c = this.anyComp(ref.comp) ?? (ref.comp === ASM_HOME ? { name: t("Assembly"), part: ASM_HOME } : null), g = c && this.geo.get(c.part)?.get(ref.face);
     const kind = refKind(ref.face), o = originOf(ref.face);
     if (kind === "plane") return `${c?.name ?? "?"}: ${this.planes.name(ref)}`;
+    // A standard plane or origin someone named is called that.
+    const std = stdKeyOf(ref.face), e = std && this.entryOf(ref.comp)?.e;
+    if (std && e && (e.asm ?? e.doc).stdNames?.[std]) return `${c?.name ?? "?"}: ${stdLabel(e.asm ?? e.doc, std)}`;
     const what = o ? t(ORIGIN_LABEL[o])
       : kind === "vertex" ? t("Vertex")
         : kind === "cam" ? (g?.k === "cam" ? t("Cam profile, {n} mm high", { n: String(Math.round((g.cam.h1 - g.cam.h0) * 100) / 100) }) : t("Cam profile"))
