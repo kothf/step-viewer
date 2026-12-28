@@ -1500,14 +1500,16 @@ function staticProblem(inp: RunInput, domains: ReturnType<typeof domainsOf>, ins
 
 /**
  * Smaller cells around the small hollows that carry a high stress (hollows.ts), found by a first quick solve with the plain
- * cells: null when the body has none. Not for nonlinear, printed or contact studies, whose solves are repeated many times.
+ * cells: null when the body has none. A study with large deflection or plasticity is solved linearly there, and contact as
+ * sliding: only where the stress is high matters.
  */
 function finerCells(inp: RunInput, domains: ReturnType<typeof domainsOf>, inside: Inside, h: number, field: ReturnType<typeof tempField> | undefined) {
-  if (inp.finer === false || inp.print || inp.problem.large || inp.problem.plastic || inp.asm?.links?.some(l => l.type === "contact")) return null;
+  if (inp.finer === false) return null;
   const list = (domains ? domains.filter(d => !d.rigid).map(d => d.tris) : [inp.body.tris]).flatMap(t => hollows(t, 1.6 * h));
   if (!list.length) return null;
   progress("cells", 0, 1);
-  const r = solveStatic(staticProblem(inp, domains, inside, h, field, { p: 2 }));
+  const { nonlinear: _, ...linear } = staticProblem(inp, domains, inside, h, field, { p: 2 });
+  const r = solveStatic({ ...linear, links: linear.links?.map(l => (l.type === "contact" ? { a: l.a, b: l.b, type: "sliding" as const } : l)) });
   const pos = Float64Array.from(list.flatMap(q => q.p)), nrm = Float64Array.from(list.flatMap(q => q.n));
   return splitAt(list, r.sample(pos, nrm).vm, inp.body.lo, inp.body.hi, h, (lo, size) => boxState(lo, lo.map(v => v + size), inside) !== 0);
 }
@@ -1539,9 +1541,9 @@ export function pointTractions(st: Study, names: string[], faceAt: ArrayLike<num
 
 /** `inp.wall` less the points where bodies touch, a bolt presses or a spot weld joins: the traction there is not known. */
 function knownWall(inp: RunInput, domains: ReturnType<typeof domainsOf>, h: number): Float32Array | undefined {
-  if (!inp.wall || inp.print || inp.problem.large || inp.problem.plastic) return undefined;
+  if (!inp.wall || inp.problem.large || inp.problem.plastic) return undefined;
   if (!domains) return inp.wall;
-  const w = Float32Array.from(inp.wall), n = w.length, step = (inp.asm?.gap ?? 0) + 2e-3 * h;
+  const w = Float32Array.from(inp.wall), n = w.length, step = Math.max(inp.asm?.gap ?? 0, ...(inp.asm?.links ?? []).map(l => (l.type === "contact" ? l.reach ?? 0 : 0))) + 2e-3 * h;
   // a box round each patch or spot is enough: a point taken for unknown only keeps the plain stress
   const boxes: number[][] = [];
   const box = (p: ArrayLike<number>, stride: number, r: number) => {

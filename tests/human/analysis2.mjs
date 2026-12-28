@@ -124,6 +124,21 @@ await scenarios(pg, [
     const r = await solve("A5"), dw = 0.25, k = (3 - 3.14 * dw + 3.667 * dw ** 2 - 1.527 * dw ** 3) / (1 - dw);
     check("A5", !r.error && near(r.maxVm, 10 * k, 0.05), "the peak beside the hole is Peterson's factor times the pull", { error: r.error, vol: (await part(pg))?.volume, vm: pct(r.maxVm, 10 * k), a: r.accel }, await snap(pg, "A5-result"));
   }],
+  ["A9", "the same strip held at one end: with large deflection (32.4 MPa in CalculiX), then 3D printed (102 MPa)", async () => {
+    await block(100, 40, 10);
+    await holeCut(pg, 0, 0, 5, 10, 10);
+    await mat("S235");
+    await bar("fixed"); await faces(["left", [-50, 12, 5]]); await done();
+    await bar("force"); await faces(["right", [50, 12, 5]]); await set('[data-n="value"]', "4000"); await pg.check('#sim-pm [data-k="flip"]'); await done();
+    await pg.check('#sim-tree [data-k="large"]'); await idle(pg);
+    const r = await solve("A9-large"), n1 = await pg.$('#sim-tree [data-v="holenote"]');
+    check("A9-large", !r.error && near(r.maxVm, 32.39, 0.05) && !n1, "large deflection: the peak beside the hole is CalculiX's", { error: r.error, vm: pct(r.maxVm, 32.39) }, await snap(pg, "A9-large-result"));
+    await pg.uncheck('#sim-tree [data-k="large"]'); await idle(pg);
+    await pg.check('#sim-tree input[data-k="print"]'); await idle(pg);
+    for (const [k, v] of [["pinfill", "20"], ["pbot", "0.7"]]) { await pg.fill(`#sim-tree input[data-k="${k}"]`, v); await pg.press(`#sim-tree input[data-k="${k}"]`, "Tab"); await idle(pg); }
+    const q = await solve("A9-print"), n2 = await txt('#sim-tree [data-v="holenote"]');
+    check("A9-print", !q.error && near(q.maxVm, 102.2, 0.12) && !!n2, "printed: the wall beside the hole carries CalculiX's stress, and a note says it is less exact", { error: q.error, vm: pct(q.maxVm, 102.2), note: n2, print: q.print?.settings }, await snap(pg, "A9-print-result"));
+  }],
   ["A6", "a bar between two walls warmed by 50 K: E α ΔT everywhere", async () => {
     await block(100, 20, 20);
     await mat("S235");
