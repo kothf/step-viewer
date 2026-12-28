@@ -62,7 +62,7 @@ await simCmd(pg, "torque");
 await pg.waitForTimeout(250);
 await clickAt(pg, await screenOf(pg, [30, 15, 20]));
 await pg.waitForTimeout(250);
-const refused = /Click/.test(await draftFaces()) && /cylindrical/.test(await toasts());
+const refused = /Click/.test(await draftFaces()) && /round face/.test(await toasts());
 const took = await pickHole();
 await pg.fill('#sim-pm [data-n="value"]', "20");
 await pg.keyboard.press("Tab");

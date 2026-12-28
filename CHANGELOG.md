@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1063.0] - 2026-12-28
+## [1.1064.0] - 2026-12-28
 
 ### Changed
 
@@ -17,6 +17,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - After an update that changed the modelling kernel, the page could still be handed the kernel of the version before until the next reload.
+
+## [1.1063.0] - 2026-12-28
+
+### Fixed
+
+- Static studies: the peak stress beside a small hole or inside fillet read 7 % too high at the usual three passes, and 24 to 31 % too high at four to six. The analysis now uses smaller cells where such a place carries a high stress, and holds the stress at a free surface to what acts on it. A strip with a 10 mm hole is within 2 % of a fine CalculiX model at three passes and 0.2 % at five. Solving takes about 20 % longer on parts with such places. Results saved before show as they were; solve again for the new values.
+- Torque, Hinge and the axis of a Centrifugal load take any round face: cylinders, cones, fillets round a shaft and other turned faces, not only cylinders. The picked spin axis is drawn on the model.
+- With the panel of a support, load or heat source open, the arrow keys turn the view and Space opens the view picker again. A number typed after clicking a face goes into the panel's value.
+- A support or load whose face is gone says so in the study at once, not only after Solve, and its step is open again.
+- Undo after a refused Solve brings the earlier results back.
+- Thermal studies: a fixed temperature with cooling counts as a heat source in the steps, and the summary counts the heat such a face brings in. Temperatures that differ by less than three digits show enough digits to tell them apart.
+- Russian: the names of the study's steps no longer run into each other, and the results table fits its column.
+
+### Changed
+
+- Studies with contact, large deflection, plasticity or 3D printing do not have the smaller cells yet: their results and report say that the peak beside small holes can read up to a third too high.
+- The highest real stress on a plot is labelled Max. A reversed force or pressure says pull in the study.
+- Study panels no longer repeat their own name over the value, and the deformation scale shows its whole number.
 
 ## [1.1062.0] - 2026-12-28
 
@@ -7924,7 +7942,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1063.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1064.0...HEAD
+[1.1064.0]: https://github.com/kothf/step-viewer/compare/v1.1063.0...v1.1064.0
 [1.1063.0]: https://github.com/kothf/step-viewer/compare/v1.1062.0...v1.1063.0
 [1.1062.0]: https://github.com/kothf/step-viewer/compare/v1.1061.0...v1.1062.0
 [1.1061.0]: https://github.com/kothf/step-viewer/compare/v1.1060.0...v1.1061.0

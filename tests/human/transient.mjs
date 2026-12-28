@@ -34,7 +34,7 @@ const s1 = await pg.evaluate(() => ({ end: !!document.querySelector('#sim-tree [
 check("S1", !s1dis && s1.end && s1.out && s1.t0 && /Transient/.test(s1.kind), "Over time works with no study yet and turns it transient: end time, results interval and start temperature, kind Transient thermal", { ...s1, s1dis }, await snap(pg, "s1-time"));
 
 // S2: no material yet: one message says so, in the Material section, whose box opens the picker (the Time section does not repeat it).
-const s2 = await pg.evaluate(() => { const probs = [...document.querySelectorAll("#sim-tree .sim-prob")].filter(e => /material/i.test(e.textContent ?? "")); return { probs: probs.map(e => e.textContent), rcp: !!document.querySelector('#sim-tree [data-v="rcp"]'), box: document.querySelector('#sim-tree .sim-mat [data-a="mat"]')?.textContent ?? "" }; });
+const s2 = await pg.evaluate(() => { const probs = [...document.querySelectorAll("#sim-tree .sim-prob, #sim-tree [data-v=matneed]")].filter(e => /material/i.test(e.textContent ?? "")); return { probs: probs.map(e => e.textContent), rcp: !!document.querySelector('#sim-tree [data-v="rcp"]'), box: document.querySelector('#sim-tree .sim-mat [data-a="mat"]')?.textContent ?? "" }; });
 check("S2", s2.probs.length === 1 && !s2.rcp && /No material/.test(s2.box), "with no material one message says what is missing, next to the box that picks one", s2, await snap(pg, "s2-nocp"));
 await pg.click('#sim-tree .sim-mat [data-a="mat"]');
 await pg.waitForSelector("#mat-dlg[open]");

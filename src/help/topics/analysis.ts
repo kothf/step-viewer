@@ -21,7 +21,7 @@ ${tryIt("sim:new", "Start a structural study")}
 <h3>Set up and solve</h3>
 <ul class="hp-pts">
 <li><b>New study</b>, then <b>Material</b>: it needs an elastic modulus and Poisson's ratio. <b>In this study</b> under Material picks another material for one study only; the part keeps its own.</li>
-<li><b>Supports</b>: <b>Fixed support</b>, <b>Sliding</b>, <b>Hinge</b> (cylindrical faces) and <b>Fixed in directions</b>. Click faces on the model, then ✓.<ul class="hp-sub">
+<li><b>Supports</b>: <b>Fixed support</b>, <b>Sliding</b>, <b>Hinge</b> (round faces) and <b>Fixed in directions</b>. Click faces on the model, then ✓.<ul class="hp-sub">
 <li>A <b>Fixed support</b> and <b>Fixed in directions</b> can also hold edges or corner points (<b>Holds</b>). The stress right at such a support is a singularity: read it a little away from it.</li>
 </ul></li>
 <li><b>Loads</b>: <b>Force</b>, <b>Pressure</b>, <b>Moment</b> and <b>Gravity</b>.<ul class="hp-sub">
@@ -92,8 +92,8 @@ ${tryIt("sim:newbuckling", "Start a buckling study")}
 <ul class="hp-pts">
 <li><b>Elastic support</b> rests faces on springs: a stiffness per area along the normal and in the face.</li>
 <li><b>Enforced displacement</b> moves faces, edges or points by a distance along X, Y or Z. It is a load by itself, no force needed.</li>
-<li><b>Centrifugal load</b> spins the part about a world axis, or the axis of a clicked cylindrical face, at a speed in rpm.</li>
-<li><b>Torque</b> turns cylindrical faces about their axis.</li>
+<li><b>Centrifugal load</b> spins the part about a world axis, or the axis of a clicked round face, at a speed in rpm.</li>
+<li><b>Torque</b> turns round faces about their axis: cylinders, cones and the fillets round a shaft.</li>
 <li><b>Bearing load</b> presses a force onto the half of a hole or shaft that faces it.</li>
 <li><b>Hydrostatic pressure</b> is a fluid of a given density pressing on the faces below its surface, more with depth.</li>
 <li><b>Remote load</b> is a force and a moment at a point (typed, or picked on the model), carried to the picked faces as if the point were joined to them.</li>
@@ -164,7 +164,7 @@ ${tryIt("sim:new", "Начать прочностной расчёт")}
 <h3>Настройка и расчёт</h3>
 <ul class="hp-pts">
 <li><b>Новое исследование</b>, затем <b>Материал</b>: нужны модуль упругости и коэффициент Пуассона. <b>В этом исследовании</b> в разделе «Материал» задаёт другой материал только для одного исследования; у детали остаётся свой.</li>
-<li><b>Закрепления</b>: <b>Заделка</b>, <b>Скольжение</b>, <b>Шарнир</b> (цилиндрические грани) и <b>По направлениям</b>. Укажите грани на модели и нажмите ✓.</li>
+<li><b>Закрепления</b>: <b>Заделка</b>, <b>Скольжение</b>, <b>Шарнир</b> (круглые грани) и <b>По направлениям</b>. Укажите грани на модели и нажмите ✓.</li>
 <li><b>Нагрузки</b>: <b>Сила</b>, <b>Давление</b>, <b>Момент</b> и <b>Сила тяжести</b>. Значение может быть выражением с единицей или глобальной переменной (<code>2 kN</code>, <code>3 * F</code>); тогда оно следует за переменной.</li>
 <li><b>Сила</b> может действовать и на рёбра (распределяется по их длине) или на вершины: выберите <b>Рёбра</b> или <b>Точки</b> в списке <b>Приложена к</b>.</li>
 <li><b>Заделка</b> и <b>По направлениям</b> так же могут удерживать рёбра или вершины (список <b>Удерживает</b>); напряжение прямо в таком закреплении сингулярно, поэтому смотрите его чуть в стороне.</li>
@@ -232,8 +232,8 @@ ${tryIt("sim:newbuckling", "Начать расчёт устойчивости")
 <ul class="hp-pts">
 <li><b>Упругое закрепление</b> опирает грани на пружины: жёсткость на единицу площади по нормали и в плоскости грани.</li>
 <li><b>Заданное перемещение</b> сдвигает грани, рёбра или точки на расстояние по X, Y или Z. Это само по себе нагрузка, сила не нужна.</li>
-<li><b>Центробежная нагрузка</b> вращает деталь вокруг мировой оси или оси выбранной цилиндрической грани со скоростью в об/мин.</li>
-<li><b>Крутящий момент</b> вращает цилиндрические грани вокруг их оси.</li>
+<li><b>Центробежная нагрузка</b> вращает деталь вокруг мировой оси или оси выбранной круглой грани со скоростью в об/мин.</li>
+<li><b>Крутящий момент</b> вращает круглые грани вокруг их оси: цилиндры, конусы и скругления вала.</li>
 <li><b>Подшипниковая нагрузка</b> прижимает силу к обращённой к ней половине отверстия или вала.</li>
 <li><b>Гидростатическое давление</b>: жидкость данной плотности давит на грани ниже своей поверхности, с глубиной сильнее.</li>
 <li><b>Удалённая нагрузка</b> задаёт силу и момент в точке (введённой или указанной на модели), которые передаются на выбранные грани, как будто точка жёстко связана с ними.</li>

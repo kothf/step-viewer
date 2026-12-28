@@ -11,9 +11,12 @@ export interface TodoItem {
   cmd: string;
 }
 
+/** Heat flows with no source of its own: a face held at a temperature, and another held or cooled one for it to go to. */
+export const heldAndCooled = (sups: { type: string }[]) => sups.some(s => s.type === "temp") && sups.filter(s => s.type === "temp" || s.type === "conv" || s.type === "rad" || s.type === "chassis").length > 1;
+
 /**
  * The steps a study needs: a material (unless the components bring theirs), and for a static study a support
- * (or inertia relief) and a load; for a thermal one a heat source (or two fixed temperatures) and a way out
+ * (or inertia relief) and a load; for a thermal one a heat source (or a fixed temperature and something to cool or hold it) and a way out
  * for the heat. A modal study needs only its material.
  */
 export function studyTodo(st: Study, matOk: boolean, asm: boolean): TodoItem[] {
@@ -22,7 +25,7 @@ export function studyTodo(st: Study, matOk: boolean, asm: boolean): TodoItem[] {
   const out: TodoItem[] = [];
   if (!asm) out.push({ key: "mat", text: "Pick a material", done: matOk, cmd: "mat" });
   if (st.kind === "thermal") {
-    out.push({ key: "heat", text: "Add a heat source", done: loads.length > 0 || sups.filter(s => s.type === "temp").length > 1, cmd: "heat" });
+    out.push({ key: "heat", text: "Add a heat source", done: loads.length > 0 || heldAndCooled(sups), cmd: "heat" });
     out.push({ key: "out", text: "Let the heat out: add surroundings", done: hasSurroundings(st), cmd: "surround" });
   } else if (st.kind !== "modal") {
     out.push({ key: "support", text: "Hold it in place: add a support", done: sups.length > 0 || !!st.settings.relief, cmd: "fixed" });

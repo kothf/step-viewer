@@ -101,7 +101,8 @@ test("hot spots: a sharp inside corner is a singularity, a rounded one is a real
 
   const round = solve(6, 4);
   const hr = hotSpots(round.mesh.pos, round.mesh.index, round.ps, 6, 5, Infinity, round.may);
-  assert.ok(hr.every(h => !h.singular), JSON.stringify(hr));
+  // (the end the bracket is held by, at z = 60, may be flagged: a clamped edge is a singular place)
+  assert.ok(hr.every(h => !h.singular || h.at[2] > 59), JSON.stringify(hr));
   // the fillet carries the highest stress
   assert.ok(hr[0].at[0] < 27 && hr[0].at[2] < 27 && hr[0].at[0] >= 20 - 1e-6);
 });

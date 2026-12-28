@@ -6,7 +6,8 @@ import { MeshBody, insideOf } from "./body";
 import { solveStatic, staticMemory, memoryBudget, momentField, triArea, triNormals, type Bolt, type BoltResult, type Weld, type WeldResult, type Connector, type ConnectorResult, type FaceMass, type Contact, type Load, type Reaction, type Support, type TempField, type StaticResult, type StaticProblem } from "./static";
 import { printField, type PrintField, type PrintSettings } from "./print";
 import { makeGrid, type Grid } from "./grid";
-import { gridTrianglePoints } from "./quad";
+import { boxState, gridTrianglePoints, type Inside } from "./quad";
+import { hollows, splitAt } from "./hollows";
 import { DEFAULT_AMBIENT, DEFAULT_REF, MODAL_PASSES, keepsSplit, enclosureFactor, fanSpeed, GRAVITY, MAX_REFINE, PACKAGE_MIN_POWER, compOf, isThermalType, type Study, type StudyEdge, type StudyPoint } from "./types";
 import { contactPatch, facingPatch, intoPatch, nearPatch } from "../thermal/study";
 import { airMean, forcedH, keepBuild, kmapMean, ktFactor, solveThermal, takeBuild, thermalMemory, transientThermal, type SinkFlow, type ThermalContact, type ThermalLink, type ThermalSink, type ThermalSource, type ThermalExchange, type ExchangeFlow, type KMap } from "./thermal";
@@ -235,10 +236,82 @@ export function positiveAxis(a: ArrayLike<number>): number[] {
   return [s * a[0], s * a[1], s * a[2]];
 }
 
-/** The axis of cylindrical faces as a line: the direction (`axisOf`) and the point nearest to every triangle's normal line. */
+/** Eigenvalues (ascending) and vectors of a symmetric n × n matrix, by Jacobi rotations. */
+function symEigen(S: number[][]): { v: number; x: number[] }[] {
+  const n = S.length, A = S.map(r => r.slice()), V: number[][] = S.map((_, i) => S.map((_, j) => (i === j ? 1 : 0)));
+  for (let sweep = 0; sweep < 60; sweep++) {
+    let off = 0, dia = 0;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { if (i === j) dia += A[i][i] ** 2; else off += A[i][j] ** 2; }
+    if (off <= 1e-28 * dia) break;
+    for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) {
+      if (A[p][q] === 0) continue;
+      const h = (A[q][q] - A[p][p]) / (2 * A[p][q]), t = (h >= 0 ? 1 : -1) / (Math.abs(h) + Math.sqrt(h * h + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+      for (let k = 0; k < n; k++) { const x = A[k][p], y = A[k][q]; A[k][p] = c * x - s * y; A[k][q] = s * x + c * y; }
+      for (let k = 0; k < n; k++) { const x = A[p][k], y = A[q][k]; A[p][k] = c * x - s * y; A[q][k] = s * x + c * y; }
+      for (let k = 0; k < n; k++) { const x = V[k][p], y = V[k][q]; V[k][p] = c * x - s * y; V[k][q] = s * x + c * y; }
+    }
+  }
+  return A.map((r, i) => ({ v: r[i], x: V.map(row => row[i]) })).sort((a, b) => a.v - b.v);
+}
+
+/**
+ * The axis of any turned face (a cone, a fillet round an edge, a revolved profile): the one line every normal line
+ * meets. In line coordinates a normal line (n, c × n) meets the axis (a, p × a) when a·(c × n) + n·(p × a) = 0, so the
+ * axis is the smallest eigenvector of the sum of those rows. A flat face and a ball have many such lines: none is given.
+ */
+function turnedAxis(tris: ArrayLike<number>): { p: number[]; axis: number[] } | null {
+  // the lines are taken at the corners, along the mean normal there: a facet's own normal belongs to its middle line, not
+  // to its centroid, which would tilt the axis of a part-turn face
+  const tn = triNormals(tris), ta = triNormals(tris, true), at = new Map<string, number>(), cs: number[] = [], n: number[] = [], ar: number[] = [];
+  const corner = (o: number) => {
+    const k = `${Math.round(tris[o] * 1e6)},${Math.round(tris[o + 1] * 1e6)},${Math.round(tris[o + 2] * 1e6)}`;
+    let i = at.get(k);
+    if (i === undefined) { at.set(k, (i = ar.length)); cs.push(tris[o], tris[o + 1], tris[o + 2]); n.push(0, 0, 0); ar.push(0); }
+    return i;
+  };
+  for (let t = 0; t < ta.length; t++) {
+    const v = [corner(9 * t), corner(9 * t + 3), corner(9 * t + 6)];
+    for (let k = 0; k < 3; k++) {
+      const [a, b, c] = [v[k], v[(k + 1) % 3], v[(k + 2) % 3]];
+      const u = [0, 1, 2].map(i => cs[3 * b + i] - cs[3 * a + i]), w = [0, 1, 2].map(i => cs[3 * c + i] - cs[3 * a + i]);
+      // weighed by the angle at the corner, so the two halves of one flat facet count once
+      const g = Math.acos(Math.max(-1, Math.min(1, (u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (Math.hypot(...u) * Math.hypot(...w) || 1))));
+      for (let i = 0; i < 3; i++) n[3 * a + i] += g * tn[3 * t + i];
+      ar[a] += ta[t] / 3;
+    }
+  }
+  const nt = ar.length, cen = [0, 0, 0];
+  let area = 0;
+  for (let t = 0; t < nt; t++) {
+    const l = Math.hypot(n[3 * t], n[3 * t + 1], n[3 * t + 2]) || 1;
+    for (let i = 0; i < 3; i++) { n[3 * t + i] /= l; cen[i] += ar[t] * cs[3 * t + i]; }
+    area += ar[t];
+  }
+  if (!(area > 0)) return null;
+  for (let i = 0; i < 3; i++) cen[i] /= area;
+  // lengths in units of the faces' size, so that directions and moments weigh alike
+  let L = 0;
+  for (let t = 0; t < nt; t++) L += ar[t] * Math.hypot(cs[3 * t] - cen[0], cs[3 * t + 1] - cen[1], cs[3 * t + 2] - cen[2]);
+  L /= area;
+  if (!(L > 0)) return null;
+  const M = Array.from({ length: 6 }, () => new Array<number>(6).fill(0));
+  for (let t = 0; t < nt; t++) {
+    const c = [0, 1, 2].map(i => (cs[3 * t + i] - cen[i]) / L), m = [n[3 * t], n[3 * t + 1], n[3 * t + 2]];
+    const row = [c[1] * m[2] - c[2] * m[1], c[2] * m[0] - c[0] * m[2], c[0] * m[1] - c[1] * m[0], m[0], m[1], m[2]];
+    for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) M[i][j] += (ar[t] / area) * row[i] * row[j];
+  }
+  const e = symEigen(M), a = e[0].x.slice(0, 3), q = e[0].x.slice(3), l = Math.hypot(a[0], a[1], a[2]);
+  if (e[0].v > 1e-3 || e[1].v < 1e-3 || e[1].v < 8 * e[0].v || l < 1e-3) return null;
+  const axis = a.map(v => v / l), b = q.map(v => v / l);
+  // the point of the axis nearest to the faces' centre: a × (p × a)
+  const p = [axis[1] * b[2] - axis[2] * b[1], axis[2] * b[0] - axis[0] * b[2], axis[0] * b[1] - axis[1] * b[0]].map((v, i) => cen[i] + v * L);
+  return { p, axis };
+}
+
+/** The axis of round faces as a line: of cylinders the direction (`axisOf`) and the point nearest to every triangle's normal line, else `turnedAxis`. */
 export function axisLine(tris: ArrayLike<number>): { p: number[]; axis: number[] } | null {
   const axis = axisOf(tris);
-  if (!axis) return null;
+  if (!axis) return turnedAxis(tris);
   const n = triNormals(tris), ar = triNormals(tris, true);
   // Σ a (I − n nᵀ) p = Σ a (I − n nᵀ) c, with the axis direction pinned at the centroid
   const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], r = [0, 0, 0], cen = [0, 0, 0];
@@ -316,7 +389,7 @@ export function studyProblem(st: Study, b: SimBody): StudyProblem {
     const sup: Support = { tris, mode: (s.type === "disp" ? "dirs" : s.type) as Support["mode"] };
     moved(sup);
     if (s.type === "hinge") {
-      const axis = axisOf(tris);
+      const axis = axisLine(tris)?.axis;
       if (!axis) { out.problems.push({ id: s.id, code: "E-SIM-HINGE" }); continue; }
       sup.axis = axis; sup.axialFree = s.axialFree;
     }
@@ -1066,8 +1139,12 @@ export interface RunInput {
   /** Where results are wanted: positions and outward normals (3 each). */
   pos: Float32Array;
   nrm: Float32Array;
+  /** The normal traction known at those points, MPa (`faceTractions`): 0 on a free face, NaN where it is not known. */
+  wall?: Float32Array;
   /** Cells aimed for (default 150). */
   cells?: number;
+  /** False: no smaller cells around small hollows (`finerCells`), for comparisons. */
+  finer?: boolean;
   /** A thermal study: conductivity W/(mm·K) and its set-up. `mat`, `problem` and the structural parts are not used. */
   /**
    * Assemblies: `ks` = each region's conductivity (the regions are then solved as bodies joined where they
@@ -1409,6 +1486,86 @@ function nonlinearOf(inp: RunInput, domains?: unknown[]): { nonlinear: NonNullab
   return { nonlinear: { geo: !!inp.problem.large, ...(plastic ? { plastic } : {}), frames: { pos: inp.pos, nrm: inp.nrm } } };
 }
 
+/** The solver's problem of one pass of a static study. */
+function staticProblem(inp: RunInput, domains: ReturnType<typeof domainsOf>, inside: Inside, h: number, field: ReturnType<typeof tempField> | undefined, pass: Pick<Parameters<typeof solveStatic>[0], "p" | "grid" | "prev" | "degrees">): Parameters<typeof solveStatic>[0] {
+  const pfield = printOf(inp, domains);
+  return {
+    lo: inp.body.lo, hi: inp.body.hi, inside, h, ...pass, domains, gap: inp.asm?.gap, links: inp.asm?.links, bolts: inp.bolts, welds: inp.welds, connectors: inp.problem.connectors, masses: inp.problem.masses,
+    mat: { E: inp.mat.E, nu: inp.mat.nu, rho: inp.mat.rho }, ...(pfield ? { print: pfield } : {}),
+    fixed: inp.problem.fixed, loads: inp.problem.loads, gravity: inp.problem.gravity, spin: inp.problem.spin, relief: inp.problem.relief, memory: inp.memory,
+    ...(nonlinearOf(inp, domains) ?? {}),
+    ...(field ? { thermo: { alpha: inp.temp!.alpha, ...(domains && inp.temp!.alphas ? { alphas: inp.temp!.alphas } : {}), ref: inp.problem.thermo!.ref, field, tris: inp.problem.thermo!.tris } } : {}),
+  };
+}
+
+/**
+ * Smaller cells around the small hollows that carry a high stress (hollows.ts), found by a first quick solve with the plain
+ * cells: null when the body has none. Not for nonlinear, printed or contact studies, whose solves are repeated many times.
+ */
+function finerCells(inp: RunInput, domains: ReturnType<typeof domainsOf>, inside: Inside, h: number, field: ReturnType<typeof tempField> | undefined) {
+  if (inp.finer === false || inp.print || inp.problem.large || inp.problem.plastic || inp.asm?.links?.some(l => l.type === "contact")) return null;
+  const list = (domains ? domains.filter(d => !d.rigid).map(d => d.tris) : [inp.body.tris]).flatMap(t => hollows(t, 1.6 * h));
+  if (!list.length) return null;
+  progress("cells", 0, 1);
+  const r = solveStatic(staticProblem(inp, domains, inside, h, field, { p: 2 }));
+  const pos = Float64Array.from(list.flatMap(q => q.p)), nrm = Float64Array.from(list.flatMap(q => q.n));
+  return splitAt(list, r.sample(pos, nrm).vm, inp.body.lo, inp.body.hi, h, (lo, size) => boxState(lo, lo.map(v => v + size), inside) !== 0);
+}
+
+/**
+ * The normal traction a static study puts on each named face, MPa: 0 on a face nothing acts on, −p under pressures, NaN
+ * where a support, another load or a joint leaves it unknown.
+ */
+export function faceTractions(st: Study, names: string[]): Float32Array {
+  const off = new Set(st.suppressed ?? []), out = new Float32Array(names.length), at = new Map<string, number[]>();
+  names.forEach((n, i) => { const l = at.get(n); if (l) l.push(i); else at.set(n, [i]); });
+  const on = (faces: { name: string }[] | undefined, v: number) => { for (const f of faces ?? []) for (const i of at.get(f.name) ?? []) out[i] += v; };
+  for (const s of st.supports) if (!off.has(s.id) && !st.settings.relief && !isThermalType(s.type)) on(s.faces, NaN);
+  for (const l of st.loads) {
+    if (off.has(l.id) || isThermalType(l.type) || l.type === "gravity" || l.type === "centrifugal" || l.type === "temperature") continue;
+    if (l.type === "flowp") return out.fill(NaN);
+    on(l.faces, l.type === "pressure" ? (l.flip ? 1 : -1) * (l.value?.v ?? 0) : NaN);
+  }
+  for (const c of st.connectors ?? []) if (!off.has(c.id)) { on(c.faces, NaN); on(c.faces2, NaN); }
+  for (const m of st.masses ?? []) if (!off.has(m.id)) on(m.faces, NaN);
+  return out;
+}
+
+/** `faceTractions` at points: `faceAt` = each point's face by index into `names`, −1 = on none or on several. */
+export function pointTractions(st: Study, names: string[], faceAt: ArrayLike<number>): Float32Array {
+  const f = faceTractions(st, names);
+  return Float32Array.from({ length: faceAt.length }, (_, i) => (faceAt[i] >= 0 ? f[faceAt[i]] : NaN));
+}
+
+/** `inp.wall` less the points where bodies touch, a bolt presses or a spot weld joins: the traction there is not known. */
+function knownWall(inp: RunInput, domains: ReturnType<typeof domainsOf>, h: number): Float32Array | undefined {
+  if (!inp.wall || inp.print || inp.problem.large || inp.problem.plastic) return undefined;
+  if (!domains) return inp.wall;
+  const w = Float32Array.from(inp.wall), n = w.length, step = (inp.asm?.gap ?? 0) + 2e-3 * h;
+  // a box round each patch or spot is enough: a point taken for unknown only keeps the plain stress
+  const boxes: number[][] = [];
+  const box = (p: ArrayLike<number>, stride: number, r: number) => {
+    const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (let i = 0; i + 2 < p.length; i += stride) for (let a = 0; a < 3; a++) { b[a] = Math.min(b[a], p[i + a] - r); b[3 + a] = Math.max(b[3 + a], p[i + a] + r); }
+    if (b[0] <= b[3]) boxes.push(b);
+  };
+  for (const b of inp.bolts ?? []) { box(b.a, 3, step); box(b.b, 3, step); }
+  for (const q of inp.welds ?? []) for (let i = 0; i + 5 < (q.spots?.length ?? 0); i += 6) box(Array.from(q.spots!).slice(i, i + 3), 3, (q.d ?? 0) + step);
+  const dbox = domains.map(d => { const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; for (let i = 0; i < d.tris.length; i++) { const a = i % 3; b[a] = Math.min(b[a], d.tris[i]); b[3 + a] = Math.max(b[3 + a], d.tris[i]); } return b; });
+  const within = (b: number[], x: number, y: number, z: number) => x >= b[0] && y >= b[1] && z >= b[2] && x <= b[3] && y <= b[4] && z <= b[5];
+  for (let i = 0; i < n; i++) {
+    if (!(w[i] === w[i])) continue;
+    const x = inp.pos[3 * i], y = inp.pos[3 * i + 1], z = inp.pos[3 * i + 2];
+    if (boxes.some(b => within(b, x, y, z))) { w[i] = NaN; continue; }
+    // a step out of its own body, just past the surface or past the joining gap, lands in another body
+    for (const s of step > 4e-3 * h ? [2e-3 * h, step / 2, step] : [2e-3 * h]) {
+      const X = x + s * inp.nrm[3 * i], Y = y + s * inp.nrm[3 * i + 1], Z = z + s * inp.nrm[3 * i + 2];
+      if (domains.some((d, k) => within(dbox[k], X, Y, Z) && d.inside(X, Y, Z))) { w[i] = NaN; break; }
+    }
+  }
+  return w;
+}
+
 export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number, y: number, z: number) => boolean) => void): Generator<PassResult> {
   if (inp.problem.problems.length) throw new Error(`${inp.problem.problems[0].code}: ${inp.problem.problems[0].id}`);
   const field = inp.problem.thermo ? tempField(inp) : undefined;
@@ -1421,15 +1578,16 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
   const h = cellSize(inp.body, inp.cells);
   const passes = Math.max(1, Math.min(MAX_PASSES, Math.round(inp.passes)));
   const pfield = printOf(inp, domains);
-  let inner: Float32Array | undefined;
+  let inner: Float32Array | undefined, wall: Float32Array | undefined;
   let grid: Grid | undefined, last = 0, lastU = 0, prev: Float64Array | undefined;
   const known: number[] = [];
   // local passes: each element's degree, and its share of the error when its degree was last raised
   let degrees: Int8Array | undefined, ind: Float64Array | undefined;
   // local accuracy asked for by the user: those elements run ahead of the others from the first pass on
   let boost: Int8Array | undefined;
-  if (inp.problem.refine?.length) {
-    grid = makeGrid(inp.body.lo, inp.body.hi, h, inside, { q: 3, depth: 3, fit: 5, domains: domains?.map(d => d.inside), rigid: domains?.map(d => !!d.rigid) });
+  const split = finerCells(inp, domains, inside, h, field);
+  if (split || inp.problem.refine?.length) grid = makeGrid(inp.body.lo, inp.body.hi, h, inside, { q: 3, depth: 3, fit: 5, domains: domains?.map(d => d.inside), rigid: domains?.map(d => !!d.rigid), ...(split ? { split } : {}) });
+  if (grid && inp.problem.refine?.length) {
     boost = boostOf(grid, inp.problem.refine);
     if (!boost.some(v => v > 0)) boost = undefined;
   }
@@ -1450,13 +1608,7 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
       p = 0;
       for (let e = 0; e < degrees.length; e++) p = Math.max(p, degrees[e]);
     }
-    const r = solveStatic({
-      lo: inp.body.lo, hi: inp.body.hi, inside, h, p, grid, prev, degrees, domains, gap: inp.asm?.gap, links: inp.asm?.links, bolts: inp.bolts, welds: inp.welds, connectors: inp.problem.connectors, masses: inp.problem.masses,
-      mat: { E: inp.mat.E, nu: inp.mat.nu, rho: inp.mat.rho }, ...(pfield ? { print: pfield } : {}),
-      fixed: inp.problem.fixed, loads: inp.problem.loads, gravity: inp.problem.gravity, spin: inp.problem.spin, relief: inp.problem.relief, memory: inp.memory,
-      ...(nonlinearOf(inp, domains) ?? {}),
-      ...(field ? { thermo: { alpha: inp.temp!.alpha, ...(domains && inp.temp!.alphas ? { alphas: inp.temp!.alphas } : {}), ref: inp.problem.thermo!.ref, field, tris: inp.problem.thermo!.tris } } : {}),
-    });
+    const r = solveStatic(staticProblem(inp, domains, inside, h, field, { p, grid, prev, degrees }));
     grid = r.grid;
     prev = r.x;
     if (!ind || !degrees || k < GLOBAL_PASSES) ind = Float64Array.from(r.eta);
@@ -1465,7 +1617,7 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
     const errors: (number | null)[] = [...known, passError(known)];
     keep?.(r.sample, inside);
     progress("results", 0, 1);
-    const smp = r.sample(inp.pos, inp.nrm), { u, vm, err, dom } = smp;
+    const smp = r.sample(inp.pos, inp.nrm, false, (wall ??= knownWall(inp, domains, h))), { u, vm, err, dom } = smp;
     const print = pfield ? printPass(r, smp, inp.pos, (inner ??= printInner(inp.body, inside))) : undefined;
     let maxU = 0, maxVm = 0;
     for (let i = 0; i < vm.length; i++) {

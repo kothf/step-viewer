@@ -5,7 +5,7 @@ import type { PartDoc } from "../model/types";
 import type { PartData } from "../topology";
 import type { MatRef } from "../tools/materials";
 import { caseStudy, DEFAULT_AMBIENT, DEFAULT_BUCKLES, DEFAULT_MODES, MAX_BUCKLES, MAX_MODES, MODAL_PASSES, THERMAL_PASSES, type Study } from "../sim/types";
-import { MAX_PASSES, studyProblem, thermalSetup, type PassResult, type RunInput } from "../sim/run";
+import { MAX_PASSES, pointTractions, studyProblem, thermalSetup, type PassResult, type RunInput } from "../sim/run";
 import { meshArea, plotTarget, refineMesh } from "../sim/plotmesh";
 import { ktFactors } from "../sim/ktable";
 import type { SimBody } from "../sim/run";
@@ -74,7 +74,9 @@ export async function solveStudy(doc: PartDoc, name: string, data: PartData, ker
   const got = await kernel.simGeo(Math.max(0.002, size * 2e-5), thermal ? 0.2 : 0.05);
   if (got.solids !== 1) throw new Error(simWords("E-SIM-BODIES"));
   const geo = got.geo;
-  const mesh = refineMesh(data.positions, data.normals, data.index, plotTarget(meshArea(data.positions, data.index), size / 70));
+  const triFace = new Int32Array(data.index.length / 3), faceAt: number[] = [];
+  data.faces.forEach((f, i) => triFace.fill(i, f.triStart, f.triStart + f.triCount));
+  const mesh = refineMesh(data.positions, data.normals, data.index, plotTarget(meshArea(data.positions, data.index), size / 70), triFace, faceAt);
   const head = { study: st.name, kind: st.kind as StudyResult["kind"] };
   const tail = (ps: PassResult[]) => {
     const last = ps.at(-1)!;
@@ -121,6 +123,8 @@ export async function solveStudy(doc: PartDoc, name: string, data: PartData, ker
       if (modal) problem.loads = [];
       const ps = await run({
         body: geo, problem, passes: total, energyTol: st.settings.energyTol, pos: mesh.pos, nrm: mesh.nrm, mat,
+        // the drawn faces are the solver's, one for one, in a part of one solid
+        ...(modal || buckling || data.faces.length !== geo.names.length ? {} : { wall: pointTractions(runs[i].c ? caseStudy(st, runs[i].c!) : st, geo.names, faceAt) }),
         ...(buckling ? { buckling: { count: clamp(st.settings.modes ?? DEFAULT_BUCKLES, 1, MAX_BUCKLES) } } : {}),
         ...(modal ? { modal: st.settings.range
           ? { count: DEFAULT_MODES, max: MAX_MODES, range: [st.settings.range.from, st.settings.range.to] as [number, number] }

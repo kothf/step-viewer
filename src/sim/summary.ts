@@ -28,7 +28,7 @@ export interface SummaryInput {
 export interface ThermalSummary {
   hot: { name: string; t: number };
   cold: { name: string; t: number };
-  /** Heat in (W) and how far out of balance (%), null when nothing goes in or out. */
+  /** Heat in (W; what the sources make and what faces held at a temperature bring in) and how far out of balance (%), null when nothing goes in or out. */
   balance: { put: number; off: number } | null;
   /** The error estimate (%) and whether it is a bound ("<") rather than an extrapolation ("≈"). */
   error: { v: number; bound: boolean } | null;
@@ -51,7 +51,7 @@ export function thermalSummary(s: SummaryInput): ThermalSummary {
   let balance: ThermalSummary["balance"] = null;
   if (s.applied !== undefined && s.flows) {
     const out = s.flows.reduce((a, f) => a + f, 0), size = Math.max(Math.abs(s.applied), s.flows.reduce((a, f) => a + Math.abs(f), 0) / 2);
-    if (size > 0) balance = { put: s.applied, off: (100 * Math.abs(out - s.applied)) / size };
+    if (size > 0) balance = { put: s.applied + s.flows.reduce((a, f) => a + Math.max(0, -f), 0), off: (100 * Math.abs(out - s.applied)) / size };
   }
   const errs = s.errors ?? [], last = errs.at(-1), before = errs.length > 1 ? errs[errs.length - 2] : null;
   const error = last != null ? { v: last, bound: false } : before != null ? { v: before, bound: true } : null;

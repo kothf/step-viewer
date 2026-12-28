@@ -206,3 +206,42 @@ test("remote load: a force at a point beyond the end bends the bar like the forc
   const pm = studyProblem(st, body);
   assert.deepEqual([pm.loads.length, Array.from(pm.loads[0].moment!)], [1, [0, 6000, 0]]);
 });
+
+test("the axis of any turned face: a cone, a shallow chamfer, a fillet; none of a flat face or a ball", async () => {
+  const { axisLine } = await import("../../src/sim/run");
+  // the axis through (5, 7, −2) along (1, 2, 2) / 3; the faces are turned from (radius, height) profiles
+  const o = [5, 7, -2], a = [1 / 3, 2 / 3, 2 / 3], u = [2 / 3, 1 / 3, -2 / 3], v = [a[1] * u[2] - a[2] * u[1], a[2] * u[0] - a[0] * u[2], a[0] * u[1] - a[1] * u[0]];
+  const turned = (prof: number[][], from = 0, to = 2 * Math.PI, n = 40) => {
+    const P = ([r, h]: number[], w: number) => [0, 1, 2].map(i => o[i] + h * a[i] + r * (Math.cos(w) * u[i] + Math.sin(w) * v[i])), t: number[] = [];
+    for (let k = 0; k + 1 < prof.length; k++) for (let i = 0; i < n; i++) {
+      const w0 = from + ((to - from) * i) / n, w1 = from + ((to - from) * (i + 1)) / n, A = P(prof[k], w0), B = P(prof[k], w1), C = P(prof[k + 1], w1), D = P(prof[k + 1], w0);
+      t.push(...A, ...B, ...C, ...A, ...C, ...D);
+    }
+    return t;
+  };
+  const arc = (R: number, r: number, w0: number, w1: number) => Array.from({ length: 13 }, (_, i) => { const w = w0 + ((w1 - w0) * i) / 12; return [R + r * Math.cos(w), 30 + r * Math.sin(w)]; });
+  const cases: [string, number[]][] = [
+    ["cylinder", turned([[10, 0], [10, 20]])], ["cone 45°", turned([[10, 0], [5, 5]])], ["cone 5°", turned([[10, 0], [8.25, 20]])],
+    ["third of a cone", turned([[10, 0], [5, 5]], 0, 2)], ["third of a fillet", turned(arc(10, 3, 0, Math.PI / 2), 0, 2)], ["fillet", turned(arc(10, 3, 0, Math.PI / 2))], ["cylinder and cone", [...turned([[10, 0], [10, 20]]), ...turned([[10, 20], [5, 25]])]],
+  ];
+  for (const [name, t] of cases) {
+    const l = axisLine(t);
+    assert.ok(l, name);
+    const c = Math.abs(l!.axis[0] * a[0] + l!.axis[1] * a[1] + l!.axis[2] * a[2]), d = l!.p.map((x, i) => x - o[i]), al = d[0] * a[0] + d[1] * a[1] + d[2] * a[2];
+    assert.ok(1 - c < 1e-5, `${name}: direction ${c}`);
+    assert.ok(Math.hypot(...d.map((x, i) => x - al * a[i])) < 0.05, `${name}: off the axis by ${Math.hypot(...d.map((x, i) => x - al * a[i]))}`);
+  }
+  assert.equal(axisLine(turned(arc(0, 10, -Math.PI / 2, Math.PI / 2))), null, "a ball has no axis of its own");
+  assert.equal(axisLine(turned([[10, 0], [0, 0]])), null, "a flat face has none");
+});
+
+test("a hinge on a cone: turns freely, and slides along the axis when asked", () => {
+  const n = 32, t: number[] = [], P = (w: number, r: number, z: number) => [r * Math.cos(w), r * Math.sin(w), z];
+  for (let i = 0; i < n; i++) {
+    const a = (2 * Math.PI * i) / n, b = (2 * Math.PI * (i + 1)) / n;
+    t.push(...P(a, 10, 0), ...P(b, 10, 0), ...P(b, 5, 5), ...P(a, 10, 0), ...P(b, 5, 5), ...P(a, 5, 5));
+  }
+  const axis = [0, 0, 1];
+  assert.equal(freeModes([{ tris: t, mode: "hinge", axis }], [-10, -10, 0], [10, 10, 5]), 1);
+  assert.equal(freeModes([{ tris: t, mode: "hinge", axis, axialFree: true }], [-10, -10, 0], [10, 10, 5]), 2);
+});

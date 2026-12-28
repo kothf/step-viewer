@@ -36,7 +36,7 @@ import { hint } from "../hints";
 import type { Viewer } from "../viewer/Viewer";
 import type { MatRef } from "../tools/materials";
 import type { AsmModel, SimModel } from "./model";
-import type { EdgeInfo } from "../topology";
+import { faceAxis, type EdgeInfo, type FaceInfo } from "../topology";
 import { SIM_STOPPED, SimClient } from "./client";
 import type { Connection } from "./connect";
 import { boltCheck } from "./bolts";
@@ -59,10 +59,10 @@ import { BOARD_MATERIAL, DEFAULT_STACK, boardComponent, boardConductivity, board
 import { boardMap, gerberName, mapPicture, stackK, type CopperMap } from "../thermal/copper";
 import { copperFromGerber } from "../thermal/copperRaster";
 import { overall, type SimProgress, type SimStage } from "./progress";
-import { GLOBAL_PASSES, MAX_PASSES, edgeLines, frameComps, spotPoints, envelope, positiveAxis, sameName, studyProblem, thermalSetup, withoutFaces, type PassResult, type RunInput, type SimBody, type StudyProblem, type ThermalSetup } from "./run";
+import { GLOBAL_PASSES, MAX_PASSES, edgeLines, pointTractions, frameComps, spotPoints, envelope, positiveAxis, sameName, studyProblem, thermalSetup, withoutFaces, type PassResult, type RunInput, type SimBody, type StudyProblem, type ThermalSetup } from "./run";
 import { shownValue, typedValue } from "./values";
 import { BOLTED_TCC, DEFAULT_AIR_GAP, PAD_LIBRARY, padEntry, THERMAL_LINK_TYPES, DEFAULT_FORCED, FLOWS, fanSpeed, type ForcedAir, NUT_FACTOR, boltPreload, DEFAULT_PAD, DEFAULT_TCC, linkConductance, DEFAULT_AMBIENT, DOWNS, ENCLOSURES, enclosureFactor, type Enclosure, FILM_PRESETS, THERMAL_LOADS, THERMAL_PASSES, PACKAGE_MIN_POWER, type PackageHeat, THERMAL_SUPPORTS, isThermalType, type StudyBolt, hasSurroundings, addSurroundings, usesAmbient } from "./types";
-import { studyTodo } from "./todo";
+import { heldAndCooled, studyTodo } from "./todo";
 import { FlowUi } from "../flow/ui";
 import { newTunnelSetup, FLUIDS, WALL_HEAT_DEFAULT } from "../flow/study";
 import { thermalSummary, type ThermalSummary } from "./summary";
@@ -77,7 +77,7 @@ import type { MillResult } from "../topo/mill";
 import { nearHole, roundHoles } from "../topo/holes";
 import { topoInput } from "../topo/prepare";
 import { TOPO_SUPPORTS, TOPO_LOADS } from "../topo/study";
-import { keepsSplit, DEFAULT_CHASSIS_RTH, DEFAULT_GAP, DEFAULT_AIR_SPAN, DEFAULT_MODES, DEFAULT_BUCKLES, MAX_BUCKLES, DEFAULT_REF, GRAVITY, LOAD_LABEL, MAX_MODES, MAX_REFINE, MODAL_PASSES, ON_TYPES, REFINE_LABEL, KEEP_LABEL as KEEP_SOLID, SUPPORT_LABEL, WELD_LABEL, SPOT_LABEL, DEFAULT_SPOT, DEFAULT_GLUE, glueStiffness, DEFAULT_THROAT, CONNECTOR_LABEL, MASS_LABEL, DEFAULT_SPRING, extrasOf, type StudyWeld, type StudyConnector, type StudyMass, type StudyExtra, caseStudy, compOf, offComps, itemName, newCase, newStudy, nextId, pickCount, type LoadType, type PlotKind, type Study, type StudyKind, type StudyComp, type StudyLoad, type StudyRefine, type StudySupport, type SupportType } from "./types";
+import { type StudyCase, keepsSplit, DEFAULT_CHASSIS_RTH, DEFAULT_GAP, DEFAULT_AIR_SPAN, DEFAULT_MODES, DEFAULT_BUCKLES, MAX_BUCKLES, DEFAULT_REF, GRAVITY, LOAD_LABEL, MAX_MODES, MAX_REFINE, MODAL_PASSES, ON_TYPES, REFINE_LABEL, KEEP_LABEL as KEEP_SOLID, SUPPORT_LABEL, WELD_LABEL, SPOT_LABEL, DEFAULT_SPOT, DEFAULT_GLUE, glueStiffness, DEFAULT_THROAT, CONNECTOR_LABEL, MASS_LABEL, DEFAULT_SPRING, extrasOf, type StudyWeld, type StudyConnector, type StudyMass, type StudyExtra, caseStudy, compOf, offComps, itemName, newCase, newStudy, nextId, pickCount, type LoadType, type PlotKind, type Study, type StudyKind, type StudyComp, type StudyLoad, type StudyRefine, type StudySupport, type SupportType } from "./types";
 
 /** What a buckling result leaves out, shown under the results and in the report. */
 const BUCKLE_LIMITS = "Linear buckling of the perfect shape: a real part, never quite straight or evenly loaded, gives way earlier, so keep a margin. The material is taken as elastic: check the stress with a static study too.";
@@ -204,6 +204,18 @@ interface Kept { /** When it was solved (ISO time). */ at?: string; heatsinks?: 
 const timeText = (s: number) => timeIn(s, { s: t("s"), min: t("min"), h: t("h") });
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
+/** Said with the results of the studies that keep one cell size beside small hollows (run.ts `finerCells`). */
+const HOLE_NOTE = "Beside small holes and fillets the peak stress can read up to a third too high in studies with contact, large deflection, plasticity or 3D printing.";
+const evenCells = (st: Study | null | undefined) => !!st && st.kind === "static" && !!(st.settings.large || st.settings.plastic || st.print || st.links?.some(l => l.type === "contact"));
+
+/** Why a face cannot be picked for an item that works about an axis; null = it can. A bearing load presses square to a cylinder. */
+function roundWhy(type: string, f: FaceInfo | undefined): string | null {
+  if (type === "bearing") return f?.type === "cylinder" ? null : "Click a cylindrical face.";
+  if (type !== "hinge" && type !== "torque" && type !== "centrifugal") return null;
+  if (faceAxis(f)) return null;
+  return type === "hinge" ? "A hinge needs a round face." : type === "torque" ? "Click a round face." : "Click a round face: its axis is the spin axis.";
+}
+
 const SUPPORTS: SupportType[] = ["fixed", "sliding", "hinge", "dirs", "elastic", "disp"];
 const LOADS: LoadType[] = ["force", "pressure", "moment", "torque", "bearing", "remote", "hydro", "gravity", "centrifugal", "temperature", "flowp"];
 /** Commands of a bar group that sit in its ▾ menu (FLY_TITLE names the menu). */
@@ -237,7 +249,7 @@ const TIP: Record<string, string> = {
   flowp: "Pressure from flow: the faces the fluid touches take the pressure a flow study found",
   fixed: "Fixed support: the faces cannot move",
   sliding: "Sliding support: the faces slide in their own plane but cannot move across it",
-  hinge: "Hinge: cylindrical faces turn about their axis",
+  hinge: "Hinge: round faces turn about their axis",
   dirs: "Fixed in directions: the faces are held along X, Y or Z",
   force: "Force on faces, spread over their area",
   pressure: "Pressure on faces",
@@ -246,7 +258,7 @@ const TIP: Record<string, string> = {
   elastic: "Elastic support: the faces rest on springs",
   disp: "Enforced displacement: the faces are moved by a given distance",
   centrifugal: "Centrifugal load: the part spins about an axis",
-  torque: "Torque on cylindrical faces, about their axis",
+  torque: "Torque on round faces, about their axis",
   bearing: "Bearing load: a force pressed onto the half of a hole or shaft that faces it",
   hydro: "Hydrostatic pressure: a fluid presses on the faces, more with depth",
   remote: "Remote load: a force and a moment at a point, carried to the faces",
@@ -333,6 +345,12 @@ export function sig(x: number): string {
   if (x === 0) return "0";
   const a = Math.abs(x);
   return a >= 1e6 || a < 1e-4 ? x.toExponential(2) : String(Number(x.toPrecision(3)));
+}
+/** `sig` for values between two ends that three digits would show alike (152.5 and 153.1 °C): as many digits as tell the ends apart, at most six. */
+export function sigBetween(lo: number, hi: number): (x: number) => string {
+  if (!isFinite(lo) || !isFinite(hi) || lo === hi || sig(lo) !== sig(hi)) return sig;
+  for (let d = 4; d <= 6; d++) if (lo.toPrecision(d) !== hi.toPrecision(d)) return x => (isFinite(x) ? String(Number(x.toPrecision(d))) : "–");
+  return sig;
 }
 const num = (s: string) => { const v = Number(s.trim().replace(",", ".")); return isFinite(v) ? v : null; };
 const trim = (v: number) => String(Number(v.toPrecision(8)));
@@ -1094,7 +1112,7 @@ export class SimController {
       // temperatures) and, in a part, a conductivity
       if (st.settings.transient) return;
       const sup = on(st.supports).filter(s => s.type !== "insul");
-      if (!sup.length || !on(st.loads).some(l => l.type !== "temperature") && sup.filter(s => s.type === "temp").length < 2) return;
+      if (!sup.length || !on(st.loads).some(l => l.type !== "temperature") && !heldAndCooled(sup)) return;
       if (!this.host.asm() && !this.matOf(doc)?.k) return;
     }
     else {
@@ -1382,11 +1400,10 @@ export class SimController {
   private takeFaces(ed: Edit, ids: number[]): boolean {
     const d = ed.draft, model = this.host.model(), names = this.host.faceNames();
     if (!model || ed.kind === "weld" || d.type === "gravity" || this.unpicked(d) || (d as StudyLoad).on) return false;
-    const round = d.type === "hinge" || d.type === "centrifugal" || d.type === "torque" || d.type === "bearing";
     let n = 0;
     for (const id of ids) {
       const name = names[id], face = model.faces[id];
-      if (!name || !face || d.faces.some(f => f.name === name) || (round && face.type !== "cylinder")) continue;
+      if (!name || !face || d.faces.some(f => f.name === name) || roundWhy(d.type, face)) continue;
       d.faces.push({ name, hint: this.facePoint(model, face) });
       n++;
     }
@@ -1849,9 +1866,8 @@ export class SimController {
     const i = d.faces.findIndex(f => f.name === name);
     if (i >= 0) d.faces.splice(i, 1);
     else {
-      if (d.type === "hinge" && this.host.model()?.faces[hit.faceId]?.type !== "cylinder") { toast(t("A hinge needs a cylindrical face."), "warn"); return true; }
-      if (d.type === "centrifugal" && this.host.model()?.faces[hit.faceId]?.type !== "cylinder") { toast(t("Click a cylindrical face: its axis is the spin axis."), "warn"); return true; }
-      if ((d.type === "torque" || d.type === "bearing") && this.host.model()?.faces[hit.faceId]?.type !== "cylinder") { toast(t("Click a cylindrical face."), "warn"); return true; }
+      const why = roundWhy(d.type, this.host.model()?.faces[hit.faceId]);
+      if (why) { toast(t(why), "warn"); return true; }
       d.faces.push({ name, hint: hit.point });
     }
     this.renderPanel();
@@ -1931,9 +1947,9 @@ export class SimController {
     if (!("faces" in it)) return "";
     const l = it as StudyLoad, v = l.value?.v ?? 0, size = (c?: { v: number }[], f = 1) => sig(Math.hypot(...(c ?? []).map(x => (x?.v ?? 0) * f)));
     switch (l.type) {
-      case "force": return l.normal && !l.on ? `${sig(v)} N` : `${size(l.comp)} N`;
+      case "force": return l.normal && !l.on ? `${sig(v)} N${l.flip ? `, ${t("pull")}` : ""}` : `${size(l.comp)} N`;
       case "bearing": case "remote": return `${size(l.comp)} N`;
-      case "pressure": return `${sig(v)} MPa`;
+      case "pressure": return `${sig(v)} MPa${l.flip ? `, ${t("pull")}` : ""}`;
       case "moment": return `${size(l.comp, 1e-3)} N·m`;
       case "torque": return `${sig(v * 1e-3)} N·m`;
       case "gravity": return `${size(l.comp, 1e-3)} m/s²`;
@@ -1954,6 +1970,11 @@ export class SimController {
     // (the part's undo used to remove the study the item was being added to)
     if ((e.ctrlKey || e.metaKey) && !e.altKey && /^[zy]$/i.test(e.key)) { this.cancel(); return true; }
     if (e.key === "Enter") { this.ok(); return true; }
+    // a number typed right after a face was clicked goes into the panel's first value, as in the part commands
+    if (/^[0-9.-]$/.test(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey && !(e.target as HTMLElement).matches?.("input, select, textarea")) {
+      const inp = [...document.querySelectorAll<HTMLInputElement>("#sim-pm input[data-n], #sim-pm input[data-q]")].find(x => !x.disabled && x.offsetParent);
+      if (inp) { inp.focus(); inp.value = e.key; inp.setSelectionRange(1, 1); return true; }
+    }
     return false;
   }
 
@@ -2060,7 +2081,7 @@ export class SimController {
     const part = this.host.model();
     if (!part) { toast(asm ? t("The assembly has no components to analyse yet.") : t("The part has no body yet."), "warn"); return; }
     if (st.kind === "topology") { await this.solveTopo(st, m!); return; }
-    this.running = true; this.error = null; this.errorIn = ""; this.res = null; this.problems.clear(); this.probes = []; this.probeKey = ""; this.hot = null; this.hotSel = -1; this.thot = null; this.thotSel = -1; this.compSel = -1; this.modeSel = -1;
+    this.running = true; this.error = null; this.errorIn = ""; this.res = null; this.asked = ""; this.problems.clear(); this.probes = []; this.probeKey = ""; this.hot = null; this.hotSel = -1; this.thot = null; this.thotSel = -1; this.compSel = -1; this.modeSel = -1;
     const modal = st.kind === "modal", buckling = st.kind === "buckling";
     // a mode is a shape: it is drawn deformed, whatever the last static plot was set to
     if (modal || buckling) this.plot.deformed = true;
@@ -2167,8 +2188,13 @@ export class SimController {
         });
         idx = Uint32Array.from(keep);
       }
-      const mesh = refineMesh(p0, n0, idx, plotTarget(meshArea(p0, idx), size / 70));
-      const pos = mesh.pos, nrm = mesh.nrm;
+      // the face each plot point is on: where nothing acts on it the stress is held to that (run.ts `pointTractions`)
+      const triFace = new Int32Array((idx?.length ?? 3 * n) / 3), tags: number[] = [];
+      if (off.size) { let q = 0; (part as AsmModel).faces.forEach((f, i) => { if (!off.has(compOf((part as AsmModel).names[i] ?? ""))) for (let k = 0; k < f.triCount; k++) triFace[q++] = i; }); }
+      else part.faces.forEach((f, i) => triFace.fill(i, f.triStart, f.triStart + f.triCount));
+      const mesh = refineMesh(p0, n0, idx, plotTarget(meshArea(p0, idx), size / 70), triFace, tags);
+      const pos = mesh.pos, nrm = mesh.nrm, shownNames = this.host.faceNames();
+      const wallOf = (c: StudyCase | null) => (modal || buckling ? undefined : pointTractions(c ? caseStudy(st, c) : st, shownNames, tags));
       // one body of one material: stresses can only be singular at inside edges and where supports and loads end
       if (!asm && !regions && !modal) mesh.sing = singularPlaces(pos, nrm, mesh.index, singularMarks(runs.map(r => r.problem), size / 60), size / 60);
       const total = Math.max(1, Math.min(modal ? MODAL_PASSES : MAX_PASSES, Math.round(st.settings.passes)));
@@ -2184,7 +2210,7 @@ export class SimController {
       this.progress = pre + t("Pass {n} of {m}…", { n: 1, m: total });
       this.renderAll();
       await this.client.solve({
-        body: geo, problem, passes: total, energyTol: st.settings.energyTol, pos, nrm, ...(memLimit() ? { memory: memLimit() } : {}),
+        body: geo, problem, passes: total, energyTol: st.settings.energyTol, pos, nrm, wall: wallOf(run.c), ...(memLimit() ? { memory: memLimit() } : {}),
         ...(buckling ? { buckling: { count: Math.max(1, Math.min(MAX_BUCKLES, Math.round(st.settings.modes ?? DEFAULT_BUCKLES))) } } : {}),
         ...(modal ? { modal: st.settings.range
           ? { count: DEFAULT_MODES, max: MAX_MODES, range: [st.settings.range.from, st.settings.range.to] as [number, number] }
@@ -2530,7 +2556,7 @@ export class SimController {
     if (!asm && !m?.k) { toast(t("Pick a material with a thermal conductivity first."), "warn"); void this.pickMat(); return; }
     const part = this.host.model();
     if (!part) { toast(asm ? t("The assembly has no components to analyse yet.") : t("The part has no body yet."), "warn"); return; }
-    this.running = true; this.error = null; this.errorIn = ""; this.res = null; this.problems.clear(); this.probes = []; this.probeKey = ""; this.hot = null; this.hotSel = -1; this.thot = null; this.thotSel = -1; this.compSel = -1; this.modeSel = -1;
+    this.running = true; this.error = null; this.errorIn = ""; this.res = null; this.asked = ""; this.problems.clear(); this.probes = []; this.probeKey = ""; this.hot = null; this.hotSel = -1; this.thot = null; this.thotSel = -1; this.compSel = -1; this.modeSel = -1;
     // the thermal plot picked last stays (a solve on change must not switch Rise or Heat flux back)
     if (!THERMAL_PLOTS.includes(this.plot.kind)) this.plot.kind = "temp";
     this.clearPlot();
@@ -3374,7 +3400,7 @@ export class SimController {
       case "E-TH-LOOSE": return t("Nothing takes the heat away from {names}: they touch no cooled component and have no cooling of their own. Add cooling or radiation between faces, move them into contact or raise the gap tolerance.", { names: rest.split(",").map(i => this.comps[Number(i)]?.name ?? i).join(", ") });
       case "E-TH-CONTACT": return t("A contact needs a conductance above 0.");
       case "E-TH-VALUE": return t("{name}: give a value above 0 (an emissivity is between 0 and 1).", { name });
-      case "E-SIM-FREE": return rest.trim() === "6" && !this.study()?.supports.length ? t("Add a support first, or turn on Inertia relief for a part that nothing holds.") : t("The supports leave the part free to move ({n} free motions). Add or change the supports.", { n: rest.trim() });
+      case "E-SIM-FREE": return rest.trim() === "6" && !this.study()?.supports.length ? t("Add a support first, or turn on Inertia relief for a part that nothing holds.") : t("The supports leave the part free to move ({n} free motion). Add or change the supports.|The supports leave the part free to move ({n} free motions). Add or change the supports.", { n: Number(rest) });
       case "E-SIM-PRINT": return rest.trim() === "temperature" ? t("A 3D printed part takes no temperature load yet. Turn 3D printed off or leave the temperature load out.") : t("A 3D printed part is analysed as one body of one material. Give the bodies one material, or turn 3D printed off.");
       case "E-SIM-BODIES": return t("Some bodies of the part touch no other body. A study needs one connected piece: join the bodies or delete the loose ones.");
       case "E-SIM-COMPMAT": return t("The component {name} has no material with an elastic modulus and Poisson's ratio. Give its part one (right-click the component, Material…).", { name: msg.split(": ")[1] ?? "" });
@@ -3417,10 +3443,10 @@ export class SimController {
       }
       case "E-SIM-EMPTY": return t("{name} has no faces.", { name });
       case "E-SIM-SPRING": return t("{name}: give a stiffness above 0.", { name });
-      case "E-SIM-AXIS": return t("{name}: the picked faces have no one axis. Pick cylindrical faces on one axis.", { name });
+      case "E-SIM-AXIS": return t("{name}: the picked faces have no one axis. Pick round faces on one axis.", { name });
       case "E-SIM-BEARING": return t("{name}: the force lies along the faces' axis. A bearing load presses across it.", { name });
       case "E-SIM-ONESPIN": return t("{name}: a study takes one centrifugal load.", { name });
-      case "E-SIM-HINGE": return t("{name}: a hinge needs cylindrical faces on one axis.", { name });
+      case "E-SIM-HINGE": return t("{name}: a hinge needs round faces on one axis.", { name });
       case "E-SIM-SINGULAR": return t("The solver could not solve this set-up. Check the supports.");
       case "E-TOP-EMPTY": return t("The part is too thin for this grid: no cell lies inside it. Pick a finer grid.");
       case "E-TOP-SUPPORT": return rest ? t("{name}: a topology study takes fixed, sliding and direction supports on faces.", { name }) : t("No support holds the part on this grid. Pick a finer grid or larger faces.");
@@ -3549,15 +3575,18 @@ export class SimController {
       if (!load) return;
       const comp = () => new THREE.Vector3(...(l.comp ?? [{ v: 0 }, { v: 0 }, { v: 0 }]).map(x => x.v) as [number, number, number]);
       if (l.type === "centrifugal") {
-        // the spin axis: along the picked cylinders' axis when there are faces (the solver finds the exact line), else the world axis at the origin
-        if (!picked) { dir = new THREE.Vector3(l.axis === "x" ? 1 : 0, l.axis === "y" ? 1 : 0, !l.axis || l.axis === "z" ? 1 : 0); at = new THREE.Vector3(); }
-        else return;
+        // the spin axis: the picked round faces' axis (the solver finds the same line), else the world axis at the origin
+        const ax = picked ? faceAxis(part.faces[this.faceIds(l.faces)[0]]) : null;
+        if (picked && !ax) return;
+        dir = ax ? new THREE.Vector3(...ax.d) : new THREE.Vector3(l.axis === "x" ? 1 : 0, l.axis === "y" ? 1 : 0, !l.axis || l.axis === "z" ? 1 : 0);
+        // the point of the axis beside the faces, so the arrow starts at them
+        at = ax ? new THREE.Vector3(...ax.o).addScaledVector(dir, g.centre.clone().sub(new THREE.Vector3(...ax.o)).dot(dir)) : new THREE.Vector3();
       }
       else if (l.type === "gravity") { dir = comp(); at = new THREE.Box3().setFromBufferAttribute(part.geometry.getAttribute("position") as THREE.BufferAttribute).getCenter(new THREE.Vector3()); }
       else if (!picked) return;
       else if (l.type === "torque") {
         // along the faces' axis, the way the torque turns right-handed (run.ts `positiveAxis`)
-        const ax = part.faces[this.faceIds(l.faces)[0]]?.axis;
+        const ax = faceAxis(part.faces[this.faceIds(l.faces)[0]])?.d;
         dir = ax ? new THREE.Vector3(...positiveAxis(ax) as [number, number, number]).multiplyScalar(l.flip ? -1 : 1) : null;
       }
       else if (l.type === "hydro") dir = g.normal ? g.normal.clone().multiplyScalar(-1) : null;
@@ -4498,7 +4527,7 @@ export class SimController {
   private peakLabels(): { v: number; html: string }[] {
     const a = this.vals;
     if (!a || !this.plot.marks || this.res?.passes.at(-1)?.modes || this.plot.kind === "cstate") return [];
-    const [unit, f] = this.plotUnit(), val = (x: number) => `${sig(x * f)}${unit ? ` ${esc(unit)}` : ""}`;
+    const [unit, f] = this.plotUnit(), show = sigBetween(this.range[0] * f, this.range[1] * f), val = (x: number) => `${show(x * f)}${unit ? ` ${esc(unit)}` : ""}`;
     const out: { v: number; html: string }[] = [];
     const sing = esc(t("Stress singularity: value depends on refinement"));
     const mk = this.mask;
@@ -4510,7 +4539,7 @@ export class SimController {
     if (this.plot.kind === "vm") {
       // a load step before full load: the hot spots are those of full load, so only the step's own highest value
       const hs = this.midStep() ? [] : this.hotList(), top = hs.findIndex(h => !h.singular);
-      hs.forEach((h, i) => { if (mk && !mk[h.v]) return; if (h.singular || i === top || i === this.hotSel) label("hot", `h${i}`, `<b>${i + 1}</b> <span translate="no">${val(h.vm)}</span>`, h.v, h.singular); });
+      hs.forEach((h, i) => { if (mk && !mk[h.v]) return; if (h.singular || i === top || i === this.hotSel) label("hot", `h${i}`, `${i === top ? esc(t("Max")) : `<b>${i + 1}</b>`} <span translate="no">${val(h.vm)}</span>`, h.v, h.singular); });
       if (!hs.length || (mk && !hs.some(h => mk[h.v]))) label("max", "max", `${esc(t("Max"))} <span translate="no">${val(a[hi])}</span>`, hi);
     } else if (isSf(this.plot.kind)) label("min", "min", `${esc(t("Min"))} <span translate="no">${val(a[lo])}</span>`, lo);
     else if (th && this.plot.kind === "flux") {
@@ -5523,6 +5552,7 @@ export class SimController {
       : t("One pass only: no convergence check.") });
     this.compareBlocks(blocks);
     blocks.push({ kind: "h", text: t("Assumptions") });
+    if (evenCells(this.study())) blocks.push({ kind: "p", text: t(HOLE_NOTE) });
     blocks.push({ kind: "p", text: t(assumptionsOf(last)) });
     return { title: t("Structural analysis report"), sub: `${doc.name} · ${st.name} · ${new Date().toLocaleString(lang())} · MöbiusCAD ${__APP_VERSION__}`, blocks };
   }
@@ -5999,18 +6029,29 @@ export class SimController {
       solved = s.solved; ready = s.ready;
     } else {
       const m = this.matOf(doc), matOk = st.kind === "thermal" ? !!m && !!m.k : !!m && !!m.E && m.nu != null;
-      const LABEL: Record<string, [string, string]> = { mat: [t("Material"), ".sim-mat"], heat: [t("Heat"), ".sim-heat"], out: [t("Cooling"), ".sim-cool"], support: [t("Supports"), ".sim-sup"], load: [t("Loads"), ".sim-loads"] };
+      const LABEL: Record<string, [string, string]> = { mat: [t("Material"), ".sim-mat"], heat: [t("Heat"), ".sim-heat"], out: [t("Cooling"), ".sim-cool"], support: [tAs("Supports", "Supports (step)"), ".sim-sup"], load: [t("Loads"), ".sim-loads"] };
       const todo = studyTodo(st, matOk, this.host.asm());
-      steps = todo.map(i => ({ key: i.key, label: LABEL[i.key][0], done: i.done, go: LABEL[i.key][1], cmd: i.cmd }));
-      ready = todo.every(i => i.done);
+      // a step whose item lost its face is open again: its button goes to the marked item
+      const off = new Set(st.suppressed ?? []), lost = (l: { id: string; faces?: FaceRef[] }[]) => l.some(x => !off.has(x.id) && this.facesGone(x));
+      const broken: Record<string, boolean> = { support: lost(st.supports), out: lost(st.supports), load: lost(st.loads), heat: lost(st.loads) };
+      steps = todo.map(i => ({ key: i.key, label: LABEL[i.key][0], done: i.done && !broken[i.key], go: LABEL[i.key][1], ...(broken[i.key] ? {} : { cmd: i.cmd }) }));
+      ready = steps.every(i => i.done);
       solved = st.kind === "topology" ? !!this.topo.freshOf(st) : !!this.res && !this.stale() && !this.running;
     }
-    steps.push({ key: "solve", label: tAs("Solve", "Solve (step)"), done: solved, go: "", cmd: "solve" }, { key: "results", label: t("Results"), done: solved, go: ".sim-res" });
+    steps.push({ key: "solve", label: tAs("Solve", "Solve (step)"), done: solved, go: "", cmd: "solve" }, { key: "results", label: tAs("Results", "Results (step)"), done: solved, go: ".sim-res" });
     const cur = steps.find(s => !s.done)?.key;
     return `<ol class="sim-steps" aria-label="${esc(t("Steps of the study"))}">${steps.map((s, i) => {
       const off = (s.key === "results" && !solved) || (s.key === "solve" && !ready), state = s.done ? t("done") : s.key === cur ? t("next") : "";
       return `<li class="${s.done ? "done" : s.key === cur ? "cur" : ""}"><button type="button" data-a="step" data-step="${s.key}" data-go="${s.go}"${s.cmd && (!s.done || s.key === "solve") ? ` data-c="${s.cmd}"` : ""}${s.key === cur ? ' aria-current="step"' : ""}${off ? " disabled" : ""}><span class="n" aria-hidden="true">${s.done ? "✓" : i + 1}</span><span>${esc(s.label)}</span>${state ? `<span class="sr-only">, ${esc(state)}</span>` : ""}</button></li>`;
     }).join("")}</ol>`;
+  }
+
+  /** A face the item was on is no longer on the part (a feature was suppressed or changed). Not told in assemblies, whose hidden components show no faces. */
+  private facesGone(it: { faces?: FaceRef[]; faces2?: FaceRef[] }): boolean {
+    const all = [...(it.faces ?? []), ...(it.faces2 ?? [])];
+    if (!all.length || this.host.asm() || !this.host.idle()) return false;
+    const names = this.host.faceNames();
+    return names.length > 0 && all.some(f => !names.includes(f.name));
   }
 
   /** What the open study still needs before it can be solved, each step a button that starts it. */
@@ -6042,8 +6083,7 @@ export class SimController {
     const missed = this.tried.has(st.id) || !!doc.material, need = (text: string) => `<p class="${missed ? "sim-prob" : "sim-note muted"}" data-v="matneed">${esc(t(text))}</p>`;
     const off = new Set(st.suppressed ?? []);
     const row = (it: StudySupport | StudyLoad | StudyRefine | StudyExtra, load: boolean) => {
-      const bad = this.problems.get(it.id);
-      const isOff = off.has(it.id);
+      const isOff = off.has(it.id), bad = this.problems.get(it.id) ?? (!isOff && this.facesGone(it) ? "E-SIM-REF" : undefined);
       return `<li class="sim-row${isOff ? " off" : ""}${bad ? " bad" : ""}${this.edit?.draft.id === it.id ? " cur" : ""}" data-id="${it.id}">`
         + `<button class="sim-name" data-a="edit" translate="no" title="${esc(t("Edit"))}"><i class="sim-dot ${it.type === "refine" ? "ref" : it.type === "keep" ? "keep" : it.type === "connector" ? "conn" : it.type === "mass" ? "mass" : it.type === "weld" ? "weld" : load ? "load" : "sup"}" aria-hidden="true"></i><span>${esc(it.name ?? it.id)}</span></button>`
         + `<span class="sim-meta">${isThermalType(it.type) ? esc(`${(it.type === "heat" && (it as StudyLoad).body) || it.type === "vheat" ? (this.host.asm() ? t("whole component") : t("whole body")) : this.pickText(it)} · ${this.thermalText(it as StudyLoad, st)}`) : it.type === "gravity" ? esc(this.valueText(it as StudyLoad)) : it.type === "temperature" ? this.tempText(it as StudyLoad, true) : it.type === "flowp" ? `${esc(t("faces the fluid touches"))} · ${this.flowpText(it as StudyLoad, true)}` : it.type === "centrifugal" && !it.faces.length ? esc(this.axisText(it as StudyLoad)) : esc(it.type === "connector" ? t(it.kind === "spring" ? "spring" : "rigid") : [this.pickText(it), this.valueText(it as StudyLoad)].filter(Boolean).join(" · "))}${it.type === "mass" ? ` · ${trim(it.mass)} kg` : it.type === "refine" ? ` · ${esc(t("level {n}", { n: it.level }))}` : it.type === "weld" ? (it.on === "points" ? ` · ⌀ ${trim(it.dia ?? DEFAULT_SPOT)} mm` : ` · a ${trim(it.throat)} mm`) : ""}</span>`
@@ -6413,7 +6453,8 @@ export class SimController {
     const r = this.res, last = r?.passes.at(-1);
     let html = "";
     if (this.running) html += `<p class="sim-run"><i class="spin" aria-hidden="true"></i><span class="sim-run-t">${esc(this.statusText())}</span> <button class="btn small" data-a="stop">${esc(t("Stop"))}</button></p>`;
-    if (this.error && !this.running) html += `<p class="sim-prob">${this.errorIn ? `<span translate="no">${esc(this.errorIn)}</span>: ` : ""}${esc(this.errorText(this.error))}</p>`;
+    if (this.error && !this.running && this.problems.size) html += `<p class="sim-prob">${esc(t("Not solved: see the item marked in red above."))}</p>`;
+    else if (this.error && !this.running) html += `<p class="sim-prob">${this.errorIn ? `<span translate="no">${esc(this.errorIn)}</span>: ` : ""}${esc(this.errorText(this.error))}</p>`;
     if (!r || !last) { const st = this.study(); return html || (st ? this.todoHtml(st) : "") + `<p class="sim-note muted">${esc(t("Not solved yet."))}</p><button class="btn small" data-a="solve">${esc(t("Solve"))}</button>`; }
     if (last.modes && this.study()?.kind === "buckling") return html + this.bucklingHtml(r, last);
     if (last.modes) return html + this.modalHtml(r, last);
@@ -6429,6 +6470,7 @@ export class SimController {
     }
     const hs = this.hotList(), singular = hs.some(h => h.singular), real = singular ? hs.find(h => !h.singular) : undefined, peak = real?.vm ?? last.maxVm;
     const warn = `<span class="sim-warn" title="${esc(t("Stress singularity: value depends on refinement"))}">⚠</span>`;
+    if (evenCells(this.study())) html += `<p class="sim-note" data-v="holenote">${esc(t(HOLE_NOTE))}</p>`;
     html += `<dl class="sim-kv"><dt>${esc(t("Max von Mises stress"))}</dt><dd data-v="maxvm">${sig(last.maxVm)} MPa${singular ? ` ${warn}` : ""}</dd>`;
     if (real) html += `<dt>${esc(t("Highest stress away from singularities"))}</dt><dd data-v="realvm">${sig(real.vm)} MPa</dd>`;
     html += `<dt>${esc(t("Max displacement"))}</dt><dd>${esc(this.lenText(last.maxU))}</dd>`;
@@ -6461,7 +6503,7 @@ export class SimController {
     if (!env && r.nl?.nlSteps && !r.cases) html += this.overLoadHtml(r.nl);
     if (!env) html += this.printResultsHtml(last);
     html += this.fatigueResultsHtml(last, peak);
-    if (!env) html += `<table class="sim-passes"><thead><tr><th>${esc(t("Pass"))}</th><th>${esc(t("Unknowns"))}</th><th>${esc(t("Energy change"))}</th><th>${esc(t("Est. error"))}</th><th>${esc(t("Time"))}</th></tr></thead><tbody>`
+    if (!env) html += `<table class="sim-passes"><thead><tr><th>${esc(t("Pass"))}</th><th title="${esc(t("Unknowns"))}">${esc(tAs("Unknowns", "Unknowns (table)"))}</th><th title="${esc(t("Energy change"))}">${esc(tAs("Energy change", "Energy change (table)"))}</th><th>${esc(t("Est. error"))}</th><th>${esc(t("Time"))}</th></tr></thead><tbody>`
       + r.passes.map((p, i) => `<tr><td>${p.pass}</td><td${p.memory ? ` title="${esc(t("Memory: about {n} MB", { n: Math.max(1, Math.round(p.memory / 2 ** 20)) }))}"` : ""}>${p.dofs.toLocaleString("en-US").replace(/,/g, " ")}</td><td>${p.change == null ? "–" : `${pct(p.change).replace("<", "&lt;")} %`}</td><td>${errs[i] == null ? "–" : `${i === errs.length - 1 && !pct(errs[i]!).startsWith("<") ? "≈ " : ""}${pct(errs[i]!).replace("<", "&lt;")} %`}</td><td>${(p.ms / 1000).toFixed(1)} s</td></tr>`).join("") + `</tbody></table>`
       + chartSvg(errs, t("Estimated error per pass"));
     for (const line of this.localNotes(r.passes)) html += `<p class="sim-note muted sim-local">${esc(line)}</p>`;
@@ -6626,15 +6668,15 @@ export class SimController {
     const sm = this.summaryOf(), run = this.res?.tr?.transient;
     el.hidden = !sm;
     if (!sm) { el.innerHTML = ""; return; }
-    const f = this.sumFolded, one = (this.res?.comps?.length ?? 0) < 2;
-    const head = `<button class="th-sum-h" data-a="fold" aria-expanded="${!f}" title="${esc(f ? t("Show the summary") : t("Fold the summary"))}"><span data-v="hottest">${one ? `${esc(t("Hottest point"))} <b>${sig(sm.hot.t)} °C</b>` : `${esc(t("Hottest"))} <b><span translate="no">${esc(sm.hot.name)}</span> ${sig(sm.hot.t)} °C</b>`}</span><i aria-hidden="true">${chev(f ? "right" : "down")}</i></button>`;
+    const f = this.sumFolded, one = (this.res?.comps?.length ?? 0) < 2, deg = sigBetween(sm.cold.t, sm.hot.t);
+    const head = `<button class="th-sum-h" data-a="fold" aria-expanded="${!f}" title="${esc(f ? t("Show the summary") : t("Fold the summary"))}"><span data-v="hottest">${one ? `${esc(t("Hottest point"))} <b>${deg(sm.hot.t)} °C</b>` : `${esc(t("Hottest"))} <b><span translate="no">${esc(sm.hot.name)}</span> ${deg(sm.hot.t)} °C</b>`}</span><i aria-hidden="true">${chev(f ? "right" : "down")}</i></button>`;
     let lines = "";
     if (!f) {
       lines += `<ul>`;
       if (run) lines += `<li class="muted" data-v="stime">${esc(t("At {t}", { t: timeText(run.times[Math.max(0, this.frame)]) }))}</li>`;
-      lines += `<li data-go="hot" tabindex="0" data-v="shot">${one ? esc(t("Show where it is")) : `${esc(t("Hottest point"))} ${sig(sm.hot.t)} °C`}</li>`;
-      lines += one ? `<li data-go="cold" tabindex="0" data-v="scold">${esc(t("Coolest point"))} ${sig(sm.cold.t)} °C</li>`
-        : `<li data-go="cold" tabindex="0" data-v="scold">${esc(t("Coolest"))} <span translate="no">${esc(sm.cold.name)}</span> ${sig(sm.cold.t)} °C</li>`;
+      lines += `<li data-go="hot" tabindex="0" data-v="shot">${one ? esc(t("Show where it is")) : `${esc(t("Hottest point"))} ${deg(sm.hot.t)} °C`}</li>`;
+      lines += one ? `<li data-go="cold" tabindex="0" data-v="scold">${esc(t("Coolest point"))} ${deg(sm.cold.t)} °C</li>`
+        : `<li data-go="cold" tabindex="0" data-v="scold">${esc(t("Coolest"))} <span translate="no">${esc(sm.cold.name)}</span> ${deg(sm.cold.t)} °C</li>`;
       for (const n of sm.apart) lines += `<li class="warn" data-v="sapart">${esc(t("{name} takes no heat: it touches no other part. To see inside it, show only values above the surroundings.", { name: n }))}</li>`;
       if (sm.over !== null) lines += `<li data-go="over" tabindex="0" data-v="sover" class="${sm.over ? "bad" : ""}">${esc(sm.over ? t("{n} part over its limit|{n} parts over their limits", { n: sm.over }) : t("No part is over its limit."))}</li>`;
       if (sm.life) lines += `<li data-go="over" tabindex="0" data-v="slife" class="${sm.life.h < DEFAULT_LIMITS.life ? "warn" : ""}">${esc(t("Shortest life: {name} {h} h", { name: sm.life.name, h: hours(sm.life.h) }))}</li>`;
@@ -6812,14 +6854,14 @@ export class SimController {
       body += group(t("First faces"), side(1, r.faces)) + group(t("Second faces"), side(2, r.faces2 ?? []));
     } else if (d.type !== "gravity" && !this.unpicked(d)) {
       const on = (d as StudyLoad).on, n = pickCount(d);
-      const ask = on === "edges" ? t("Click edges on the model") : on === "points" ? (e.kind === "weld" ? t("Click points on a face of the model") : t("Click corner points on the model")) : d.type === "hinge" || d.type === "torque" || d.type === "bearing" ? t("Click cylindrical faces on the model") : d.type === "centrifugal" ? t("Click a cylindrical face for the axis, or leave it empty and choose an axis below") : t("Click faces on the model");
+      const ask = on === "edges" ? t("Click edges on the model") : on === "points" ? (e.kind === "weld" ? t("Click points on a face of the model") : t("Click corner points on the model")) : d.type === "bearing" ? t("Click cylindrical faces on the model") : d.type === "hinge" || d.type === "torque" ? t("Click round faces on the model") : d.type === "centrifugal" ? t("Click a round face for the axis, or leave it empty and choose an axis below") : t("Click faces on the model");
       const sel = ON_TYPES.includes(d.type) ? `<label class="pm-field"><span>${esc(e.kind === "load" ? t("Acts on") : t("Holds"))}</span><select data-k="on">${[["", "Faces"], ["edges", "Edges"], ["points", "Points"]].map(([v, l]) => `<option value="${v}"${(on ?? "") === v ? " selected" : ""}>${esc(t(l))}</option>`).join("")}</select></label>` : "";
       // the select already says faces, edges or points: the group and the hint do not say it again
       const ask1 = sel && !on ? t("Click them on the model") : ask;
       body += group(sel ? t("On the model") : on === "edges" ? t("Edges") : on === "points" ? t("Points") : t("Faces"), sel + `<div class="pm-box focus sim-faces" role="button" tabindex="0" data-sbox="faces">${n ? esc(this.pickText(d)) : esc(ask1)}</div>`);
     }
     if (e.kind === "mass") {
-      body += group(t("Mass"), `<label class="pm-field"><span>${esc(t("Mass"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-q="mass" value="${trim(e.draft.mass)}" spellcheck="false" /><span class="muted">kg</span></span></label>`
+      body += group(t("Value"), `<label class="pm-field"><span>${esc(t("Mass"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-q="mass" value="${trim(e.draft.mass)}" spellcheck="false" /><span class="muted">kg</span></span></label>`
         + `<p class="pm-help muted">${esc(t(MASS_NOTE))}</p>`);
     } else if (e.kind === "connector") {
       // its groups are above
@@ -6832,7 +6874,7 @@ export class SimController {
     } else if (e.kind === "refine" && e.draft.type === "keep") {
       body += `<p class="pm-help muted">${esc(t("Click the faces that must stay as they are: bolt holes, seats, faces that touch other parts. The material under them is never taken away."))}</p>`;
     } else if (e.kind === "refine") {
-      body += group(t("Level"), `<label class="pm-field"><span>${esc(t("Level"))}</span><select data-k="level">${Array.from({ length: MAX_REFINE }, (_, i) => i + 1).map(k => `<option value="${k}"${k === e.draft.level ? " selected" : ""}>${k}</option>`).join("")}</select></label>`
+      body += group(t("Accuracy"), `<label class="pm-field"><span>${esc(t("Level"))}</span><select data-k="level">${Array.from({ length: MAX_REFINE }, (_, i) => i + 1).map(k => `<option value="${k}"${k === e.draft.level ? " selected" : ""}>${k}</option>`).join("")}</select></label>`
         + `<p class="pm-help muted">${esc(t("The solution starts this many steps more accurate where it meets these faces, from the first pass on. Use it at fillets, holes and other places where the stress peaks."))}</p>`);
     } else if (e.kind === "support") {
       const s = e.draft;
@@ -6848,9 +6890,9 @@ export class SimController {
         + `<p class="pm-help muted">${esc(t("The faces rest on springs: a pressure of 1 MPa moves them 1 / stiffness mm. 0 leaves that direction free."))}</p>`);
       const amb = this.study()?.settings.ambient ?? DEFAULT_AMBIENT;
       const ambient = `<label class="pm-field"><span>${esc(t("Ambient temperature"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-q="amb" value="${s.ambient === undefined ? "" : trim(s.ambient)}" placeholder="${trim(amb)}" title="${esc(t("Empty: the study's ambient temperature"))}" spellcheck="false" /><span class="muted">°C</span></span></label>`;
-      if (s.type === "temp") body += group(t("Temperature"), q("temp", t("Temperature"), s.temp ?? amb, "°C")
+      if (s.type === "temp") body += group(t("Value"), q("temp", t("Temperature"), s.temp ?? amb, "°C")
         + `<p class="pm-help muted">${esc(t("The faces are held at this temperature, like a cold plate or a mounting surface whose temperature is known."))}</p>`);
-      if (s.type === "insul") body += group(t("Insulated"), `<p class="pm-help muted">${esc(t("No heat crosses the picked faces: convection and radiation on all open surfaces leave them out. Use it for faces lying on foam, plastic or a part that is not modelled."))}</p>`);
+      if (s.type === "insul") body += `<p class="pm-help muted">${esc(t("No heat crosses the picked faces: convection and radiation on all open surfaces leave them out. Use it for faces lying on foam, plastic or a part that is not modelled."))}</p>`;
       if (s.type === "chassis") {
         const held = s.rth === undefined;
         body += group(t("Chassis wall"), `<label class="pm-field"><span>${esc(t("Given by"))}</span><select data-k="cmode"><option value="rth"${held ? "" : " selected"}>${esc(t("Resistance"))}</option><option value="temp"${held ? " selected" : ""}>${esc(t("Temperature"))}</option></select></label>`
@@ -6863,32 +6905,32 @@ export class SimController {
       const fls = this.flow.filmStudies();
       const fromFlow = !!s.flow, nat = !fromFlow && !!s.natural, fan = !fromFlow && !nat && !!s.forced, sink = s.rth !== undefined && !s.all && !nat && !fan && !fromFlow, worked = nat || fan;
       const fanHtml = fan ? this.forcedHtml(s.forced!, q) : "";
-      if (s.type === "conv") body += group(t("Convection"), `<label class="pm-field"><span>${esc(t("Cooling by"))}</span><select data-k="film"><option value="nat"${nat ? " selected" : ""}>${esc(t("Natural convection (worked out)"))}</option><option value="fan"${fan ? " selected" : ""}>${esc(t("Forced air (worked out)"))}</option>${fls.length || fromFlow ? `<option value="flow"${fromFlow ? " selected" : ""}>${esc(t("From a flow study"))}</option>` : ""}${FILM_PRESETS.map(([l, v]) => `<option value="${v}"${!sink && !worked && s.h === v ? " selected" : ""}>${esc(t(l))}</option>`).join("")}${s.all ? "" : `<option value="rth"${sink ? " selected" : ""}>${esc(t("Heatsink (thermal resistance)"))}</option>`}<option value=""${sink || worked || fromFlow || FILM_PRESETS.some(([, v]) => v === s.h) ? "" : " selected"}>${esc(t("Custom"))}</option></select></label>`
+      if (s.type === "conv") body += group(t("Value"), `<label class="pm-field pm-col"><span>${esc(t("Cooling by"))}</span><select data-k="film"><option value="nat"${nat ? " selected" : ""}>${esc(t("Natural convection (worked out)"))}</option><option value="fan"${fan ? " selected" : ""}>${esc(t("Forced air (worked out)"))}</option>${fls.length || fromFlow ? `<option value="flow"${fromFlow ? " selected" : ""}>${esc(t("From a flow study"))}</option>` : ""}${FILM_PRESETS.map(([l, v]) => `<option value="${v}"${!sink && !worked && s.h === v ? " selected" : ""}>${esc(t(l))}</option>`).join("")}${s.all ? "" : `<option value="rth"${sink ? " selected" : ""}>${esc(t("Heatsink (thermal resistance)"))}</option>`}<option value=""${sink || worked || fromFlow || FILM_PRESETS.some(([, v]) => v === s.h) ? "" : " selected"}>${esc(t("Custom"))}</option></select></label>`
         + (fromFlow ? this.flowFilmHtml(s.flow!, fls) : (sink ? q("rth", t("Thermal resistance"), s.rth!, "K/W") : worked ? fanHtml : q("hc", t("Film coefficient"), s.h ?? FILM_PRESETS[0][1], "W/(m²·K)")) + ambient)
         + (fan ? `<p class="pm-help muted">${esc(t("Each face gets its own film coefficient from the air speed and how long it is along the flow (flat plate correlations, laminar and turbulent). Faces facing the flow are taken by their size. The air is taken at the ambient temperature and does not warm up as it passes."))}</p>` : "")
         + (nat ? `<p class="pm-help muted">${esc(t("Each face gets its own film coefficient from how it is tilted, how big it is and how much hotter it is than the air (plate correlations for still air), times the study's enclosure factor."))}</p>` : "")
         + (sink ? `<p class="pm-help muted">${esc(t("A heatsink that is not modelled: the picked faces pass their heat to the air through this thermal resistance, as its data sheet gives it."))}</p>` : "")
         + `<p class="pm-help muted">${esc(t("The faces give heat to the air or liquid around them: film coefficient × area × how much hotter they are than the surroundings. The presets are typical figures."))}</p>`);
-      if (s.type === "radx") body += group(t("Radiation"), q("emis", t("Emissivity of the first faces"), s.emis ?? 0.9, "0…1") + q("emis2", t("Emissivity of the second faces"), s.emis2 ?? s.emis ?? 0.9, "0…1")
+      if (s.type === "radx") body += group(t("Emissivity"), q("emis", t("First faces"), s.emis ?? 0.9, "0…1") + q("emis2", t("Second faces"), s.emis2 ?? s.emis ?? 0.9, "0…1")
         + `<p class="pm-help muted">${esc(t("The two sets of faces exchange heat by radiation, in either direction: the hotter one warms the other. How much each sees of the other (the view factor) is found by casting rays, so other bodies in between shade it."))}</p>`);
-      if (s.type === "rad") body += group(t("Radiation"), q("emis", t("Emissivity"), s.emis ?? 0.9, "0…1") + ambient
+      if (s.type === "rad") body += group(t("Value"), q("emis", t("Emissivity"), s.emis ?? 0.9, "0…1") + ambient
         + `<p class="pm-help muted">${esc(t("The faces radiate to surroundings at the ambient temperature. About 0.9 for paint, plastics and anodised aluminium, 0.05 to 0.1 for bare polished metal."))}</p>`);
       if (s.on) body += `<p class="pm-help muted">${esc(t("An edge or a point holds the part, but the stress right at it has no meaning: it grows with every pass."))}</p>`;
       if (s.type === "sliding") body += `<p class="pm-help muted">${esc(t("Use it on flat faces, or as a symmetry plane."))}</p>`;
     } else {
       const l = e.draft, c = l.comp ?? [];
       if (l.type === "force") {
-        body += group(t("Force"), (l.on ? "" : chk("normal", l.normal, t("Along the face normal")))
+        body += group(t("Value"), (l.on ? "" : chk("normal", l.normal, t("Along the face normal")))
           + (l.normal && !l.on ? nf("value", t("Force"), l.value, "N") + chk("flip", l.flip, t("Reverse (pull)"))
             : nf("c0", "X", c[0], "N") + nf("c1", "Y", c[1], "N") + nf("c2", "Z", c[2], "N"))
           + `<p class="pm-help muted">${esc(l.on === "edges" ? t("The total, spread over the length of the picked edges.") : l.on === "points" ? t("The total, shared equally by the picked points.") : t("The total over the picked faces."))}</p>`);
-      } else if (l.type === "pressure") body += group(t("Pressure"), nf("value", t("Pressure"), l.value, "MPa") + chk("flip", l.flip, t("Reverse (pull)")));
-      else if (l.type === "moment") body += group(t("Moment"), nf("m0", "X", c[0], "N·m") + nf("m1", "Y", c[1], "N·m") + nf("m2", "Z", c[2], "N·m") + `<p class="pm-help muted">${esc(t("About the centre of the picked faces."))}</p>`);
+      } else if (l.type === "pressure") body += group(t("Value"), nf("value", t("Pressure"), l.value, "MPa") + chk("flip", l.flip, t("Reverse (pull)")));
+      else if (l.type === "moment") body += group(t("Value"), nf("m0", "X", c[0], "N·m") + nf("m1", "Y", c[1], "N·m") + nf("m2", "Z", c[2], "N·m") + `<p class="pm-help muted">${esc(t("About the centre of the picked faces."))}</p>`);
       else if (l.type === "centrifugal") body += group(t("Spin"), (l.faces.length ? "" : `<label class="pm-field"><span>${esc(t("Axis"))}</span><select data-k="axis">${["x", "y", "z"].map(a => `<option value="${a}"${(l.axis ?? "z") === a ? " selected" : ""}>${a.toUpperCase()}</option>`).join("")}</select></label>`)
         + nf("value", t("Speed"), l.value, "rpm")
         + `<label class="pm-field"><span>${esc(t("Acceleration"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-q="accel" value="${trim(l.accel ?? 0)}" spellcheck="false" /><span class="muted">rad/s²</span></span></label>`
         + `<p class="pm-help muted">${esc(t("The whole part spins about the axis. Uses the material's density."))}</p>`);
-      else if (l.type === "torque") body += group(t("Torque"), nf("value", t("Torque"), l.value, "N·m") + chk("flip", l.flip, t("Reverse direction"))
+      else if (l.type === "torque") body += group(t("Value"), nf("value", t("Torque"), l.value, "N·m") + chk("flip", l.flip, t("Reverse direction"))
         + `<p class="pm-help muted">${esc(t("About the faces' axis, spread over them. The arrow shows the axis it turns about, right-handed."))}</p>`);
       else if (l.type === "bearing") body += group(t("Force"), nf("c0", "X", c[0], "N") + nf("c1", "Y", c[1], "N") + nf("c2", "Z", c[2], "N")
         + `<p class="pm-help muted">${esc(t("Pressed onto the half of the faces that faces the force, most in the middle. The part of the force along the axis is left out."))}</p>`);
@@ -6898,7 +6940,7 @@ export class SimController {
         + `<p class="pm-help muted">${esc(t("The pressure grows with the depth below the fluid's surface; faces above it carry none."))}</p>`);
       else if (l.type === "temperature") {
         const ths = this.thermalStudies(), src = ths.find(x => x.id === l.from);
-        body += group(t("Temperature"), `<label class="pm-field"><span>${esc(t("Temperatures from"))}</span><select data-k="tfrom"><option value=""${src ? "" : " selected"}>${esc(t("One temperature everywhere"))}</option>${ths.map(x => `<option value="${esc(x.id)}"${x.id === src?.id ? " selected" : ""} translate="no">${esc(x.name)}</option>`).join("")}</select></label>`
+        body += group(t("Value"), `<label class="pm-field"><span>${esc(t("Temperatures from"))}</span><select data-k="tfrom"><option value=""${src ? "" : " selected"}>${esc(t("One temperature"))}</option>${ths.map(x => `<option value="${esc(x.id)}"${x.id === src?.id ? " selected" : ""} translate="no">${esc(x.name)}</option>`).join("")}</select></label>`
           + (src ? `<p class="pm-help muted">${esc(src.settings.transient ? t("The temperatures of that study's last result at full power (its steady state), solved again with this study.") : t("The temperatures of that study's result, solved again with this study."))}</p>` : nf("value", t("Temperature"), l.value, "°C"))
           + `<label class="pm-field"><span>${esc(t("Stress-free at"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-q="tref" value="${trim(l.ref ?? DEFAULT_REF)}" spellcheck="false" /><span class="muted">°C</span></span></label>`
           + `<p class="pm-help muted">${esc(t("The part grows by its expansion coefficient α times how much warmer it is than the stress-free temperature. Where the supports stop it growing, it is stressed. Uses the material's α."))}</p>`);
@@ -6909,7 +6951,7 @@ export class SimController {
           + `<p class="pm-help${fresh ? " muted" : " sim-warn"}" data-v="pfromstate">${esc(fresh ? t("Solved: the faces take its wall pressure.") : t("Solve that flow study first: the pressure comes from its result."))}</p>`
           + `<p class="pm-help muted">${esc(t("Every face the fluid touches takes the pressure the flow found next to it; faces it does not touch take none. Only the pressure is used, not the wall friction. The flow does not see the part bend."))}</p>`);
       }
-      else if (l.type === "heat") body += group(t("Heat"), chk("body", l.body, this.host.asm() ? t("Throughout the whole component") : t("Throughout the whole body")) + nf("value", t("Power"), l.value, "W")
+      else if (l.type === "heat") body += group(t("Value"), chk("body", l.body, this.host.asm() ? t("Throughout the whole component") : t("Throughout the whole body")) + nf("value", t("Power"), l.value, "W")
         + (l.body && !this.host.asm() ? "" : chk("each", l.each, l.body ? t("Power of each component") : t("Power of each face")))
         + `<p class="pm-help muted">${esc(l.each && !(l.body && !this.host.asm()) ? (l.body ? t("Each component the picked faces are on makes this power, evenly throughout its volume.") : t("Each picked face takes this power, spread evenly over it.")) : l.body ? (this.host.asm() ? t("The total power, made evenly throughout the components the picked faces are on.") : t("The total power, made evenly throughout the part's volume.")) : t("The total power, spread evenly over the picked faces."))}</p>`) + this.profileGroup(l, group);
       else if (l.type === "pkgheat") {
@@ -6924,9 +6966,9 @@ export class SimController {
             + (parts.some(x => x.into?.length) ? `<p class="pm-help muted" data-v="intohelp">${esc(t("{n} part's board share enters through its pads and the air gap under its body, where the package says.|{n} parts' board shares enter through their pads and the air gap under their bodies, where the package says.", { n: parts.filter(x => x.into?.length).length }))}</p>` : "")) : "")
           + this.profileGroup(l, group);
       }
-      else if (l.type === "vheat") body += group(t("Volume heat"), nf("value", t("Heat per volume"), l.value, "W/m³")
+      else if (l.type === "vheat") body += group(t("Value"), nf("value", t("Heat per volume"), l.value, "W/m³")
         + `<p class="pm-help muted">${esc(this.host.asm() ? t("Heat made in each cubic metre of the components the picked faces are on; the power grows with their volume. 1 W/cm³ = 1,000,000 W/m³.") : t("Heat made in each cubic metre of the part; the power grows with its volume. 1 W/cm³ = 1,000,000 W/m³."))}</p>`) + this.profileGroup(l, group);
-      else if (l.type === "hflux") body += group(t("Heat flux"), nf("value", t("Heat flux"), l.value, "W/m²")
+      else if (l.type === "hflux") body += group(t("Value"), nf("value", t("Heat flux"), l.value, "W/m²")
         + `<p class="pm-help muted">${esc(t("Power per area going into the picked faces."))}</p>`) + this.profileGroup(l, group);
       else if (l.type === "remote") {
         const at = l.at ?? [0, 0, 0], m = l.mom ?? [];
@@ -7007,14 +7049,14 @@ export class SimController {
     const modes = r!.modes, mi = this.modeIndex(r);
     const thermal = !!r!.thermal;
     const plots = PLOTS.filter(([id]) => thermal ? THERMAL_PLOTS.includes(id) && (id !== "err" || r!.pass > 1) && (id !== "dmap" || !!this.mapCompare()) : modes ? MODE_PLOTS.includes(id) : !THERMAL_PLOTS.includes(id) || id === "err" ? (id !== "sf" || this.hasYield()) && (id !== "fsf" || this.fatigueReady()) && (id !== "err" || r!.pass > 1) && (id !== "cstate" || !!r!.cstate) && (id !== "peq" || !!r!.peq) : false);
-    const top = sf && this.range[1] >= SF_TOP ? `${SF_TOP}+` : sig(this.range[1] * f);
+    const ends = sigBetween(this.range[0] * f, this.range[1] * f), top = sf && this.range[1] >= SF_TOP ? `${SF_TOP}+` : ends(this.range[1] * f);
     const buckles = !!modes?.some(m => m.factor != null), shapeName = t(buckles ? "Buckling shape" : "Mode shape");
     const modeSel = modes ? `<label class="ana-row"><span>${esc(shapeName)}</span><select data-k="mode" aria-label="${esc(shapeName)}">${modes.map((m, i) => `<option value="${i}"${i === mi ? " selected" : ""}>${i + 1}: ${m.factor != null ? `× ${sig(m.factor)}` : m.rigid ? esc(t("rigid body")) : `${sig(m.hz)} Hz`}</option>`).join("")}</select></label>` : "";
     el.innerHTML = modeSel + `<div class="ana-head"><select data-k="kind" aria-label="${esc(t("Result"))}">${plots.map(([id, l]) => `<option value="${id}"${id === k ? " selected" : ""}>${esc(t(l))}</option>`).join("")}</select>`
       + `<button class="sim-ib" data-a="close" title="${esc(t("Hide the plot"))}" aria-label="${esc(t("Hide the plot"))}">×</button></div>`
       + this.legendTimeHtml()
       + (k === "cstate" ? `<ul class="sim-ckey" data-v="ckey">${CSTATE_TEXT.map((x, i) => `<li><i style="background:rgb(${CSTATE_RGB[i].map(c => Math.round(255 * c)).join(",")})"></i>${esc(t(x))}</li>`).join("")}<li><i style="background:rgb(179,179,179)"></i>${esc(t("Not in contact"))}</li></ul><p class="sim-note" data-v="cinside">${esc(t("The touching faces lie between the parts: hide one part or cut a section to see them."))}</p>`
-        : `<div class="ana-ramp" style="background:${k === "dmap" ? paletteCss("diverging") : RAMP_CSS}${sf ? ";transform:scaleX(-1)" : ""}"></div><div class="ana-scale"><span data-v="min">${sig(this.range[0] * f)}</span><span>${esc(unit)}</span><span data-v="max">${top}</span></div>`)
+        : `<div class="ana-ramp" style="background:${k === "dmap" ? paletteCss("diverging") : RAMP_CSS}${sf ? ";transform:scaleX(-1)" : ""}"></div><div class="ana-scale"><span data-v="min">${ends(this.range[0] * f)}</span><span>${esc(unit)}</span><span data-v="max">${top}</span></div>`)
       + (sf ? `<p class="ana-note">${esc(this.plot.kind === "fsf" ? t("How many times the loads could grow and still last the cycles needed; below 1 the part fails sooner.") : t("Yield strength divided by the von Mises stress; below 1 the material yields."))}</p>` : "")
       + (this.capNote ? `<p class="ana-note" data-v="capnote">${esc(t("Solve again to see the results on the section planes."))}</p>` : "")
       + this.deepNote(r!, k)

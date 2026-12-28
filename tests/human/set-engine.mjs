@@ -77,6 +77,8 @@ for (const c of CASES.filter(c => !only || c.id === only)) {
   void shot1;
   await view();
   await pg.selectOption('#sim-tree [data-k="passes"]', String(c.passes));
+  // every pass asked for is made (the usual 2 % would end the bracket's a little early)
+  await idle(pg); await pg.fill('#sim-tree [data-k="tol"]', "0"); await pg.press('#sim-tree [data-k="tol"]', "Tab");
   await pg.waitForTimeout(300);
   await pg.click('#sim-tools [data-s="solve"]');
   await pg.waitForFunction(() => { const s = window.__sv.sim.state(); return !s.running && (s.done || s.error); }, null, { timeout: 900000 });
