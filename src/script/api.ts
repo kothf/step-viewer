@@ -1768,7 +1768,8 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
         d.mates ??= [];
         const name = opt.name != null ? String(opt.name) : mateName(d.mates, type);
         if (d.mates.some(m => m.name === name)) throw new ScriptError(`There is already a mate "${name}"`);
-        const m: Mate = { id: uid("m_"), name, type, a: ra, b: rb, ...(opt.align ? { align: opt.align } : {}) };
+        const m: Mate = { id: uid("m_"), name, type, a: ra, b: rb, // Which of the two counts follows from the references (`alignField`).
+          ...(opt.align ? { align: opt.align, way: opt.align } : {}) };
         if (type === "distance" || type === "angle") {
           if (opt.value == null) throw new ScriptError(`A ${type} mate needs a value (${type === "angle" ? "degrees" : "mm"})`);
           const v = plain(opt.value, "value");

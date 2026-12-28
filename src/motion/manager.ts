@@ -11,6 +11,7 @@ import { ExprError } from "../model/expr";
 import { uid } from "../model/doc";
 import * as THREE from "three";
 import { applyPoint, compose, invert, tweenTf } from "../asm/math";
+import { topOf } from "../asm/patterns";
 import { download } from "../tools/exporters";
 import type { AsmController } from "../asm/controller";
 import type { Mate, Tf } from "../asm/types";
@@ -243,7 +244,7 @@ export class MotionManager {
   private movable() {
     const d = this.asm.doc;
     if (!d) return [];
-    const held = new Set((d.mates ?? []).filter(m => !m.suppressed).flatMap(m => [m.a.comp, m.b.comp, m.c?.comp, m.d?.comp].filter(Boolean)));
+    const held = new Set((d.mates ?? []).filter(m => !m.suppressed).flatMap(m => [m.a, m.b, m.c, m.d].flatMap(r => (r ? [topOf(r.comp)] : []))));
     return d.components.filter(c => !c.suppressed && !held.has(c.id));
   }
 

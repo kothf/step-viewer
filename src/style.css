@@ -1036,6 +1036,8 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 /* The panel scrolls under its title row, so ✓/✕ stay in reach however long the panel is. */
 .pm > .pm-head { position: sticky; top: -8px; z-index: 2; margin: -8px -12px 4px; padding: 8px 12px 4px; background: var(--panel-2); border-bottom: 1px solid transparent; }
 .pm.scrolled > .pm-head { border-bottom-color: var(--line); box-shadow: 0 3px 6px -4px rgba(0, 0, 0, .25); }
+/* The Mate panel's next step and its errors stay in sight under the title while the long panel scrolls. */
+#asm-pm > [data-mstatus] { position: sticky; top: 32px; z-index: 1; margin: 0 -12px 8px; padding: 4px 12px; background: var(--panel-2); }
 .pm-help { margin: 0 0 8px; font-size: var(--fs-caption); }
 .pm-field { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 8px; margin: 6px 0; font-size: var(--fs-caption); }
 .pm-field select, .pm-field input[type=text] { width: 100%; min-width: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); }

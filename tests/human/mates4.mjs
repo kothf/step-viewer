@@ -1,7 +1,7 @@
 // The rest of the mates by hand (tests list /mnt/project-files/tests/mates-motion-tests.md): angle, parallel,
 // perpendicular, tangent, lock, limit angle, symmetric, width, hinge, screw, slot, gear, collision detection and
 // mates after a part edit. Every action is a real click, key or drag on the packaged app.
-import { open, snap, idle, clickAt, check, finish } from "./lib.mjs";
+import { open, snap, idle, clickAt, check, finish, screenOf } from "./lib.mjs";
 import { plateAndPin, faceSpot, doc, CYL, TOP, SIDE_Y } from "./mates.mjs";
 
 const { browser, pg } = await open("mates4");
@@ -123,7 +123,7 @@ const Z = [0, 0, 1];
 
 // B4: Width: the pin centred between the plate's top (z = 20) and bottom (z = 0, Alt+click behind the top): its axis lies flat at z = 10.
 {
-  const top = await faceSpot(pg, 0, TOP);
+  const top = await screenOf(pg, [-20, -10, 20]);  // the bottom, not a side, lies behind this point
   const ok = await mate(top, await faceSpot(pg, 1, CYL), "width", { more: top ? [[top[0], top[1], true]] : [] });
   const p = await pose(1);
   const ms = await mates();
@@ -133,7 +133,7 @@ const Z = [0, 0, 1];
 
 // B8: Slot: the pin between the plate's front (y = −30) and back (y = 30, Alt+click): centred at y = 0, axis square to them.
 {
-  const top = await faceSpot(pg, 0, TOP);
+  const top = await screenOf(pg, [-20, -10, 20]);  // the bottom, not a side, lies behind this point
   const ok = await mate(top, await faceSpot(pg, 1, CYL), "slot", { more: top ? [[top[0], top[1], true]] : [] });
   const p = await pose(1);
   check("B8", ok && Math.abs(p.o[2] - 10) < 0.01 && Math.abs(p.z[2]) < 1e-3, "Slot between the plate's top and bottom (Alt+click): the pin's axis lies in the mid-plane (z = 10), along the faces", { ok, o: p.o, z: p.z, m: (await refs()).at(-1), st: await status() }, await snap(pg, "slot"));

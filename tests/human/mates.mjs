@@ -36,7 +36,7 @@ export async function makePart(pg, { w = 0, h = 0, r = 0, depth = 20 }) {
 export const faceSpot = (pg, i, test) => pg.evaluate(([i, test]) => {
   const v = window.__sv.viewer, fn = new Function("f", `return (${test})(f)`), r = v.renderer.domElement.getBoundingClientRect();
   const V2 = v.camera.position.constructor;
-  for (let n = 12; n <= 48; n *= 2)
+  for (let n = 12; n <= 192; n *= 2)
     for (let a = 1; a < n; a++) for (let b = 1; b < n; b++) {
       const x = (a / n) * 2 - 1, y = (b / n) * 2 - 1;
       const h = v.pickMeshes({ x, y });
@@ -236,7 +236,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }));
   }
   const img11 = await snap(pg, "conflict");
-  check("C5", conflict && Math.abs(Math.abs(conflict.z + 40) - 15) < 1e-3 && (conflict.n === 2 ? /conflict|cannot|over/i.test(`${conflict.status} ${conflict.toasts}`) : conflict.bad.length > 0),
+  check("C5", conflict && Math.abs(Math.abs(conflict.z + 40) - 15) < 1e-3 && (conflict.n === 2 ? /conflict|cannot|over|fit together/i.test(`${conflict.status} ${conflict.toasts}`) : conflict.bad.length > 0),
     "a conflicting 5 mm distance: nothing moves and the app says the mate cannot hold (refused or shown red)", { pb2: !!pb2, pt2: !!pt2, conflict }, img11);
   await pg.keyboard.press("Escape"); await pg.waitForTimeout(300);
   await pg.click('#asm-pm [data-a="cancel"]').catch(() => {});

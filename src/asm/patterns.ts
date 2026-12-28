@@ -2,7 +2,7 @@
 // Pattern instances are derived from their seeds whenever the assembly is evaluated, so they follow
 // the seeds and the direction reference; they are driven (fixed) and are not mate targets.
 import { compose, IDENTITY, invert, reflection, rotation, translation } from "./math";
-import { ASM_HOME, planeHomes, planeIdOf } from "./planes";
+import { ASM_HOME, innerRef, planeHomes, planeIdOf } from "./planes";
 import type { AsmDoc, CompPattern, Component, ExplodeView, Mate, MateRef, MirrorHand, Tf } from "./types";
 import { dirOf, type Geo } from "./solver";
 import type { Feature, PartDoc, V3 } from "../model/types";
@@ -199,18 +199,29 @@ export function flattenSubs(doc: AsmDoc, depth = 0): AsmDoc {
  */
 export function solveView(doc: AsmDoc): AsmDoc { return homeView(flexView(doc)); }
 
-/** The assembly itself joins the solve as a fixed component without geometry of its own when a mate names its origin or a plane. */
+/**
+ * Mates as the solver needs them, each reference on a component it can place. The assembly itself joins as a fixed
+ * component without geometry of its own when a mate names its origin or a plane, or a pattern's copy (which stands where
+ * its pattern puts it). A component inside a rigid sub-assembly stands for the whole sub-assembly.
+ */
 export function homeView(doc: AsmDoc): AsmDoc {
-  const on = (r: MateRef | undefined) => r?.comp === ASM_HOME;
-  if (!doc.mates?.some(m => on(m.a) || on(m.b) || on(m.c) || on(m.d))) return doc;
+  const ids = new Set(doc.components.map(c => c.id));
+  const away = (r: MateRef | undefined) => !!r && !ids.has(r.comp);
+  if (!doc.mates?.some(m => away(m.a) || away(m.b) || away(m.c) || away(m.d))) return doc;
   const homes = planeHomes(doc);
-  // A plane that sits on one component is that component's own geometry: both move together.
   const to = <T extends MateRef | undefined>(r: T): T => {
-    const id = r && on(r) ? planeIdOf(r.face) : null, h = id && homes.get(id);
-    return h && h !== ASM_HOME ? { ...r!, comp: h, face: `@pa:${id}` } : r;
+    if (!r || !away(r)) return r;
+    if (r.comp !== ASM_HOME) {
+      if (r.comp.includes("~")) return { ...r, comp: ASM_HOME, face: innerRef(r.comp, r.face) };
+      const i = r.comp.indexOf("/"), top = i < 0 ? "" : r.comp.slice(0, i);
+      return ids.has(top) ? { ...r, comp: top, face: innerRef(r.comp.slice(i + 1), r.face) } : r;
+    }
+    // A plane that sits on one component is that component's own geometry: both move together.
+    const id = planeIdOf(r.face), h = id && homes.get(id);
+    return h && h !== ASM_HOME ? { ...r, comp: h, face: `@pa:${id}` } : r;
   };
   const home: Component = { id: ASM_HOME, name: "", part: ASM_HOME, tf: IDENTITY, fixed: true };
-  return { ...doc, components: [...doc.components, home], mates: doc.mates.map(m => ({ ...m, a: to(m.a), b: to(m.b), ...(m.c ? { c: to(m.c) } : {}), ...(m.d ? { d: to(m.d) } : {}) })) };
+  return { ...doc, components: ids.has(ASM_HOME) ? doc.components : [...doc.components, home], mates: doc.mates.map(m => ({ ...m, a: to(m.a), b: to(m.b), ...(m.c ? { c: to(m.c) } : {}), ...(m.d ? { d: to(m.d) } : {}) })) };
 }
 
 function flexView(doc: AsmDoc): AsmDoc {
