@@ -30,8 +30,9 @@ import { materialTone, NO_COLOR } from "../viewer/autoColor";
 import type { EdgeInfo, FaceInfo, PartData } from "../topology";
 import { pickFacts, NO_PICK, type Pick } from "../ai/pick";
 import { edgeLoop, sameEdges, tangentChain } from "./chain";
+import { absorbedBy, absorbs, renameFeature, tidyPart } from "./partRows";
 import { DocStore, dependants, featureRefs, moved, newPart, nextName, orderProblem, parents, setSuppressed, uid } from "./doc";
-import { hasHolePoints, holeSketchPoints, syncHole, syncHoleSketches } from "./holePos";
+import { hasHolePoints, holeSketchPoints, syncHole } from "./holePos";
 import { canCopy, copyClip, pasteClip, type Clip } from "./paste";
 import { activate, addConfig, applyConfigTable, configTable, nextConfigName, removeConfig, renameConfig } from "./configs";
 import { download } from "../tools/exporters";
@@ -78,7 +79,7 @@ function saveFavs(list: HoleFav[]) { try { localStorage.setItem("mc:holeFavs", J
 function holeStd(f: HoleFeature): HoleStandard { return f.standard && f.standard !== "bspt" ? f.standard : f.size ? standardOf(f.size) : "iso"; }
 function holeTitle(f: HoleFeature) { return `${f.size ?? `Ø${trimNum(f.diameter.v, 2)}`} ${f.kind}`; }
 
-import { evalVars, exprTargets, refreshExprs, renameEverywhere, validVarName } from "./params";
+import { evalVars, exprTargets, renameEverywhere, validVarName } from "./params";
 import { changedVars, startsVarsEvent } from "../script/events";
 import { STD_FRAMES } from "../kernel/model";
 import { faceAxis } from "../topology";
@@ -320,6 +321,9 @@ const eyeButton = (hidden: boolean, name: string) => {
   return `<button class="icon ft-eye${hidden ? " off" : ""}" tabindex="-1" data-a="eye" title="${esc(tip)}" aria-label="${esc(tip)}: ${esc(name)}" aria-pressed="${!hidden}">${hidden ? EYE_OFF : EYE}</button>`;
 };
 
+/** A feature's picture in a tree (a markup string). */
+export const featureGlyph = (f: Feature) => (f.type === "extrude" && f.op === "cut" ? ICONS.cut : f.type === "custom" && f.icon ? esc(f.icon) : ICONS[f.type] ?? icon("body"));
+
 /** A default feature name ("Extrude2") in the interface language; renamed features stay as typed. */
 export function featureLabel(name: string) {
   for (const b of BASES) { const m = name.match(new RegExp(`^${b}(\\d+)$`)); if (m) return `${t(b)}${m[1]}`; }
@@ -334,7 +338,7 @@ function sketchPrefs(ed: SketchEditor, p: Prefs) {
 }
 
 /** Kernel messages are fixed English sentences; a lost reference names internal ids, so it gets a plain one. */
-function statusText(s: FeatureStatus) {
+export function statusText(s: FeatureStatus) {
   if ((s.code === "warning" || s.code === "note") && s.warning) {
     const m = s.warning.match(/^(\d+) of (\d+) edges/);
     if (m) return t("{n} of {m} edges could not be rounded and were skipped.", { n: m[1], m: m[2] });
@@ -469,6 +473,32 @@ export class ModelController {
     this.setContext(ctx ?? null);
     // Insert part in place (FR-ASM-031): the first sketch on the face clicked in the assembly.
     if (first) { this.warm(); void this.createSketch(first); }
+  }
+
+  /** A feature being edited from the assembly's tree: `back` shows the assembly again once its panel or sketch closes. */
+  private fromAsm: { ids: string[]; open: boolean; back(): void } | null = null;
+
+  /**
+   * Edit feature / Edit sketch on a part's feature in the assembly's tree (FR-ASM-007): opens it here at once. ✓ and ✕
+   * lead back to the assembly, unless another feature was taken up meanwhile.
+   */
+  editFor(id: string, sketch: boolean, back: () => void) {
+    const f = this.store?.feature(id);
+    if (!f) return;
+    if (this.mode.kind !== "none") this.settle();
+    this.selected = id;
+    this.fromAsm = { ids: [id, ...(f.type === "hole" && f.sketch ? [f.sketch] : [])], open: false, back };
+    if (sketch) void this.editSketch(id); else this.editFeature(id);
+  }
+
+  /** After every change of mode: the edit asked for in the assembly is over, or the work has moved on to something else. */
+  private followAsmEdit() {
+    const e = this.fromAsm, m = this.mode;
+    if (!e) return;
+    const id = m.kind === "sketch" ? m.id : m.kind === "feature" ? m.draft.id : m.kind === "plane" ? m.edit?.id : undefined;
+    if (m.kind !== "none") { if (id && e.ids.includes(id)) e.open = true; else this.fromAsm = null; return; }
+    // The mode may be none only between two steps of one command (Hole and its position sketch).
+    if (e.open) queueMicrotask(() => { if (this.fromAsm === e && this.mode.kind === "none") { this.fromAsm = null; e.back(); } });
   }
 
   /**
@@ -1645,6 +1675,7 @@ export class ModelController {
     this.vault = null;
     this.renderVaultBar();
     this.returnTo = null;
+    this.fromAsm = null;
     this.renderReturnBar();
     this.setContext(null);
     this.setContext(null);
@@ -1663,15 +1694,7 @@ export class ModelController {
       this.store = new DocStore(doc);
       this.store.onChange(why => { this.changed(why); this.simHook?.changed(); });
       // Equations: every change re-evaluates the kept expressions (FR-PAR-002/003).
-      this.store.normalize = d => {
-        refreshExprs(d, units.current);
-        // Holes placed by sketch points follow their sketch.
-        syncHoleSketches(d);
-        // Folders and the freeze bar follow the features: gone ids drop out, empty folders go.
-        const have = new Set(d.features.map(f => f.id));
-        if (d.folders) { for (const g of d.folders) g.ids = g.ids.filter(x => have.has(x)); d.folders = d.folders.filter(g => g.ids.length); if (!d.folders.length) delete d.folders; }
-        if (d.freezeAfter && !have.has(d.freezeAfter)) delete d.freezeAfter;
-      };
+      this.store.normalize = tidyPart;
     }
     // A part saved rolled back reopens rolled back, with a notice (FR-HIS-012); a parked tab keeps its own state.
     if (!keep) { this.rollNotice = doc.rollback != null; this.rollPrev = undefined; this.closedFeats.clear(); }
@@ -1705,7 +1728,10 @@ export class ModelController {
   /** Another file was opened in the viewer: leave modelling (the journal keeps unsaved work). */
   close() {
     if (!this.store) return;
+    this.fromAsm = null;
     this.exitMode(false);
+    // The see-through assembly around a part edited in context goes with the part.
+    this.setContext(null);
     if (this.store.dirty) journalKeep(this.doc, this.fileName);
     if (csys.active?.src) this.host.setCsys?.(null, true);
     this.store = null;
@@ -3488,11 +3514,7 @@ export class ModelController {
     const f = this.store?.feature(id);
     const v = name.trim();
     if (!f || !v || v === featureLabel(f.name)) return;
-    this.store!.change(`Rename ${f.name}`, d => {
-      d.features.find(x => x.id === id)!.name = v;
-      // Dimensions are used as "D1@Sketch1": expressions follow the sketch's new name (FR-SK-065).
-      if (f.type === "sketch") for (const dm of f.dims) renameEverywhere(d, `${dm.name}@${f.name}`, `${dm.name}@${v}`);
-    });
+    this.store!.change(`Rename ${f.name}`, d => renameFeature(d, id, v));
   }
 
   /** Whether a sketch shows in the view: by its own choice, else until a feature uses it (a CAD app absorbs it). */
@@ -9043,6 +9065,7 @@ export class ModelController {
   }
 
   private renderBar() {
+    this.followAsmEdit();
     this.syncSketchStatus();
     const bar = $("#mc-bar");
     if (!this.store) { bar.hidden = true; $("#mc-confirm").hidden = true; this.renderQuick(); return; }
@@ -9763,14 +9786,7 @@ export class ModelController {
     html += `</div>`;
     const end = d.rollback ?? d.features.length;
     // A sketch used by exactly one later feature is shown under it (absorbed, FR-HIS-008).
-    const users = new Map<string, number[]>();
-    const sks = d.features.filter(f => f.type === "sketch");
-    d.features.forEach((f, i) => { for (const k of sks) if (k !== f && absorbs(f, k.id)) users.set(k.id, [...(users.get(k.id) ?? []), i]); });
-    const absorbed = new Map<number, number>();
-    d.features.forEach((f, i) => {
-      const u = users.get(f.id);
-      if (f.type === "sketch" && u?.length === 1 && u[0] > i && (u[0] < end) === (i < end)) absorbed.set(i, u[0]);
-    });
+    const absorbed = absorbedBy(d);
     // Parent/child (FR-HIS-007): with a feature selected, what it uses and what uses it are marked.
     const selF = this.selected ? d.features.find(x => x.id === this.selected) : undefined;
     const par = new Set(selF ? parents(d, selF) : []);
@@ -9780,7 +9796,7 @@ export class ModelController {
       const rel = par.has(f.id) ? " ft-parent" : kids.has(f.id) ? " ft-child" : "";
       const relTip = par.has(f.id) ? t("Used by the selected feature") : kids.has(f.id) ? t("Uses the selected feature") : "";
       const editing = (m.kind === "sketch" && m.id === f.id) || (m.kind === "feature" && !m.isNew && m.index === i);
-      const glyph = f.type === "extrude" && f.op === "cut" ? ICONS.cut : f.type === "custom" && f.icon ? esc(f.icon) : ICONS[f.type] ?? icon("body");
+      const glyph = featureGlyph(f);
       const badge = s && !s.ok ? `<span class="ft-err" title="${esc(statusText(s))}" role="img" aria-label="${esc(t("Error"))}: ${esc(statusText(s))}">⚠</span>`
         : s?.code === "warning" ? `<span class="ft-warn" title="${esc(statusText(s))}" role="img" aria-label="${esc(t("Warning"))}: ${esc(statusText(s))}">⚠</span>` : "";
       const hid = this.isHidden(f);
@@ -13732,27 +13748,12 @@ function sketchSegments(sk: SketchFeature, f: Frame, cons = false): number[] {
   return out;
 }
 
-/** Whether a feature uses a sketch up (a CAD app hides it once used). */
 /** Whether view face i belongs to one of the bodies `keys` (the worker lists shown faces body by body). */
 function bodyFaces(bodies: { key: string; faces?: number }[], keys: string[]): (i: number) => boolean {
   const ranges: [number, number][] = [];
   let at = 0;
   for (const b of bodies) { const n = b.faces ?? 0; if (keys.includes(b.key)) ranges.push([at, at + n]); at += n; }
   return i => ranges.some(([a, z]) => i >= a && i < z);
-}
-
-function absorbs(g: Feature, sketch: string): boolean {
-  if (g.type === "extrude" || g.type === "revolve" || g.type === "helix" || g.type === "smbase" || g.type === "smbend" || g.type === "smjog" || g.type === "smtab" || g.type === "smmiter" || g.type === "smswept" || g.type === "smvent" || g.type === "smcut") return g.sketch === sketch;
-  if (g.type === "smloft") return g.sketch1 === sketch || g.sketch2 === sketch;
-  const onPath = (p?: SweepPath) => !!p && "sketch" in p && p.sketch === sketch;
-  if (g.type === "sweep") return g.profile === sketch || onPath(g.path) || onPath(g.guide);
-  if (g.type === "sweepsurf") return g.profile === sketch || onPath(g.path);
-  if (g.type === "curve") return g.sketch === sketch;
-  if (g.type === "loft") return g.profiles.includes(sketch) || onPath(g.centerline) || (g.guides ?? []).some(onPath);
-  if (g.type === "rib" || g.type === "split" || g.type === "wrap" || g.type === "planesurf" || g.type === "extsurf" || g.type === "spattern") return g.sketch === sketch;
-  if (g.type === "member") return g.profile === "sketch" && g.psketch === sketch;
-  if (g.type === "hole") return g.sketch === sketch;
-  return false;
 }
 
 /** A sketch with closed regions (usable as a sweep or loft profile). */

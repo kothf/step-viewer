@@ -204,6 +204,7 @@ export class LinkedTabs {
       } else old.links.push(old.links.splice(old.links.findIndex(l => l.tab === from.id && l.key === r.key), 1)[0]);
       await docs.activate(old.id);
       if (kind === "part") this.modeller.showContext(r.ctx ?? null);
+      this.edit(r, docs.active, from.id);
       return;
     }
     if (kind === "part") this.modeller.editIn(r.doc as PartDoc, r.fileName, r.ctx, r.handle, r.first, r.unsaved);
@@ -214,6 +215,15 @@ export class LinkedTabs {
     if (r.place) link.rev = -1;
     tab.links = [link];
     docs.render();
+    this.edit(r, tab, from.id);
+  }
+
+  /** Edit feature / Edit sketch from the assembly's tree: the assembly comes back as the panel or the sketch closes. */
+  private edit(r: OpenRequest, tab: DocTab | null, from: string) {
+    if (!r.edit || !tab || tab.id === from) return;
+    this.modeller.editFor(r.edit.feature, r.edit.sketch, () => {
+      if (this.docs()?.active === tab && this.tab(from)) void this.docs()!.activate(from).then(() => this.asm.focusRow());
+    });
   }
 
   /**

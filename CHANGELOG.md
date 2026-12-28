@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1056.0] - 2026-12-28
+## [1.1057.0] - 2026-12-28
 
 ### Changed
 
@@ -20,6 +20,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Sketch: offsetting a construction line gives a construction line. Before, it did nothing.
 - Sketch: an offset too large for an arc or circle says so in the panel while you choose, not only after the click.
+
+## [1.1056.0] - 2026-12-28
+
+### Added
+
+- Assemblies: the tree lists the features of every part under it, with the sketches and folders as in the part's own tree. Double-click one (or press Enter) to edit it in its place in the assembly; ✓ or ✕ comes back to the assembly. Suppress, Rename and Delete work in the assembly's tree itself, each as one undo step.
+- Assemblies: right-click a face in the view to edit the feature or the sketch that made it. A click on a feature's row lights the faces it made.
+- Assemblies: parts inside a sub-assembly of a sub-assembly are in the tree, and pattern and mirrored copies open the part they are made from.
+- Assemblies: a part with a failed feature is marked in the tree with the reason; before, nothing showed it.
+- Assemblies: the tree's filter finds features too.
+
+### Fixed
+
+- Return to assembly after Edit in context no longer leaves see-through copies of the other parts in the view.
+- Assemblies: right-click on a pattern copy in the view opens its menu.
 
 ## [1.1055.0] - 2026-12-28
 
@@ -7818,7 +7833,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1056.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1057.0...HEAD
+[1.1057.0]: https://github.com/kothf/step-viewer/compare/v1.1056.0...v1.1057.0
 [1.1056.0]: https://github.com/kothf/step-viewer/compare/v1.1055.0...v1.1056.0
 [1.1055.0]: https://github.com/kothf/step-viewer/compare/v1.1054.0...v1.1055.0
 [1.1054.0]: https://github.com/kothf/step-viewer/compare/v1.1053.0...v1.1054.0
