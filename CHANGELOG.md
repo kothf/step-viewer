@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Sketch: Select chain in the right-click menu now works on every curve with ends, not only on a single line or arc. Splines, elliptical arcs, construction curves and corner points count too, and curves that only touch are joined as well. With several curves selected it takes the chain of each.
+- Sketch: right-click a model edge ▸ Select chain picks the edges round the face, ready for Convert entities. It also works with a drawing tool on and inside Convert entities, Mirror and the sketch patterns.
+
+### Changed
+
+- Sketch: a double-click selects the same chain, so it follows splines and curves that only touch too.
+
 ## [1.1053.0] - 2026-12-27
 
 ### Fixed

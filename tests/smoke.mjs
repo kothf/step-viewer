@@ -24550,6 +24550,16 @@ return res.maxDisplacement;`);
       return { labels, listed, says, ...made, after: await cp.evaluate(() => window.__sv.modeller.mode.editor.sk.ents.filter(x => x.t !== "point" && !x.ref).length) };
     };
     const ownFace = await pick([10, 10, 3]), lugFace = await pick([25.5, -53.24, -5.79]);
+    // 1.1055.0: right-click ▸ Select chain takes the curves joined to the one under the cursor
+    await cp.keyboard.press("Escape");
+    await cp.click('#mc-tools [data-c="sk:line"]');
+    for (const q of [[60, -20, 3], [70, -10, 3], [62, 0, 3], [72, 8, 3]]) { const [x, y] = await scr(q); await cp.mouse.move(x - 3, y); await cp.mouse.click(x, y); await cp.waitForTimeout(120); }
+    await cp.keyboard.press("Escape"); await cp.keyboard.press("Escape"); await cp.waitForTimeout(150);
+    const onLine = await scr([65, -15, 3]);
+    await cp.mouse.move(onLine[0] - 3, onLine[1]); await cp.mouse.click(onLine[0], onLine[1], { button: "right" }); await cp.waitForTimeout(200);
+    await cp.locator("#mc-menu button").filter({ hasText: "Select chain" }).click(); await cp.waitForTimeout(200);
+    const chained = await cp.evaluate(() => { const e = window.__sv.modeller.mode.editor; return [...e.selection].map(id => e.sk.ents.find(x => x.id === id)?.t); });
+    check(chained.join() === "line,line,line", `select chain: the right-click menu takes the 3 joined lines (${JSON.stringify(chained)})`);
     check(ownFace.labels.length === 1 && ownFace.listed === 1 && /picked/.test(ownFace.says) && ownFace.curves > 0 && ownFace.ctx === 0 && ownFace.tool === "select" && ownFace.after === 0
       && lugFace.labels.join() === "Face of Lug" && lugFace.curves > 0 && lugFace.ctx === lugFace.curves && lugFace.after === 0,
       `sketch in context: a face picked with Select is copied by Convert entities at once, this part's or another's, as one undo step (${JSON.stringify({ ownFace, lugFace })})`);
