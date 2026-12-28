@@ -837,6 +837,7 @@ export class DrawingWorkspace {
     if (this.doc.source.kind === "asm") {
       const la = this.host.liveAsm?.(this.doc.source.doc.id);
       if (la) this.store.change("Update from model", d => { if (d.source.kind === "asm") { const was = { ...d.source }; d.source.doc = JSON.parse(JSON.stringify(la.doc)); d.source.flat = JSON.parse(JSON.stringify(la.flat)); settleDrawing(was, d); } });
+      if (la) this.info = { title: la.doc.name };
       await this.loadModel();
       return;
     }
@@ -4745,7 +4746,7 @@ export class DrawingWorkspace {
       if (this.loading) toast(t("Waiting for the views…"));
       await this.allProjected(sheets);
     } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); return ""; }
-    const base = this.doc.name || "drawing";
+    const base = (this.fileName || this.doc.name || "drawing").replace(/\.mcaddrw$/i, "");
     const out = sheets.map(sh => { const [W, H] = sheetSize(sh); return { prims: this.composed(sh).prims, W, H }; });
     const one = `${base}-${this.sheet.name}`;
     let name = "";
