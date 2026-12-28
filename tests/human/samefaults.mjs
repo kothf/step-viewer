@@ -25,6 +25,7 @@ const seen = () => pg.evaluate(() => {
     text: pm && vis(pm) ? pm.innerText.replace(/\s+/g, " ").slice(0, 900) : "", hint: txt("#st-hint")[0] ?? "", focusText: (() => { const b = document.querySelector("#mc-pm .pm-box.focus"), g = b?.closest(".pm-field, fieldset"); return b ? `${g?.textContent ?? ""} ${b.title}` : ""; })(),
     takesSketch: !!m.draft && ("sketch" in m.draft || "profile" in m.draft || "profiles" in m.draft || "psketch" in m.draft || ["rib", "split", "wrap", "sweep", "loft", "extrude", "revolve", "helix"].includes(m.draft.type)), uses: m.draft ? ["sc", "sp"].filter(i => JSON.stringify(m.draft).includes(`"${i}"`)) : [],
     loose: mc.store.doc.features.slice(4).flatMap(f => ["sc", "sp"].filter(i => JSON.stringify(f).includes(`"${i}"`))).filter(i => !document.querySelector(`#mc-tree .ft-row[data-id="${i}"]`)?.classList.contains("child")),
+    plain: [...(pm?.querySelectorAll('input[type=text]') ?? [])].filter(i => vis(i) && /^[-+]?\d+([.,]\d+)?$/.test(i.value.trim()) && !/^(decimal|numeric)$/.test(i.inputMode) && i.dataset.spin === undefined && i.dataset.nostep === undefined).map(i => Object.entries(i.dataset).flat().join("=")),
     undo: mc.store.undoLabel, doc: JSON.stringify({ ...mc.store.doc, views: 0 }) };
 });
 const reset = async () => {
