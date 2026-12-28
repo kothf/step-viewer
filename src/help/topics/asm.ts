@@ -162,7 +162,8 @@ ${tryIt("asm:mate", "Начать сопряжение")}
 <li><b>Parallel</b> through a point, <b>Perpendicular</b> to an edge at a point, <b>Coincident</b> with three points or with an edge and a point.</li>
 <li><b>Tangent</b> to a cylinder, with a face or a point to place it.</li>
 </ul></li>
-<li>A plane moves with the component it stands on. Double-click it in the tree to edit it, F2 renames it, Delete removes it and says what goes with it.</li>
+<li>A plane moves with the component it stands on. Double-click it in the tree to edit it, Delete removes it and says what goes with it.</li>
+<li>F2 or <b>Rename</b> in the right-click menu gives any plane your own name, the Front, Top and Right planes and the origin too, in the assembly and under a component. Clear the name to get the first one back.</li>
 <li><b>Use a plane</b>: click its row in the tree wherever a command asks for a face, in <b>Mate</b>, <b>Mirror</b>, <b>Pattern</b> or another <b>Plane</b>. Right-click it for <b>Normal to</b>, <b>Offset plane…</b>, <b>Section view here</b> and <b>New part on this plane</b>.</li>
 <li><b>A component's own planes</b>: the ▸ before its name lists its Front, Top and Right planes, its origin and its reference planes. They work the same way.</li>
 </ul>
@@ -178,7 +179,8 @@ ${tryIt("asm:plane", "Make a plane")}
 <li><b>Параллельность</b> через точку, <b>Перпендикулярность</b> к кромке в точке, <b>Совпадение</b> с тремя точками или с кромкой и точкой.</li>
 <li><b>Касательность</b> к цилиндру вместе с гранью или точкой, которая её ставит.</li>
 </ul></li>
-<li>Плоскость движется вместе с компонентом, на который опирается. Двойной щелчок в дереве открывает её для правки, F2 переименовывает, Delete удаляет и говорит, что удалится вместе с ней.</li>
+<li>Плоскость движется вместе с компонентом, на который опирается. Двойной щелчок в дереве открывает её для правки, Delete удаляет её и говорит, что удалится вместе с ней.</li>
+<li>F2 или <b>Переименовать</b> в меню правой кнопки даёт любой плоскости ваше имя, в том числе плоскостям «Спереди», «Сверху», «Справа» и началу координат, в сборке и внутри компонента. Очистите имя, чтобы вернуть исходное.</li>
 <li><b>Как использовать</b>: щёлкните строку плоскости в дереве там, где команда просит грань: в <b>сопряжении</b>, <b>зеркальном отражении</b>, <b>массиве</b> или другой <b>плоскости</b>. По правой кнопке есть <b>Перпендикулярно</b>, <b>Смещённая плоскость…</b>, <b>Разрез здесь</b> и <b>Новая деталь на этой плоскости</b>.</li>
 <li><b>Собственные плоскости компонента</b>: ▸ перед его именем показывает его плоскости «Спереди», «Сверху», «Справа», начало координат и справочные плоскости. Они работают так же.</li>
 </ul>
