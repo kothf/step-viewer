@@ -9,7 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
-- Studies with contact, large deflection, plasticity or 3D printing have the smaller cells beside small holes and inside fillets too. Before, the peak stress there could read too low as well as too high: in a strip with a 10 mm hole after three passes it was 20 % too low with contact, 15 % too high with large deflection and 30 to 40 % too high in a printed part. Now contact and large deflection are within 4 % and a printed part is within 10 % of the reference. Solve such studies again: 1.1063.0 only said that they read too high.
+- Studies with contact, large deflection, plasticity or 3D printing have the smaller cells beside small holes and inside fillets too. Before, the peak stress there could read too low as well as too high: in a strip with a 10 mm hole after three passes it was 20 % too low with contact, 15 % too high with large deflection, the plastic strain 24 % too high, and 30 to 40 % too high in a printed part. Now contact, large deflection and plastic strain are within 4 % and a printed part is within 10 % of the reference. Solve such studies again: 1.1063.0 only said that they read too high.
 - Parts with smaller cells beside a hole solve faster: the third pass of that strip takes 20 s instead of 53 s.
 
 ### Changed
