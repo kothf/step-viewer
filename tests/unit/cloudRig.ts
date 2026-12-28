@@ -37,5 +37,5 @@ export function cloudMem(name = "vault"): VDir {
   const real = `${name.replace(/[\\/:*?"<>|]/g, "_")} ${++n}`;
   let made: Promise<unknown> | null = null;
   const d = one!.dir(real), first = <A extends unknown[], R>(f: (...a: A) => Promise<R>) => async (...a: A) => { await (made ??= rig!.store.create(real)); return f(...a); };
-  return { name, dir: first(d.dir), read: first(d.read), write: first(d.write), list: first(d.list), remove: first(d.remove), stat: first(d.stat!), clock: d.clock };
+  return { name, dir: first(d.dir), read: first(d.read), write: first(d.write), list: first(d.list), remove: first(d.remove), stat: first(d.stat!), clock: d.clock, mark: first(d.mark!), claim: first(d.claim!) };
 }

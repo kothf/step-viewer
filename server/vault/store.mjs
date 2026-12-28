@@ -209,10 +209,11 @@ export class Store {
   }
 
   /** Puts the finished temporary file (or a content the vault has already) at `path`. */
-  async place(name, path, sha, size, tmp) {
+  async place(name, path, sha, size, tmp, guard) {
     const v = this.vault(name), segs = segments(path), to = this.at("vaults", name, ...segs);
     const was = v.files.get(path);
-    if (was?.sha === sha) { if (tmp) await rm(tmp, { force: true }); return { rev: this.revOf(v) }; }
+    if (was?.sha === sha) { if (tmp) await rm(tmp, { force: true }); return { rev: this.revOf(v), checked: !!guard }; }
+    if (guard && this.changedSince(v, guard)) throw new Refused(409, "moved");
     if ([...segs.keys()].slice(1).some(i => v.files.has(segs.slice(0, i).join("/")))) throw new Refused(409, "path");
     let have = null;
     try { have = this.blobPath(name, sha).path; } catch { /* a content new to this vault */ }
@@ -235,7 +236,13 @@ export class Store {
     if (was) this.count(was, -1);
     v.files.set(path, f);
     this.note(v, path);
-    return { rev: this.revOf(v) };
+    return { rev: this.revOf(v), checked: !!guard };
+  }
+  /** Did a path starting with `like` change since `since`? Yes, too, when that is too long ago to tell. */
+  changedSince(v, { since, like }) {
+    const [boot, n] = String(since).split(".");
+    if (boot !== this.boot || !/^\d+$/.test(n ?? "") || +n > v.rev || (v.rev !== +n && !(v.journal[0]?.[0] <= +n + 1))) return true;
+    return v.journal.some(([r, p]) => r > +n && p.startsWith(like));
   }
 
   /** The file at `path` becomes a content this vault has already (no upload); 404 when it does not have it. */
@@ -245,9 +252,11 @@ export class Store {
 
   /**
    * Takes a file, whole or in pieces: `at` is where this piece starts, `size` and `sha` are of the whole file. The
-   * first piece answers with an upload id for the next ones; the last one puts the file in place.
+   * first piece answers with an upload id for the next ones; the last one puts the file in place. `guard` {since,
+   * like}: only while no path starting with `like` changed since the revision `since` (409 "moved"), so of two
+   * people taking the same thing at once one gets it.
    */
-  async put(name, { path, size, sha, at = 0, upload }, body) {
+  async put(name, { path, size, sha, at = 0, upload, guard }, body) {
     segments(path);
     this.vault(name);
     if (!Number.isSafeInteger(size) || size < 0 || !isSha(sha) || !Number.isSafeInteger(at) || at < 0) throw new Refused(400, "size");
@@ -280,7 +289,7 @@ export class Store {
       u.seen = Date.now();
       if (u.at < size) return { upload: u.id, at: u.at };
       if (u.hash.digest("hex") !== sha) throw new Refused(400, "sha");
-      const r = await this.serial(() => this.place(name, path, sha, size, u.tmp));
+      const r = await this.serial(() => this.place(name, path, sha, size, u.tmp, guard));
       this.forget(u);
       return r;
     } catch (e) {
