@@ -25124,6 +25124,39 @@ return res.maxDisplacement;`);
       `part planes: midway between two planes, and three planes at equal steps (${JSON.stringify({ pp, errs })})`);
     await ctx.close();
   }
+  // ---------- number fields 1.1054: arrows, wheel, previews, threads that go along with a pattern ----------
+  if (inShard(6)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const np = await ctx.newPage(), errs = [];
+    np.on("pageerror", e => errs.push(e.message));
+    await np.goto(`${origin}/index.html?debug&lang=en`);
+    await np.setInputFiles("#file-input", resolve("tests/fixtures/patterns/tapped-disc.mcadprt"));
+    await np.waitForFunction(() => window.__sv?.model?.last()?.props, null, { timeout: 90000 });
+    const quiet = async () => { await np.waitForTimeout(300); await np.waitForFunction(() => document.querySelector("#mc-busy").hidden, null, { timeout: 90000 }); await np.waitForTimeout(150); };
+    await quiet();
+    await treeClick(np, '#mc-tree .ft-row[data-id="h1"]');
+    await runCmd(np, "Circular pattern"); await quiet();
+    // The disc's side, seen from the front, is the axis.
+    const at = await np.evaluate(() => { const v = window.__sv.viewer, q = new (v.camera.position.constructor)(42.4, -42.4, 15).project(v.camera), r = v.renderer.domElement.getBoundingClientRect(); return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height]; });
+    await np.mouse.move(at[0] - 3, at[1]); await np.mouse.move(...at); await np.mouse.click(...at); await quiet();
+    const F = k => `#mc-pm input[data-num="${k}"], #mc-pm input[data-int="${k}"]`;
+    await np.fill(F("angle"), "40"); await np.keyboard.press("Tab"); await quiet();
+    await np.selectOption('#mc-pm [data-k="livePreview"]', "full"); await quiet();
+    const press = async (k, up) => { const b = await np.locator(F(k)).boundingBox(); await np.mouse.click(b.x + b.width - 8, b.y + b.height * (up ? 0.25 : 0.75)); await np.waitForTimeout(400); await quiet(); };
+    await press("count", false); await press("angle", true);
+    await np.focus(F("angle")); await np.keyboard.press("ArrowUp"); await np.waitForTimeout(300); await quiet();
+    const scene = () => np.evaluate(() => { const o = { threads: 0, copies: 0, axis: 0 }; window.__sv.viewer.scene.traverse(x => { if (x.userData.threadShade) o.threads++; if (x.userData.quickCopies) o.copies = x.userData.quickCopies; if (x.userData.axisPick) o.axis++; }); const d = window.__sv.model.mode().draft; return { ...o, axisRef: d.axis?.face?.name, count: d.count, angle: Math.round(d.angle.v * 180 / Math.PI * 1e6) / 1e6, v: window.__sv.model.last().props.volume }; });
+    const full = await scene();
+    check(full.axisRef === "f1:side:k" && full.axis === 1 && full.count === 3 && full.angle === 50 && full.threads === 12, `number fields: arrows and keys step a circular pattern about a clicked round face, each copy with its thread (${JSON.stringify(full)})`);
+    await np.selectOption('#mc-pm [data-k="livePreview"]', "quick"); await quiet();
+    const quick = await scene();
+    await np.selectOption('#mc-pm [data-k="livePreview"]', "off"); await quiet();
+    const off = await scene();
+    await np.click("#mc-pm .pm-ok"); await np.waitForFunction(() => window.__sv.model.mode().kind === "none", null, { timeout: 90000 }); await quiet();
+    const done = await np.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, bad: l.statuses.filter(s => !s.ok).length, n: window.__sv.model.store.doc.features.length }; });
+    check(quick.copies === 2 && quick.v > full.v && !off.copies && Math.abs(done.v - full.v) < 1e-6 && done.n === 7 && !done.bad && !errs.length, `command preview: outlines, off, and ✓ builds the same part as the full preview (${JSON.stringify({ quick, off: off.v, done, errs })})`);
+    await ctx.close();
+  }
 } catch (err) {
   console.error(err);
   failures++;

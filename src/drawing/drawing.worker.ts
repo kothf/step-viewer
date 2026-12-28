@@ -162,8 +162,9 @@ function buildPart(doc: PartDoc, lite = false, variant = false): { shape: any; m
       return { c: [l.X(), l.Y(), l.Z()] as V3, ax: [d.X(), d.Y(), d.Z()] as V3, r: ci.Radius() };
     } catch { return null; }
   };
+  const topo = topology(oc, shape, body.names);
   let mi: ReturnType<typeof modelItems> = { items: [], holes: [], threads: [], sketches: [] };
-  try { mi = modelItems(doc, res.frames, Object.fromEntries(Object.entries(res.sketches).filter((e): e is [string, SketchFeature] => e[1].type === "sketch")), edgeCircle); } catch { /* no model items */ }
+  try { mi = modelItems(doc, res.frames, Object.fromEntries(Object.entries(res.sketches).filter((e): e is [string, SketchFeature] => e[1].type === "sketch")), edgeCircle, res.copies, topo.cyls.map(c => ({ o: c.o, d: c.ax, r: c.r }))); } catch { /* no model items */ }
   // Weld table (FR-FT-121): the cut list's beads, less the items marked Exclude from cut list.
   // Cut list table: every item in the dialog's order (sub-weldments after the loose items), numbered the same way.
   // Cut list balloons: every face of an item's bodies names its item number.
@@ -200,7 +201,7 @@ function buildPart(doc: PartDoc, lite = false, variant = false): { shape: any; m
     } catch { /* no weld or cut list table rows */ }
   }
   const mats = bodyMats(md, body, doc);
-  return { shape, mat: doc.material?.name ?? null, mats, names: body.names, extra: { topo: topology(oc, shape, body.names), ...mi, welds, cuts, cutFaces, weldFaces, mats: usedMats(mats), kg: mats ? bodiesKg(md, body, doc) : undefined } };
+  return { shape, mat: doc.material?.name ?? null, mats, names: body.names, extra: { topo, ...mi, welds, cuts, cutFaces, weldFaces, mats: usedMats(mats), kg: mats ? bodiesKg(md, body, doc) : undefined } };
 }
 
 /** The shape (and material) a request draws: the loaded model, or one of the part's configurations. */

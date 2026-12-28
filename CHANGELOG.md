@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1056.0] - 2026-12-28
+
 ### Added
 
 - Assemblies: the tree lists the features of every part under it, with the sketches and folders as in the part's own tree. Double-click one (or press Enter) to edit it in its place in the assembly; ✓ or ✕ comes back to the assembly. Suppress, Rename and Delete work in the assembly's tree itself, each as one undo step.
@@ -17,6 +19,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Return to assembly after Edit in context no longer leaves see-through copies of the other parts in the view.
 - Assemblies: right-click on a pattern copy in the view opens its menu.
+
+## [1.1054.0] - 2026-12-28
+
+### Added
+
+- Up and down arrows on every number field, in all panels and windows. The ↑/↓ keys and the mouse wheel over the field being edited do the same; Shift steps ×10, Alt ×0.1. The steps for lengths, angles and counts are in Settings ▸ Units, with the usual ones in a list, and so is what the wheel does.
+- Preview in the panel of feature commands. Off shows the part as it was until ✓. Patterns and mirrors can also outline their copies, which follows every change at once; Automatic does so when the copies take long to build. ✓ then builds them first, and a feature that cannot be made keeps its panel open with the reason. The same choice is in Settings ▸ Modelling.
+- Any round face or edge gives an axis: cylinders, holes, cones, fillets round a shaft and turned surfaces. It works in patterns, Revolve, Body-Move/Copy, Axis, Plane, Coordinate system, assembly patterns, sections and rotating bodies of a flow study. A sketch line or a reference axis can be clicked in the view as well, and the axis picked for a circular pattern, a body move or a face move is drawn through the part.
+- Explode steps can move along a face or an edge picked on the model.
+
+### Changed
+
+- The Axis command takes its type from what is clicked: a round face, a straight or round edge, or two flat faces.
+- The copies of a pattern or mirror are tinted while its panel is open.
+- Patterns build faster when their copies run into each other: 12 copies that make a slot of a hole take 4 s instead of 23 s. Rows of bosses that stand apart are joined in one step, about six times as fast.
+
+### Fixed
+
+- Patterns, mirrors and Copy body copy the cosmetic threads of holes and shafts, and Move body takes them along, on the model and in drawings.
+- A typed number of instances was lost when the part finished rebuilding while it was being typed.
+- The axis of a conical face was wrong on a component that had been moved from the assembly's origin.
 
 ## [1.1053.0] - 2026-12-27
 
@@ -7783,7 +7806,9 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1053.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1056.0...HEAD
+[1.1056.0]: https://github.com/kothf/step-viewer/compare/v1.1054.0...v1.1056.0
+[1.1054.0]: https://github.com/kothf/step-viewer/compare/v1.1053.0...v1.1054.0
 [1.1053.0]: https://github.com/kothf/step-viewer/compare/v1.1052.0...v1.1053.0
 [1.1052.0]: https://github.com/kothf/step-viewer/compare/v1.1051.0...v1.1052.0
 [1.1051.0]: https://github.com/kothf/step-viewer/compare/v1.1050.0...v1.1051.0

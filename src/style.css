@@ -894,6 +894,21 @@ dialog table.keys td:first-child { font-family: inherit; font-size: inherit; whi
 .drag-val { cursor: grab; }
 .drag-val:active { cursor: grabbing; }
 body.dragging-val input:is([type=text], [type=number]):not([disabled]):not([readonly]) { outline: 1px dashed var(--accent); outline-offset: 1px; }
+/* Up/down arrows of number fields (src/numStep.ts): drawn at the field's right end, ARROWS px wide; the code finds a press on them by its place. */
+:root {
+  --num-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'%3E%3Cpath d='M1 4l3-3 3 3' fill='none' stroke='%23748092' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --num-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'%3E%3Cpath d='M1 1l3 3 3-3' fill='none' stroke='%23748092' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --num-up-on: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'%3E%3Cpath d='M1 4l3-3 3 3' fill='none' stroke='%233b82f6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --num-down-on: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'%3E%3Cpath d='M1 1l3 3 3-3' fill='none' stroke='%233b82f6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+input[type=number] { appearance: textfield; -moz-appearance: textfield; }
+input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+input:is([type=number], [inputmode=decimal], [inputmode=numeric], [data-spin]):not(:disabled, :read-only, [data-nostep]) { background-image: var(--num-up), var(--num-down) !important; background-repeat: no-repeat !important; background-size: 8px 5px !important; background-position: right 5px top calc(50% - 5px), right 5px top calc(50% + 5px) !important; padding-right: 16px !important; }
+/* Narrow fields in lists and tables keep their room: the arrows come with the pointer or the focus. */
+:is(td, li, .pm-n, .pm-hpts) input:is([type=number], [inputmode=decimal], [inputmode=numeric], [data-spin]):not(:hover, :focus), input.pm-n:not(:hover, :focus) { background-image: none !important; padding-right: 4px !important; }
+input[arrow-on] { cursor: pointer; }
+input[arrow-on=up]:not(:disabled, :read-only, [data-nostep]) { background-image: var(--num-up-on), var(--num-down) !important; }
+input[arrow-on=down]:not(:disabled, :read-only, [data-nostep]) { background-image: var(--num-up), var(--num-down-on) !important; }
 input.drop-val { outline: 2px solid var(--accent) !important; background: var(--accent-soft) !important; }
 /* Mouse gestures (FR-UI-024): the radial guide around the right-button press. */
 .mc-gesture { position: fixed; z-index: 75; width: 0; height: 0; pointer-events: none; }

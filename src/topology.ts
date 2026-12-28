@@ -30,10 +30,20 @@ export interface FaceInfo {
   coneAngle?: number;
   /** Cone axis (a point on it, unit direction) and reference radius, from the B-rep (mates take its axis). */
   cone?: { o: V3; a: V3; r: number };
+  /** Axis of a torus (a fillet round a shaft) or another surface of revolution, from the B-rep. */
+  spun?: { o: V3; a: V3 };
   /** Torus major and minor radius, from the B-rep. */
   torus?: [number, number];
   /** Smallest and largest principal curvature (1/mm) at sampled points, from the B-rep. */
   curvature?: [number, number];
+}
+
+/** The axis of a round face (a cylinder's side, a hole's wall, a cone, a torus, any surface of revolution) and its radius, 0 when it has no one radius; null for others. A ball has no axis of its own. */
+export function faceAxis(f: FaceInfo | undefined): { o: V3; d: V3; r: number } | null {
+  if (!f) return null;
+  if (f.type === "cylinder" && f.axis) return { o: f.center, d: f.axis, r: f.radius ?? 0 };
+  if (f.cone) return { o: f.cone.o, d: f.cone.a, r: 0 };
+  return f.spun ? { o: f.spun.o, d: f.spun.a, r: 0 } : null;
 }
 
 export interface EdgeInfo {

@@ -111,7 +111,16 @@ export function nextPorous(list: readonly FlowPorous[]): { id: string; n: number
  * A body of the part that turns (FR-FBC-020, rotating region): `axis` 0/1/2 = X/Y/Z through the middle of the body's
  * box, `rpm` turns per minute, anticlockwise seen from the + end of the axis (a minus speed turns it the other way).
  */
-export interface FlowRotor { id: string; name: string; body: string; axis: 0 | 1 | 2; rpm: number }
+/** `line`: the axis of a round face or edge picked on the model (a point on it, mm, and its direction) instead of X, Y or Z through the middle of the body's box. */
+export interface FlowRotor { id: string; name: string; body: string; axis: 0 | 1 | 2; rpm: number; line?: { o: [number, number, number]; d: [number, number, number] } }
+/** Where a rotating body's axis runs, for a body with this box. */
+export function rotorLine(q: FlowRotor, lo: ArrayLike<number>, hi: ArrayLike<number>): { o: [number, number, number]; d: [number, number, number] } {
+  const c = [0, 1, 2].map(k => (lo[k] + hi[k]) / 2) as [number, number, number], d: [number, number, number] = [0, 0, 0];
+  if (!q.line) { d[q.axis] = 1; return { o: c, d }; }
+  // The point on the picked axis beside the middle of the body.
+  const l = q.line, s = [0, 1, 2].reduce((a, k) => a + (c[k] - l.o[k]) * l.d[k], 0);
+  return { o: [0, 1, 2].map(k => l.o[k] + s * l.d[k]) as [number, number, number], d: [...l.d] };
+}
 /** The next free rotating body id and its number. */
 export function nextRotor(list: readonly FlowRotor[]): { id: string; n: number } {
   const ids = new Set(list.map(o => o.id));
