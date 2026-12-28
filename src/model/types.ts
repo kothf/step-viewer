@@ -1435,6 +1435,8 @@ export interface PartDoc {
   stdHidden?: ("XY" | "XZ" | "YZ")[];
   /** Standard planes shown although the part has a body: with a body they leave the view until a command needs them. */
   stdShown?: ("XY" | "XZ" | "YZ")[];
+  /** The user's names of the standard planes and the origin (absent = the default ones, see `stdNames.ts`). */
+  stdNames?: Partial<Record<"XY" | "XZ" | "YZ" | "O", string>>;
   /** Bodies folder (FR-BODY-001): per body key (see `Modeller.bodyInfo`), a name, hidden, colour, and its own material (FR-MAT-001; absent = the part's). */
   bodies?: Record<string, { name?: string; hidden?: boolean; color?: V3; material?: MatRef }>;
   /**

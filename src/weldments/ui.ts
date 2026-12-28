@@ -5,6 +5,7 @@ import type { FaceRef, Feature, Num, PartDoc, SketchFeature, Sketch3dFeature, V3
 import type { Rebuild } from "../model/kernelClient";
 import { recallWeld } from "./defaults";
 import { t } from "../i18n";
+import { stdLabel } from "../stdLabel";
 import { toast } from "../ui";
 import { featureLabel } from "../model/controller";
 import { units, UNITS } from "../tools/units";
@@ -54,7 +55,7 @@ const pair = (f: TrimExtendFeature) => f.kind === "mitre" || f.kind === "butt1" 
 
 /** Trim/Extend boundary planes: a picked face, the standard planes or a reference plane before the feature. */
 function planeOpts(ctx: WeldCtx): [string, string][] {
-  return [["", t("Picked face")], ["std:XY", t("Top (XY)")], ["std:XZ", t("Front (XZ)")], ["std:YZ", t("Right (YZ)")],
+  return [["", t("Picked face")], ...(["XY", "XZ", "YZ"] as const).map(k => [`std:${k}`, stdLabel(ctx.doc, k)] as [string, string]),
     ...ctx.before.filter(x => x.type === "plane").map(x => [`plane:${x.id}`, x.name] as [string, string])];
 }
 function planeKey(f: TrimExtendFeature): string {
