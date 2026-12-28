@@ -126,7 +126,8 @@ const server = createServer(async (req, res) => {
 const origin = `http://localhost:${server.address().port}`;
 
 let failures = 0;
-const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"} ${msg}`); if (!cond) failures++; };
+let lastCheck = Date.now();
+const check = (cond, msg) => { lastCheck = Date.now(); console.log(`${cond ? "PASS" : "FAIL"} ${msg}`); if (!cond) failures++; };
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 // Shards: SMOKE_SHARD=i/n runs only the blocks marked inShard(k) with (k - 1) % n + 1 === i (CI runs
 // 1/7 … 7/7 as parallel jobs); unset, every block runs. A block must not rely on what another block
@@ -249,7 +250,27 @@ const started = Date.now();
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ["--no-sandbox", "--use-gl=swiftshader", "--enable-unsafe-swiftshader"] });
 // The study's rare sections (Accuracy, Fatigue, 3D printed) start folded; the checks below set them, so every page has all open.
-{ const make = browser.newContext.bind(browser); browser.newContext = async o => { const c = await make(o); await c.addInitScript(() => { try { if (localStorage.getItem("mc:simFold") === null) localStorage.setItem("mc:simFold", "[]"); } catch { /* no storage */ } }); return c; }; }
+// Closing a page or a context has no time limit of its own, and a close that never came back held a CI shard until the job
+// was cancelled, with no word where. A close gets 20 s; with no check for STALL_MS the run says which call it waits for and ends.
+const STALL_MS = 6 * 60_000;
+let lastCall = "";
+const TRACED = ["click", "fill", "goto", "evaluate", "waitForFunction", "waitForSelector", "waitForEvent", "waitForResponse", "setInputFiles", "newPage"];
+const limitClose = (x, what) => {
+  const close = x.close.bind(x);
+  x.close = async (...a) => {
+    lastCall = `${what}.close`;
+    let timer;
+    const late = new Promise(r => { timer = setTimeout(() => { console.log(`NOTE ${what}.close() did not come back in 20 s, going on`); r(); }, 20_000); });
+    try { await Promise.race([close(...a), late]); } finally { clearTimeout(timer); }
+  };
+  for (const k of TRACED) if (typeof x[k] === "function") { const f = x[k].bind(x); x[k] = (...a) => { lastCall = `${what}.${k}(${String(a[0] ?? "").slice(0, 160)})`; return f(...a); }; }
+};
+setInterval(() => {
+  if (Date.now() - lastCheck < STALL_MS) return;
+  console.error(`STALLED: no check for ${STALL_MS / 60_000} min; block #${blockTimes.at(-1)?.n}, last call ${lastCall}`);
+  process.exit(1);
+}, 5000).unref();
+{ const make = browser.newContext.bind(browser); browser.newContext = async o => { const c = await make(o); await c.addInitScript(() => { try { if (localStorage.getItem("mc:simFold") === null) localStorage.setItem("mc:simFold", "[]"); } catch { /* no storage */ } }); limitClose(c, "context"); c.on("page", p => limitClose(p, "page")); return c; }; }
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 const errors = [];
 page.on("pageerror", e => errors.push(e.message));
