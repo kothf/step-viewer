@@ -3540,6 +3540,7 @@ export const RU: Record<string, string> = {
   "Far side (max)": "Дальняя сторона (макс.)",
   "Flip dimension arrows": "Перевернуть стрелки размера",
   "Select chain": "Выбрать цепочку",
+  "Nothing more is joined to the ends of this chain.": "К концам этой цепочки больше ничего не присоединено.",
   "Normal geometry": "Обычная геометрия",
   "Construction geometry": "Вспомогательная геометрия",
   "Fixed": "Зафиксирована",
