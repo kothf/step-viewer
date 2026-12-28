@@ -1143,12 +1143,13 @@ try {
     const w0 = await pg.$eval("#g-canvas", c => c.getBoundingClientRect().width);
     const dur = await pg.$eval("#app", a => parseFloat(getComputedStyle(a).transitionDuration) * 1000);
     await pg.keyboard.press("Control+BracketLeft");
-    await pg.waitForTimeout(300);
+    // The 180 ms slide takes longer on a busy runner: wait for the width it ends at, not a fixed time.
+    await pg.waitForFunction(w => document.querySelector("#g-canvas").getBoundingClientRect().width > w + 200, w0, { timeout: 5000 }).catch(() => {});
     const col = await pg.evaluate(() => ({ cls: document.querySelector("#app").classList.contains("no-left"), w: document.querySelector("#g-canvas").getBoundingClientRect().width, exp: document.querySelector("#nav-toggle").getAttribute("aria-expanded") }));
     await openBoard(pg, "light");
     const kept = await pg.evaluate(() => document.querySelector("#app").classList.contains("no-left"));
     await pg.click("#nav-toggle");
-    await pg.waitForTimeout(300);
+    await pg.waitForFunction(() => getComputedStyle(document.querySelector("#g-left")).display !== "none", null, { timeout: 5000 }).catch(() => {});
     const back = await pg.evaluate(() => !document.querySelector("#app").classList.contains("no-left") && getComputedStyle(document.querySelector("#g-left")).display !== "none");
     check(col.cls && col.w > w0 + 200 && col.exp === "false" && kept && back && dur > 0 && dur < 200, `ui: Ctrl+[ / hamburger collapse the layer panel (${dur} ms), state kept after reload`);
 
