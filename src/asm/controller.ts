@@ -303,7 +303,7 @@ export class AsmController {
   /** The pattern being made or edited (FR-ASM-022). */
   patterning: (Omit<CompPattern, "id" | "name"> & { edit?: string; focus: "seeds" | "dir" }) | null = null;
   /** The exploded view being made or edited, and the one shown (FR-ASM-023). */
-  exploding: { edit?: string; name: string; steps: ExplodeStep[]; sel: string[]; axis: string; dist: number; lines?: boolean } | null = null;
+  exploding: { edit?: string; name: string; steps: ExplodeStep[]; sel: string[]; axis: string; /** The direction of the edge or face picked (`axis` "pick"). */ vec?: V3; picking?: boolean; dist: number; lines?: boolean } | null = null;
   exploded: string | null = null;
   private explodeT = 0;
   private explodeAnim = 0;
@@ -2699,7 +2699,11 @@ export class AsmController {
     const p = this.patterning, hit = this.host.partAt(x, y);
     if (!p) return;
     if (!hit) { const pl = p.focus === "dir" ? this.planes.planeAt(x, y) : null; if (pl) this.takeDirRef(rowRef(this.doc!, pl)!); return; }
-    const id = this.shownIds[hit.idx], c = this.comp(id), face = this.faceNames[hit.idx]?.[hit.face];
+    const id = this.shownIds[hit.idx], c = this.comp(id), eh = p.focus === "dir" && p.kind !== "mirror" ? this.host.edgeAt?.(x, y) ?? null : null;
+    // A straight or round edge near the pointer gives a direction or an axis as a face does.
+    const edge = eh && eh.end === undefined ? this.edgeRefName(eh) : null;
+    if (edge && this.comp(this.shownIds[eh!.idx])) { this.takeDirRef({ comp: this.shownIds[eh!.idx], face: edge }); return; }
+    const face = this.faceNames[hit.idx]?.[hit.face];
     if (!c) return;
     if (p.focus === "seeds") {
       p.seeds = p.seeds.includes(id) ? p.seeds.filter(s => s !== id) : [...p.seeds, id];
@@ -2718,7 +2722,7 @@ export class AsmController {
   private takeDirRef(ref: MateRef) {
     const p = this.patterning!, g = this.worldGeo(ref);
     {
-      if (!g || g.k === "point" || (p.kind === "circular" && g.k !== "axis") || (p.kind === "mirror" && g.k !== "plane")) { toast(p.kind === "circular" ? t("Pick a cylindrical face for the axis.") : p.kind === "mirror" ? t("Pick a flat face for the mirror plane.") : t("Pick a flat or cylindrical face."), true); return; }
+      if (!g || g.k === "point" || (p.kind === "circular" && g.k !== "axis") || (p.kind === "mirror" && g.k !== "plane")) { toast(p.kind === "circular" ? t("Pick a round face or edge, or a straight edge, for the axis.") : p.kind === "mirror" ? t("Pick a flat face for the mirror plane.") : t("Pick a flat or round face, or a straight or round edge."), true); return; }
       p.dir = { comp: ref.comp, face: ref.face };
       if (p.kind === "mirror") delete p.hands;
       if (!p.seeds.length) p.focus = "seeds";
@@ -2860,10 +2864,10 @@ export class AsmController {
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(circ ? t("Circular component pattern") : t("Linear component pattern"))}</h3><span class="pm-okc"><button class="pm-ok" data-a="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-a="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + `<fieldset class="pm-group"><legend>${esc(t("Pattern type"))}</legend><div class="pm-mates"><button class="btn small${circ ? "" : " on"}" data-pk="linear" aria-pressed="${!circ}">${esc(t("Linear"))}</button><button class="btn small${circ ? " on" : ""}" data-pk="circular" aria-pressed="${circ}">${esc(t("Circular"))}</button></div></fieldset>`
       + `<fieldset class="pm-group"><legend>${esc(circ ? t("Axis") : t("Direction"))}</legend><div class="pm-field"><span>${esc(circ ? t("Axis") : t("Direction"))}</span><button class="pm-box${p.focus === "dir" ? " focus" : ""}" data-focus="dir" translate="no">${esc(dirText)}</button></div>`
-      + `<p class="pm-help muted">${esc(circ ? t("Click a cylindrical face: the pattern turns about its axis.") : t("Click a flat face (along its normal) or a cylindrical face (along its axis)."))}</p>`
+      + `<p class="pm-help muted">${esc(circ ? t("Click a round face or edge, or a straight edge: the pattern turns about its axis.") : t("Click a straight edge, a flat face (along its normal) or a round face (along its axis)."))}</p>`
       + `<label class="pm-field pm-check"><input type="checkbox" data-a="flip"${p.flip ? " checked" : ""} /> ${esc(t("Reverse direction"))}</label>`
       + (circ ? num("spacing", p.equal ? t("Total angle") : t("Angle"), (p.spacing * 180) / Math.PI, "°") + `<label class="pm-field pm-check"><input type="checkbox" data-a="equal"${p.equal ? " checked" : ""} /> ${esc(t("Equal spacing"))}</label>` : num("spacing", t("Spacing"), p.spacing, "mm"))
-      + num("count", t("Instances"), p.count, "") + `</fieldset>`
+      + num("count", t("Instances"), p.count, "").replace('inputmode="decimal"', 'inputmode="numeric" data-min="2" data-max="500"') + `</fieldset>`
       + `<fieldset class="pm-group"><legend>${esc(t("Components to pattern"))}</legend><div class="pm-field"><span>${esc(t("Seeds"))}</span><button class="pm-box${p.focus === "seeds" ? " focus" : ""}" data-focus="seeds" translate="no">${esc(seeds)}</button></div></fieldset>`;
     pm.querySelector("[data-a=ok]")!.addEventListener("click", () => this.okPattern());
     pm.querySelector("[data-a=cancel]")!.addEventListener("click", () => this.closeTools());
@@ -2910,11 +2914,28 @@ export class AsmController {
   private pickExplode(x: number, y: number) {
     const ex = this.exploding, hit = this.host.partAt(x, y);
     if (!ex || !hit) return;
+    if (ex.picking) {
+      const eh = this.host.edgeAt?.(x, y) ?? null, name = eh && eh.end === undefined ? this.edgeRefName(eh) : null;
+      const ref = name ? { comp: this.shownIds[eh!.idx], face: name } : { comp: this.shownIds[hit.idx], face: this.faceNames[hit.idx]?.[hit.face] ?? "" };
+      const g = this.worldGeo(ref), d = g?.k === "plane" ? g.n : g?.k === "axis" ? g.d : null;
+      if (!d) { toast(t("Pick a flat or round face, or a straight or round edge."), true); return; }
+      ex.vec = d.map(v => (Math.abs(v) < 1e-9 ? 0 : v)) as V3;
+      ex.picking = false;
+      this.applyExplode();
+      this.renderPanel();
+      return;
+    }
     const id = this.shownIds[hit.idx];
     if (!id) return;
     ex.sel = ex.sel.includes(id) ? ex.sel.filter(s => s !== id) : [...ex.sel, id];
     this.drawPicks();
     this.renderPanel();
+  }
+
+  /** The direction of the step being made: one of the axes, or the picked edge's or face's. */
+  private explodeDir(): V3 {
+    const ex = this.exploding!;
+    return ex.axis.endsWith("pick") ? ((ex.vec ?? [0, 0, 1]).map(v => (ex.axis === "-pick" ? -v : v)) as V3) : this.axisVec(ex.axis);
   }
 
   private axisVec(a: string): V3 { const s = a.startsWith("-") ? -1 : 1, k = a.replace("-", ""); return [k === "x" ? s : 0, k === "y" ? s : 0, k === "z" ? s : 0]; }
@@ -2923,7 +2944,7 @@ export class AsmController {
   private applyExplode(animate = false) {
     const doc = this.doc;
     if (!doc) return;
-    const view = this.exploding ? { id: "", name: "", lines: this.exploding.lines, steps: [...this.exploding.steps, ...(this.exploding.sel.length ? [{ comps: this.exploding.sel, dir: this.axisVec(this.exploding.axis), dist: this.exploding.dist }] : [])] } : doc.explodes?.find(v => v.id === this.exploded);
+    const view = this.exploding ? { id: "", name: "", lines: this.exploding.lines, steps: [...this.exploding.steps, ...(this.exploding.sel.length ? [{ comps: this.exploding.sel, dir: this.explodeDir(), dist: this.exploding.dist }] : [])] } : doc.explodes?.find(v => v.id === this.exploded);
     const off = view ? explodeOffsets(view) : new Map<string, V3>();
     const target = view ? 1 : 0;
     const draw = (k: number) => {
@@ -2991,7 +3012,7 @@ export class AsmController {
   okExplode() {
     const ex = this.exploding;
     if (!ex || !this.doc) return;
-    if (ex.sel.length) { ex.steps.push({ comps: ex.sel, dir: this.axisVec(ex.axis), dist: ex.dist }); ex.sel = []; }
+    if (ex.sel.length) { ex.steps.push({ comps: ex.sel, dir: this.explodeDir(), dist: ex.dist }); ex.sel = []; }
     if (!ex.steps.length) { this.closeTools(); return; }
     const view: ExplodeView = { id: ex.edit ?? uid("x_"), name: ex.name, steps: ex.steps, ...(ex.lines ? { lines: true } : {}) };
     this.exploding = null;
@@ -3017,7 +3038,8 @@ export class AsmController {
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Explode"))}</h3><span class="pm-okc"><button class="pm-ok" data-a="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-a="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + `<fieldset class="pm-group"><legend>${esc(t("Explode steps"))}</legend>${steps || `<p class="pm-help muted">${esc(t("No steps yet."))}</p>`}<button class="btn small" data-a="auto">${esc(t("Auto explode"))}</button></fieldset>`
       + `<fieldset class="pm-group"><legend>${esc(t("Add step"))}</legend><div class="pm-field"><span>${esc(t("Components"))}</span><button class="pm-box focus" data-exsel translate="no">${esc(ex.sel.map(name).join(", ") || t("Click components in the view"))}</button></div>`
-      + `<label class="pm-field"><span>${esc(t("Direction"))}</span><select data-a="axis">${AX.map(([k, l]) => `<option value="${k}"${ex.axis === k ? " selected" : ""}>${l}</option>`).join("")}</select></label>`
+      + `<label class="pm-field"><span>${esc(t("Direction"))}</span><select data-a="axis">${AX.map(([k, l]) => `<option value="${k}"${ex.axis === k ? " selected" : ""}>${l}</option>`).join("")}<option value="pick"${ex.axis === "pick" ? " selected" : ""}>${esc(t("Face or edge"))}</option><option value="-pick"${ex.axis === "-pick" ? " selected" : ""}>${esc(`−${t("Face or edge")}`)}</option></select></label>`
+      + (ex.axis.endsWith("pick") ? `<div class="pm-field"><span>${esc(t("Reference"))}</span><button class="pm-box${ex.picking ? " focus" : ""}" data-a="expick">${esc(ex.vec ? dirName(ex.vec) : t("Click a face or edge"))}</button></div>` : "")
       + `<label class="pm-field"><span>${esc(t("Distance"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-a="dist" value="${esc(String(ex.dist))}" spellcheck="false" /><span class="muted">mm</span></span></label>`
       + `<button class="btn small" data-a="add"${ex.sel.length ? "" : " disabled"}>${esc(t("Add step"))}</button></fieldset>`
       + `<fieldset class="pm-group"><legend>${esc(t("Options"))}</legend><label class="pm-field pm-check"><input type="checkbox" data-a="lines"${ex.lines ? " checked" : ""} /> ${esc(t("Explode lines"))}</label></fieldset>`;
@@ -3037,7 +3059,8 @@ export class AsmController {
     });
     pm.querySelector("[data-a=add]")!.addEventListener("click", () => { ex.steps.push({ comps: ex.sel, dir: this.axisVec(ex.axis), dist: ex.dist }); ex.sel = []; this.drawPicks(); this.applyExplode(); this.renderPanel(); });
     pm.querySelector<HTMLInputElement>("[data-a=lines]")!.addEventListener("change", e => { ex.lines = (e.target as HTMLInputElement).checked; this.applyExplode(); });
-    pm.querySelector<HTMLSelectElement>("[data-a=axis]")!.addEventListener("change", e => { ex.axis = (e.target as HTMLSelectElement).value; this.applyExplode(); });
+    pm.querySelector<HTMLSelectElement>("[data-a=axis]")!.addEventListener("change", e => { ex.axis = (e.target as HTMLSelectElement).value; ex.picking = ex.axis.endsWith("pick") && !ex.vec; this.applyExplode(); this.renderPanel(); });
+    pm.querySelector("[data-a=expick]")?.addEventListener("click", () => { ex.picking = !ex.picking; this.renderPanel(); });
     const di = pm.querySelector<HTMLInputElement>("[data-a=dist]")!;
     di.addEventListener("change", () => { const v = Number(di.value.replace(",", ".")); if (!Number.isFinite(v)) { di.setAttribute("aria-invalid", "true"); return; } ex.dist = v; this.applyExplode(); });
     pm.querySelectorAll<HTMLElement>("[data-delstep]").forEach(b => b.addEventListener("click", () => { ex.steps.splice(Number(b.dataset.delstep), 1); this.applyExplode(); this.renderPanel(); }));

@@ -381,7 +381,11 @@ export class Kernel {
         const c = s.Torus();
         const [loc, dir] = ax(c.Axis());
         Object.assign(out, { type: "torus", radius: c.MajorRadius(), minor: c.MinorRadius(), axis: dir, center: loc });
-      } else out.type = "freeform";
+      } else {
+        out.type = "freeform";
+        // A profile turned about an axis (a spline or an ellipse revolved): its axis is one to pick.
+        if (t === T.GeomAbs_SurfaceOfRevolution) { const [loc, dir] = ax(s.AxeOfRevolution()); Object.assign(out, { axis: dir, center: loc }); }
+      }
       return out;
     } catch { return null; }
   }

@@ -17,7 +17,7 @@ import type { SheetState } from "../sheetmetal/sheet";
 import type { CutItem } from "../weldments/types";
 import type { ModelSnap } from "../drawing/drawing.worker";
 import type { RefFix } from "./refFix";
-import type { FaceRef, RecognizedHole, Feature, BodyProps, FeatureStatus, Frame, IntersectRegion, PatternSpot, PartDoc, SketchFeature, Sketch3dFeature, V3 } from "./types";
+import type { FaceRef, RecognizedHole, Feature, BodyProps, FeatureStatus, Frame, IntersectRegion, PatternSpot, FeatureCopies, PartDoc, SketchFeature, Sketch3dFeature, V3 } from "./types";
 
 export interface Rebuild {
   statuses: FeatureStatus[];
@@ -36,6 +36,10 @@ export interface Rebuild {
   regions?: Record<string, IntersectRegion[]>;
   /** Where each linear/circular pattern's instances land (Instances to skip). */
   spots?: Record<string, PatternSpot[]>;
+  /** What patterns, mirrors and moves did to earlier features (cosmetic threads follow them). */
+  copies?: Record<string, FeatureCopies>;
+  /** Milliseconds each feature took that was built for this result. */
+  took?: Record<string, number>;
   data: PartData | null;
   faceNames: string[];
   /** How many of the last `faceNames` belong to surface bodies (FRS 9.11); they come after the solids. */

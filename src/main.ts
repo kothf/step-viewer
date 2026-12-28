@@ -64,7 +64,7 @@ import type { ExportMesh } from "./kernel/occ";
 import { csys, makeCsys, type Csys } from "./tools/csys";
 import { fmtAngle, fmtArea, fmtLen, fmtMass, fmtNum, fmtVec, fmtVol, unitMm, units, type Unit } from "./tools/units";
 import { readStepMeta, type StepMeta } from "./stepMeta";
-import { analyzeMesh, convertTree, type EdgeInfo, type PartData, type TreeNode, type V3 } from "./topology";
+import { analyzeMesh, faceAxis, convertTree, type EdgeInfo, type PartData, type TreeNode, type V3 } from "./topology";
 import { IMPORT_QUALITY } from "./importQuality";
 import ImportWorker from "./worker/import.worker?worker";
 import { GerberView } from "./gerber/GerberView";
@@ -115,6 +115,7 @@ import { rememberAsmFolder } from "./asm/folders";
 import { packedName, renameRefs, renames, type PackNames } from "./asm/packNames";
 import type { AsmDoc } from "./asm/types";
 import { bindValueDrops, dragValue } from "./valueDrop";
+import { bindNumSteps } from "./numStep";
 import { bindLongPress, isLongPress } from "./longPress";
 import { bindAppMenu } from "./appMenu";
 import { handleOf, installDesktop, isDesktop, pickFiles, tApp } from "./desktop";
@@ -2972,7 +2973,8 @@ function csysFrom(e: Entity): Csys | null {
     const lines = f.edges.map(i => e.part.data.edges[i]).filter(x => x?.type === "line").sort((a, b) => b.length - a.length);
     return makeCsys("face", t(viewer.toWorld(e.part, f.centroid)), t(viewer.dirToWorld(e.part, f.normal)), lines[0]?.dir && t(viewer.dirToWorld(e.part, lines[0].dir)));
   }
-  if (f.type === "cylinder" && f.axis) return makeCsys("cylinder axis", t(viewer.toWorld(e.part, f.center)), t(viewer.dirToWorld(e.part, f.axis)));
+  const ax = faceAxis(f);
+  if (ax) return makeCsys("cylinder axis", t(viewer.toWorld(e.part, ax.o)), t(viewer.dirToWorld(e.part, ax.d)));
   return null;
 }
 
@@ -3808,6 +3810,7 @@ function selectionBox(): THREE.Box3 | null {
   return parts.length ? b : null;
 }
 bindValueDrops();
+bindNumSteps();
 bindLongPress();
 bindAppMenu();
 const nav = bindNavigation({
@@ -4359,16 +4362,16 @@ function sectionOnFace(f: ReturnType<typeof faceUnder>) {
     const n = viewer.dirToWorld(part, face.normal);
     const p = viewer.toWorld(part, face.centroid);
     sp = section.add("Face", n, p.dot(n) - viewer.modelSize * 1e-4, point);
-  } else if (face.type === "cylinder" && face.axis) {
-    const a = viewer.dirToWorld(part, face.axis);
+  } else if (faceAxis(face)) {
+    const ax = faceAxis(face)!, a = viewer.dirToWorld(part, ax.d);
     const n = viewer.camera.getWorldDirection(new THREE.Vector3()).negate();
     n.addScaledVector(a, -n.dot(a));
     if (n.lengthSq() < 1e-8) n.set(0, 0, 1).cross(a).lengthSq() > 1e-8 ? n.set(0, 0, 1).cross(a) : n.set(1, 0, 0).cross(a);
     n.normalize();
-    const c = viewer.toWorld(part, face.center);
+    const c = viewer.toWorld(part, ax.o);
     sp = section.add("Axis", n, c.dot(n), c);
   } else {
-    toast(t("Click a flat or cylindrical face"), true);
+    toast(t("Click a flat or round face"), true);
     return null;
   }
   setTool("select");
