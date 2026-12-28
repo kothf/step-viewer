@@ -124,6 +124,17 @@ const straight = "e => e.type === 'line'";
   const bad = await pg.evaluate(() => window.__sv.asm.solveBad?.() ?? []);
   if (!r.on) console.log("MM-4", { curve, rim }, await pg.evaluate(([x, y]) => { const e = window.__sv.asm.host.edgeAt?.(x, y); return e && { idx: e.idx, edge: e.edge, end: e.end, type: window.__sv.viewer.parts[e.idx]?.data.edges[e.edge]?.type }; }, rim));
   check("MM-4", r.on && m?.type === "path" && /^@p:/.test(m.a + m.b) , "Path mate on an elliptical edge, placed by percent along it", { parts, curve: !!curve, rim: !!rim, items, draft: r.d, mate: m, bad }, r.img ?? await snap(pg, "path"));
+  // Edited and closed with ✓, the path mate keeps its place: 25 %, not free to slide.
+  if (r.on) {
+    const keep = () => pg.evaluate(() => { const q = window.__sv.asm.doc.mates.at(-1); return [q.type, q.pathMode, q.value]; });
+    const was = await keep();
+    if (await pg.isVisible('#asm-pm [data-a="cancel"]')) await pg.click('#asm-pm [data-a="cancel"]');
+    await pg.locator("#asm-tree .ft-mate").last().dblclick(); await pg.waitForTimeout(500);
+    const shown = await pg.inputValue('#asm-pm [data-a="pmode"]').catch(() => "none"), img = await snap(pg, "path-edit");
+    await pg.click('#asm-pm [data-a="ok"]'); await pg.waitForTimeout(800); await idle(pg);
+    const now = await keep();
+    check("MM-4-edit", was[1] === "pct" && shown === "pct" && JSON.stringify(was) === JSON.stringify(now), "Edit mate on the path mate keeps its percent", { was, shown, now }, img);
+  }
 }
 
 check("MM-0", pg.errors.length === 0, "no errors in the console", pg.errors.slice(0, 5));
