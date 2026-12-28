@@ -29,6 +29,7 @@ import { joinOlder } from "../model/joined";
 import type { CtxEdgeSeen } from "../model/context";
 import type { Rebuild } from "../model/kernelClient";
 import xtWasm from "../sld/xt.wasm?url";
+import { occtUrl } from "../occtUrl";
 
 /** A part another worker evaluated for a parallel assembly build: BREP + face order + analysed mesh, or why it has no body. */
 /** A reply's `planes` entry, left out when a part has no reference planes. */
@@ -110,8 +111,7 @@ let occ: unknown = null;
 const post = (msg: unknown, transfer: Transferable[] = []) => (self as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
 
 async function init(base: string, module: WebAssembly.Module) {
-  const v = `?v=${__APP_VERSION__}`;
-  const factory = (await import(/* @vite-ignore */ `${base}opencascade.full.js${v}`)).default;
+  const factory = (await import(/* @vite-ignore */ occtUrl(base, "opencascade.full.js"))).default;
   const oc = await factory({
     print: () => {},
     printErr: () => {},

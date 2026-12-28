@@ -9,6 +9,7 @@ import { splitStep } from "../stepSplit";
 import { readTessellated } from "../stepTess";
 import { IMPORT_QUALITY } from "../importQuality";
 import { nativeImportOn, nativeRead, NativeImportError, type NativeRead } from "../nativeImport";
+import { occtUrl } from "../occtUrl";
 // A 16×10×4 mm block with a hole (written by the app's own STEP export), read once while idle.
 import warmupStep from "./warmup.step?raw";
 
@@ -64,11 +65,10 @@ let occtPromise: Promise<any> | null = null;
 
 function loadOcct(base: string) {
   occtPromise ??= (async () => {
-    const v = `?v=${__APP_VERSION__}`;
-    const src = await (await fetch(base + "occt-import-js.js" + v)).text();
+    const src = await (await fetch(occtUrl(base, "occt-import-js.js"))).text();
     // The emscripten loader is a classic script; evaluate it and take its factory.
     const factory = new Function(`${src}\n;return occtimportjs;`)();
-    return factory({ locateFile: (f: string) => base + f + v });
+    return factory({ locateFile: (f: string) => occtUrl(base, f) });
   })();
   return occtPromise;
 }
