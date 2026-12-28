@@ -25099,6 +25099,8 @@ return res.maxDisplacement;`);
     const click = async (name, n, kind, ctrl) => {
       const p = await dp.evaluate(([name, n, kind]) => {
         const v = window.__sv.viewer, a = window.__sv.asm, i = a.shownIds.map((id, i) => [i, a.anyComp(id)?.name]).filter(x => x[1]?.startsWith(name))[n][0], r = v.renderer.domElement.getBoundingClientRect(), part = v.parts[i];
+        // A preview put back is on screen only with the next frame: look for the face where the parts are now.
+        v.scene.updateMatrixWorld(true);
         for (let k = 24; k <= 192; k *= 2) for (let x = 1; x < k; x++) for (let y = 1; y < k; y++) {
           const h = v.pickMeshes({ x: (x / k) * 2 - 1, y: (y / k) * 2 - 1 });
           if (!h || h.object.userData.partIdx !== i) continue;
