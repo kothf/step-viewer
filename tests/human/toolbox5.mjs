@@ -106,9 +106,12 @@ for (const k of (await kinds()).filter(k => !["speakon", "nconn", "dcjack", "ms3
   await pg.click('#asm-pm [data-a="insert"]');
   await built(++n);
 }
-await tab("Transformers");
-check("T5-14", (await kinds()).length === 8, "Transformers lists eight kinds", (await kinds()).length, await snap(pg, "transformers"));
-for (const [q, k, name, re] of [["1650N", "tropx", "Output transformer 1650N", /Four 5.16 x 9.52 mm slots, 63.5 x 74.68 mm apart/], ["166L6", "trfc", "Heater transformer 166L6", /Two Ø4.75 mm holes 60.45 mm apart/], ["290BX", "trpz", "Power transformer 290BX", /Four studs 57.15 x 71.45 mm apart/]]) {
+await search("hammond"); check("T5-16", (await kinds()).length === 14, "the maker finds its transformers", (await kinds()).length);
+await search(""); await tab("Transformers");
+const cut = await pg.evaluate(() => [...document.querySelectorAll("#asm-pm .tb-card .tb-cl")].filter(e => e.scrollHeight > e.clientHeight + 1).map(e => e.textContent));
+check("T5-17", !cut.length, "no card name is cut off", cut);
+check("T5-14", (await kinds()).length === 15, "Transformers lists fifteen kinds", (await kinds()).length, await snap(pg, "transformers"));
+for (const [q, k, name, re] of [["1650N", "tropx", "Output transformer 1650N", /Four 5.16 x 9.52 mm slots, 63.5 x 74.68 mm apart/], ["290KX", "trpl", "Power transformer 290KX", /Four Ø5.46 mm holes 80.01 x 64.01 mm apart/], ["193CP", "chokp", "Choke 193CP", /1\/4-20 screws, 63.5 x 76.2 mm apart/], ["166L6", "trfc", "Heater transformer 166L6", /Two Ø4.75 mm holes 60.45 mm apart/], ["290BX", "trpz", "Power transformer 290BX", /Four studs 57.15 x 71.45 mm apart/]]) {
   await search(q); await card(k); await pg.waitForTimeout(200);
   await pg.locator("#asm-pm [data-v=tbuse]").scrollIntoViewIfNeeded();
   check(`T5-15 ${q}`, (await kinds()).length === 1 && await desig() === name && re.test(await text("tbuse")) && /Hammond/.test(await text("tbsrc")), `${q} is found and explained`, [await desig(), await text("tbuse"), await text("tbsrc")], await snap(pg, q));

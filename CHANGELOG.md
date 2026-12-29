@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1077.0] - 2026-12-29
+
+### Added
+
+- Toolbox: 183 more Hammond transformers and chokes, 330 in all, each with the sizes and mounting holes of its own drawing: the 260, 261, 262, 269, 272 to 278, 282 and 300 power series, the rest of the 270, 290, 291 and 369 to 382 series, guitar output transformers 1750A to 1750Z and 1760C to 1760W, 125FSE and 125GSE, 1608 to 1650WA, heater transformers 166, 167 and 266, and chokes 154 to 159 and 194.
+- Toolbox: new ways of mounting for them: an open coil on four slotted feet, four holes through a bare core (290JX to 290PX, 1750P, 1750X) and a potted case on threaded inserts (193CP, 193GP).
+- Toolbox search finds parts by their maker (Hammond, Neutrik, Molex).
+
+### Changed
+
+- Toolbox: transformer cards name the way of mounting first, so it is no longer cut off.
+
 ## [1.1076.0] - 2026-12-29
 
 ### Added
@@ -8091,7 +8103,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1076.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1077.0...HEAD
+[1.1077.0]: https://github.com/kothf/step-viewer/compare/v1.1076.0...v1.1077.0
 [1.1076.0]: https://github.com/kothf/step-viewer/compare/v1.1075.0...v1.1076.0
 [1.1075.0]: https://github.com/kothf/step-viewer/compare/v1.1074.0...v1.1075.0
 [1.1074.0]: https://github.com/kothf/step-viewer/compare/v1.1073.0...v1.1074.0
