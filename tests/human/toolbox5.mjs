@@ -77,13 +77,13 @@ const place = async (id, k, p, at, re, z, up = 1) => {
 const search = async q => { await pg.fill('#asm-pm [data-f="q"]', q); await pg.waitForTimeout(250); };
 const text = v => pg.$eval(`#asm-pm [data-v="${v}"]`, e => e.textContent).catch(() => "");
 await tab("Connectors");
-check("T5-1", (await kinds()).length === 42, "Connectors lists forty-two kinds", (await kinds()).length, await snap(pg, "connectors"));
+check("T5-1", (await kinds()).length === 45, "Connectors lists forty-five kinds", (await kinds()).length, await snap(pg, "connectors"));
 await place("T5-2", "speakon", await spot(HOLES[0]), HOLES[0], /^speakON socket NL4MP/, 1.6);
 await place("T5-3", "nconn", await spot(HOLES[1]), HOLES[1], /^N socket 82-97-RFX/, 0, -1);
 await place("T5-4", "dcjack", await spot(HOLES[2]), HOLES[2], /^DC power jack/, 0, -1);
 await place("T5-5", "ms3102", await spot(HOLES[3]), HOLES[3], /^MS3102 18/, 1.6);
 await place("T5-6", "dsub", await spot(HOLES[4]), HOLES[4], /^D-sub socket 9/, 1.6);
-for (const [k, re] of [["speakon", /Ø24 mm, two Ø3.5 mm holes 19 x 24 mm apart/], ["uhf", /Ø16.66 mm, four Ø3.17 mm holes in a 18.24 mm square/], ["inletsf", /47.1 x 28.1 mm, two Ø3.25 mm holes 56 mm apart/], ["m12", /Ø15.3 mm with two flats 13.5 mm apart.*behind the panel/], ["outlet", /32.5 x 24.8 mm. It snaps in/], ["mfjr", /10 x 10 mm, with a 15 x 5.6 mm slot/]]) {
+for (const [k, re] of [["speakon", /Ø24 mm, two Ø3.5 mm holes 19 x 24 mm apart/], ["uhf", /Ø16.66 mm, four Ø3.17 mm holes in a 18.24 mm square/], ["inletsf", /47.1 x 28.1 mm, two Ø3.25 mm holes 56 mm apart/], ["m12", /Ø15.3 mm with two flats 13.5 mm apart.*behind the panel/], ["outletf", /32.5 x 24.8 mm, two Ø3.5 mm holes 40 mm apart/], ["cordc14", /On a cable/], ["outlet", /32.5 x 24.8 mm. It snaps in/], ["mfjr", /10 x 10 mm, with a 15 x 5.6 mm slot/]]) {
   await card(k); await pg.waitForTimeout(200);
   await pg.locator("#asm-pm [data-v=tbuse]").scrollIntoViewIfNeeded();
   check(`T5-7 ${k}`, re.test(await text("tbuse")) && (await text("tbsrc")).length > 8, `${k}: the panel gives its holes and the drawing's name`, [await text("tbuse"), await text("tbsrc")], await snap(pg, `use-${k}`));
