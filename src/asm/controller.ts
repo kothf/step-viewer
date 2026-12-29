@@ -79,6 +79,7 @@ import { utsName } from "./toolboxTables";
 import { FROM_INSIDE } from "./panelParts";
 import type { PRow } from "./panelSteps";
 import { isSocketKind, socketFamily } from "./sockets";
+import { isTransformerKind, transformerNeeds } from "./transformers";
 import { ON_SCREW_HOLE, connectorNeeds, isConnectorKind } from "./connectors";
 import { fastenerShape, shapeSvg, shapeVolume, type ToolShape } from "./toolboxShape";
 import { fanById, fanRatings } from "../flow/fans";
@@ -1663,6 +1664,7 @@ export class AsmController {
       return x.HoleL > x.HoleDia ? t("Panel hole Ø{d} mm, two {s} x {l} mm slots {p} mm apart.", { ...screws, l: x.HoleL }) + (fam === "below" ? ` ${t("Click the hole from the outside: it goes in from below.")}` : "")
         : t("Panel hole Ø{d} mm, two Ø{s} mm holes {p} mm apart.", screws) + (fam === "below" ? ` ${t("Click the hole from the outside: it goes in from below.")}` : "");
     }
+    if (isTransformerKind(kind)) return t(...transformerNeeds(r as PRow));
     if (isConnectorKind(kind)) return connectorNeeds(kind, r as PRow).map(([key, p]) => t(key, p)).join(" ");
     switch (kind) {
       case "insert": return t("Print the hole Ø{d} mm and {h} mm deep, with at least {w} mm of wall around it.", { d: r.D!, h: +(r.B! + 1).toFixed(1), w: r.wall! });
@@ -1685,7 +1687,7 @@ export class AsmController {
     const f = this.fastening, el = document.querySelector<HTMLElement>("#asm-pm [data-fstatus]");
     if (!f || !el) return;
     el.textContent = text ?? (f.placed ? t("{n} part placed. Click more holes, or ✓ to finish.|{n} parts placed. Click more holes, or ✓ to finish.", { n: f.placed })
-      : fastenerInfo(f.kind).fit || fastenerInfo(f.kind).group === "Tubes" || ["foot", "footw", "handle", "bracket", ...ON_SCREW_HOLE].includes(f.kind) ? t("Click the cylindrical face of a hole near the end the part goes in, or drag a card onto it.") : t("Insert it without a hole, then mate it."));
+      : fastenerInfo(f.kind).fit || fastenerInfo(f.kind).group === "Tubes" || ["foot", "footw", "handle", "bracket", ...ON_SCREW_HOLE].includes(f.kind) || isTransformerKind(f.kind) ? t("Click the cylindrical face of a hole near the end the part goes in, or drag a card onto it.") : t("Insert it without a hole, then mate it."));
   }
 
   private showGhost(tf: Tf, sh: ToolShape, key: string) {
@@ -1871,7 +1873,7 @@ export class AsmController {
       const label = t(x.label).replace(/\s*\([^)]*\)\s*$/, "");
       return `<button class="tb-card${x.kind === f.kind ? " on" : ""}" data-kind="${x.kind}" draggable="true" aria-pressed="${x.kind === f.kind}" title="${esc(t(x.label))}">`
         + `${shapeSvg(fastenerShape(x.kind, size, defaultLength(x.kind, size)), { w: 44, h: 34, cls: "tb-pic" })}`
-        + (x.label.startsWith(x.name) || x.group === "Tubes" || x.group === "Tube sockets" || x.group === "Connectors" ? "" : `<span class="tb-cn" translate="no">${esc(x.name.replace(/^(ISO|DIN) /, ""))}</span>`) + `<span class="tb-cl">${esc(label)}</span></button>`;
+        + (x.label.startsWith(x.name) || x.group === "Tubes" || x.group === "Tube sockets" || x.group === "Connectors" || x.group === "Transformers" ? "" : `<span class="tb-cn" translate="no">${esc(x.name.replace(/^(ISO|DIN) /, ""))}</span>`) + `<span class="tb-cl">${esc(label)}</span></button>`;
     }).join("");
   }
 

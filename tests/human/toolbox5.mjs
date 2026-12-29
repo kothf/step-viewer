@@ -106,6 +106,16 @@ for (const k of (await kinds()).filter(k => !["speakon", "nconn", "dcjack", "ms3
   await pg.click('#asm-pm [data-a="insert"]');
   await built(++n);
 }
+await tab("Transformers");
+check("T5-14", (await kinds()).length === 7, "Transformers lists seven kinds", (await kinds()).length, await snap(pg, "transformers"));
+for (const [q, k, name, re] of [["1650N", "tropx", "Output transformer 1650N", /Four 5.16 x 9.52 mm slots, 63.5 x 74.68 mm apart/], ["166L6", "trfc", "Heater transformer 166L6", /Two Ø4.75 mm holes 60.45 mm apart/], ["290BX", "trpz", "Power transformer 290BX", /Four studs 57.15 x 71.45 mm apart/]]) {
+  await search(q); await card(k); await pg.waitForTimeout(200);
+  await pg.locator("#asm-pm [data-v=tbuse]").scrollIntoViewIfNeeded();
+  check(`T5-15 ${q}`, (await kinds()).length === 1 && await desig() === name && re.test(await text("tbuse")) && /Hammond/.test(await text("tbsrc")), `${q} is found and explained`, [await desig(), await text("tbuse"), await text("tbsrc")], await snap(pg, q));
+  await pg.click('#asm-pm [data-a="insert"]');
+  await built(++n);
+}
+await search("");
 const bad = await pg.evaluate(() => window.__sv.viewer.parts.filter(p => !p.data.index.length).length);
 check("T5-12", !bad, "one of every kind goes in and has a shape", { n, bad });
 const ax = await axeOf(pg, "#asm-pm");

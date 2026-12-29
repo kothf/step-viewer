@@ -4,6 +4,7 @@
 import { DOME_BASE, INSERT_BANDS, crossRecess, fastenerInfo, shapeKind, type FastenerKind } from "./fasteners";
 import { isPanelKind, panelSteps } from "./panelParts";
 import { isSocketKind } from "./sockets";
+import { isTransformerKind } from "./transformers";
 import { ON_SCREW_HOLE, isConnectorKind } from "./connectors";
 import { pinDia, roundedProfile } from "./panelSteps";
 
@@ -84,7 +85,7 @@ export function fastenerShape(kind: FastenerKind, size: string, L = 0): ToolShap
     }
     // The size across and the heights above and below the panel.
     const at = s.flatMap(q => q.neg ? [] : q.t === "plate" || q.t === "rev" ? q.pts.map(([x, z]) => [q.t === "rev" ? Math.abs(x) : x, z]) : q.t === "hex" ? [[q.s / Math.sqrt(3), q.z0], [0, q.z1]] : []);
-    const zs = at.map(q => q[1]), hi = Math.max(...zs), lo = Math.min(...zs), xm = Math.max(...at.map(q => q[0])), wide = (isSocketKind(kind) ? r.x!.FlangeL ?? r.x!.EarL ?? r.x!.RimDia ?? r.x!.TabL ?? r.x!.FlangeDia ?? r.x!.Side : isConnectorKind(kind) ? r.x!.FlangeL ?? r.x!.FlangeDia ?? r.x!.CapDia : undefined) ?? r.x!.FlangeW ?? r.x!.PlateW ?? r.x!.Dia ?? r.x!.BodyW ?? r.x!.HeadDia ?? r.x!.BodyDia ?? r.x!.HexFlats ?? r.x!.Side, c = ON_SCREW_HOLE.includes(kind) ? r.x!.HolePitch / 2 : 0;
+    const zs = at.map(q => q[1]), hi = Math.max(...zs), lo = Math.min(...zs), xm = Math.max(...at.map(q => q[0])), wide = (isSocketKind(kind) ? r.x!.FlangeL ?? r.x!.EarL ?? r.x!.RimDia ?? r.x!.TabL ?? r.x!.FlangeDia ?? r.x!.Side : isConnectorKind(kind) ? r.x!.FlangeL ?? r.x!.FlangeDia ?? r.x!.CapDia : undefined) ?? r.x!.FlangeW ?? r.x!.PlateW ?? r.x!.Dia ?? r.x!.BodyW ?? r.x!.HeadDia ?? r.x!.BodyDia ?? r.x!.HexFlats ?? r.x!.Side, c = ON_SCREW_HOLE.includes(kind) || isTransformerKind(kind) ? r.x!.HolePitch / 2 : 0;
     dims.push({ sym: "W", val: wide, axis: "h", a: c - wide / 2, b: c + wide / 2, at: hi });
     if (r.D) dims.push({ sym: "D", val: r.D, axis: "h", a: -r.D / 2, b: r.D / 2, at: lo });
     vd("H", hi, 0, hi, xm * 1.1);
