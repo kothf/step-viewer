@@ -77,6 +77,7 @@ import { findMaterial, toRef, type MatRef } from "../tools/materials";
 import { FASTENERS, STANDARD_FAMILIES, TOOLBOX_GROUPS, defaultLength, familyOf, fastenerInfo, fastenerOfId, fastenerLengths, fastenerName, fastenerPart, fastenerSizes, lengthFor, lengthLabel, searchFasteners, sizeForHole, sizeInSearch, sizeForThread, type FastenerKind, type Row, type StandardFamily, type ToolboxGroup } from "./fasteners";
 import { utsName } from "./toolboxTables";
 import { FROM_INSIDE } from "./panelParts";
+import { isSocketKind, socketFamily } from "./sockets";
 import { fastenerShape, shapeSvg, shapeVolume, type ToolShape } from "./toolboxShape";
 import { fanById, fanRatings } from "../flow/fans";
 import { ASM_HOME, planeIdOf, placePlanes, stdKeyOf, STD_PLANES, usersOf, withPlanes, worldRef, type StdPlane } from "./planes";
@@ -1649,6 +1650,17 @@ export class AsmController {
   /** What a part needs around it (the hole to print, the panel, its screws), or "". */
   private fastenerUse(kind: FastenerKind, r: Row): string {
     const mm = (v: number) => +v.toFixed(2);
+    if (isSocketKind(kind)) {
+      const x = r.x!, fam = socketFamily(kind), screws = { d: r.D!, s: x.HoleDia, p: x.HolePitch ?? x.HoleDiag };
+      if (fam === "ring") return t("Panel hole Ø{d} mm. Its ring holds it from below: no screws.", screws);
+      if (fam === "plate") return t("Two Ø{s} mm holes {p} mm apart. Its contacts stand out {h} mm behind.", { ...screws, h: x.LugL });
+      if (fam === "square") return t("Four Ø{s} mm holes, {p} mm apart across the corners. Its contacts stand out {h} mm behind.", { ...screws, h: x.LugL });
+      if (fam === "shell") return t("Panel hole Ø{d} mm for the contacts, four Ø{s} mm holes, {p} mm apart across.", screws);
+      if (fam === "round") return t("Two Ø{s} mm holes {p} mm apart. It stands on the panel.", screws);
+      if (fam === "gu50") return t("Panel hole Ø{d} mm. Goes in from below, screws in the three slots of its edge.", screws);
+      return x.HoleL > x.HoleDia ? t("Panel hole Ø{d} mm, two {s} x {l} mm slots {p} mm apart.", { ...screws, l: x.HoleL }) + (fam === "below" ? ` ${t("Click the hole from the outside: it goes in from below.")}` : "")
+        : t("Panel hole Ø{d} mm, two Ø{s} mm holes {p} mm apart.", screws) + (fam === "below" ? ` ${t("Click the hole from the outside: it goes in from below.")}` : "");
+    }
     switch (kind) {
       case "insert": return t("Print the hole Ø{d} mm and {h} mm deep, with at least {w} mm of wall around it.", { d: r.D!, h: +(r.B! + 1).toFixed(1), w: r.wall! });
       case "gland": return t("For cables Ø{a} to Ø{b} mm.", { a: r.cl!, b: r.d1! });
@@ -1659,7 +1671,6 @@ export class AsmController {
       case "bumper": case "bumperd": return t("Sticks on: no hole needed.");
       case "inlet": return t("Cut-out {w} x {h} mm, two Ø{d} mm holes {p} mm apart.", { w: 28, h: 20, d: r.x!.HoleDia, p: r.x!.HolePitch });
       case "xlr": return t("Panel hole Ø{d} mm, two Ø{s} mm holes {x} x {y} mm apart.", { d: r.D!, s: r.x!.HoleDia, x: r.x!.HoleX, y: r.x!.HoleY });
-      case "sock9": case "sock8": return t("Panel hole Ø{d} mm, two Ø{s} mm holes {p} mm apart.", { d: r.D!, s: r.x!.HoleDia, p: r.x!.HolePitch });
       case "fuse": case "phono": return t("Panel hole Ø{d} mm.", { d: r.D! });
       case "jack63": case "pot": case "toggle": case "toggle2": return t("Panel hole Ø{d} mm. Click the hole from the outside: the body goes behind the panel.", { d: r.D! });
       default: return fastenerInfo(kind).group === "Tubes" ? kind === "tubew8" || kind === "tubew5" || kind === "tubenu" ? t("Soldered in by its leads: no socket.") : t("Largest size of the tube. Click the hole in the middle of its socket.") : "";
@@ -1788,7 +1799,8 @@ export class AsmController {
       + (info.group === "Fans" ? this.fanSpecs(f.size) : info.mixed ? "" : `<p class="pm-help muted">${esc(mat ? t("{m}, about {g} g", { m: t(mat.name), g: gText }) : t("Steel, about {g} g", { g: gText }))}</p>`)
       + (use ? `<p class="pm-help" data-v="${brass ? "inserthole" : "tbuse"}">${esc(use)}</p>` : "")
       + (row.also ? `<p class="pm-help muted" data-v="tbalso">${esc(t("Also:"))} <span translate="no">${esc(row.also)}</span></p>` : "")
-      + (row.est ? `<p class="pm-help" data-v="tbest">${esc(t("Usual size for this base, not from this tube's drawing: measure yours."))}</p>` : row.src ? `<p class="pm-help muted" data-v="tbsrc">${esc(t("Sizes from:"))} <span translate="no">${esc(row.src.replace("K&L", "Katsnelson & Larionov 1974,"))}</span></p>` : "") + `</fieldset>`
+      + (row.half ? `<p class="pm-help" data-v="tbhalf">${esc(t("Cut-out and screws from the maker, the rest of the body is drawn."))}</p>` : "")
+      + (row.est ? `<p class="pm-help" data-v="tbest">${esc(info.group === "Tubes" ? t("Usual size for this base, not from this tube's drawing: measure yours.") : t("No drawing of this model found, sizes of a like one: measure yours."))}</p>` : row.src ? `<p class="pm-help muted" data-v="tbsrc">${esc(t("Sizes from:"))} <span translate="no">${esc(row.src.replace("K&L", "Katsnelson & Larionov 1974,"))}</span></p>` : "") + `</fieldset>`
       + `<p class="pm-help" role="status" data-fstatus></p>`
       + `<button class="btn small" data-a="insert">${esc(t("Insert without a hole"))}</button>`;
     this.fastenStatus();
@@ -1856,7 +1868,7 @@ export class AsmController {
       const label = t(x.label).replace(/\s*\([^)]*\)\s*$/, "");
       return `<button class="tb-card${x.kind === f.kind ? " on" : ""}" data-kind="${x.kind}" draggable="true" aria-pressed="${x.kind === f.kind}" title="${esc(t(x.label))}">`
         + `${shapeSvg(fastenerShape(x.kind, size, defaultLength(x.kind, size)), { w: 44, h: 34, cls: "tb-pic" })}`
-        + (x.label.startsWith(x.name) || x.group === "Tubes" ? "" : `<span class="tb-cn" translate="no">${esc(x.name.replace(/^(ISO|DIN) /, ""))}</span>`) + `<span class="tb-cl">${esc(label)}</span></button>`;
+        + (x.label.startsWith(x.name) || x.group === "Tubes" || x.group === "Tube sockets" ? "" : `<span class="tb-cn" translate="no">${esc(x.name.replace(/^(ISO|DIN) /, ""))}</span>`) + `<span class="tb-cl">${esc(label)}</span></button>`;
     }).join("");
   }
 

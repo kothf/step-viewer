@@ -228,7 +228,7 @@ const ring = (count: number, dia: number, a0 = 0, all = count): [number, number]
 /** Pin places seen from above, the gap or key towards -Y. */
 const PINS = {
   b7g: ring(7, 9.53, -45, 8), noval: ring(9, 11.89, -54, 10), magnoval: ring(9, 17.45, -54, 10), octal: ring(8, 17.45, 22.5), duodecar: ring(12, 19.05, -90 + 360 / 13, 13),
-  loctal: ring(8, 17.45, 22.5), seven: ring(7, 25.4, 90), fig9: [90, 0, -90, 180, 140].map(a => ring(1, 25, a)[0]), ls50: ring(8, 25, -60, 9), stahl: ring(10, 26, 18),
+  loctal: ring(8, 17.45, 22.5), seven: ring(7, 25.4, 90), fig9: [90, 0, -90, 180, 140].map(a => ring(1, 25, a)[0]), ls50: ring(8, 25, 0), stahl: ring(10, 26, 18),
 };
 
 const cyl = (name: string, z: E, l: E, c: E, extra: Partial<Step> = {}): Step => ({ name, z, l, c, ...extra });
@@ -265,9 +265,9 @@ export function tubeSteps(kind: TubeKind, x: Record<string, number>): Step[] {
     case "tube8": return [base(14), glass(H, n(13), 0.35), key(), pins(PINS.octal, 2.36, n(11))];
     case "tube8g": return [base(22), st(22), key(), pins(PINS.octal, 2.36, n(11))];
     case "tube8m": return [base(8), cyl("Shell", n(7), sub(H, n(7)), D, { round: mul(D, 0.25) }), key(), pins(PINS.octal, 2.36, n(11))];
-    // EIA medium 4-pin: pins 1 and 4 thicker than 2 and 3 (places drawn).
-    case "tube4": return [base(28), st(28), pins([[-8.1, -5.9], [8.1, -5.9]], 3.96), pins([[-5.9, 5.9], [5.9, 5.9]], 3.18)];
-    case "tube4c": return [base(28), st(28, k("BodyH")), cap(), pins([[-8.1, -5.9], [8.1, -5.9]], 3.96), pins([[-5.9, 5.9], [5.9, 5.9]], 3.18)];
+    // EIA medium 4-pin: four places on Ø16.3, pins 1 and 4 thicker than 2 and 3.
+    case "tube4": return [base(28), st(28), pins([[-5.76, -5.76], [5.76, -5.76]], 3.96), pins([[-5.76, 5.76], [5.76, 5.76]], 3.18)];
+    case "tube4c": return [base(28), st(28, k("BodyH")), cap(), pins([[-5.76, -5.76], [5.76, -5.76]], 3.96), pins([[-5.76, 5.76], [5.76, 5.76]], 3.18)];
     case "tubeb4": return [base(26), glass(H, n(25), 0.35), pins([[-8.1, 0], [8.1, 0], [0, -7.9], [0, 10.3]], 3.2)];
     case "tubej": return [base(38), glass(H, n(37), 0.4), pins(ring(4, 32, 45), 4.8)];
     case "tubegm70": return [cyl("Base", Z, k("BaseH"), k("BaseDia")), glass(H, sub(k("BaseH"), n(1)), 0.35), pins([0, 90, 180, 270].map(a => ring(1, 25, a)[0]), 5)];

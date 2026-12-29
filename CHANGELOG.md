@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1074.0] - 2026-12-29
+
+### Added
+
+- Toolbox: **Tube sockets** has 91 chassis sockets, those Tube Amp CAD lists, in 32 ways of mounting: noval, 7-pin, octal, magnoval, UX4, UX6, jumbo, GU-50, 6S33S and GM-70; with a flange, from below the chassis, with a clamp ring, shield, spring or retaining ring, and as ceramic plates. Cut-outs, screw holes, slots and heights are taken from the makers' drawings.
+- The panel gives each socket's cut-out and screw holes, and says when a maker gives only those, or when no drawing was found.
+
+### Changed
+
+- Toolbox: the 4-pin tubes and the GU-50 have their pins where their sockets have the contacts. The two sockets of the last versions gave way to the new ones; assemblies that hold them keep them.
+
 ## [1.1073.0] - 2026-12-29
 
 ### Added
@@ -8054,7 +8065,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1073.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1074.0...HEAD
+[1.1074.0]: https://github.com/kothf/step-viewer/compare/v1.1073.0...v1.1074.0
 [1.1073.0]: https://github.com/kothf/step-viewer/compare/v1.1072.0...v1.1073.0
 [1.1072.0]: https://github.com/kothf/step-viewer/compare/v1.1071.0...v1.1072.0
 [1.1071.0]: https://github.com/kothf/step-viewer/compare/v1.1070.0...v1.1071.0
