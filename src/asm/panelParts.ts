@@ -1,5 +1,5 @@
 // Toolbox round 3: panel parts (mains inlet, fuse holder, XLR, jacks, potentiometer, toggle switches);
-// tubes are in tubes.ts, their sockets in sockets.ts, further connectors in connectors.ts, transformers in transformers.ts. Each is a list of solids (`panelSteps`) from which `fastenerPart` makes sketches and extrudes and
+// tubes are in tubes.ts, their sockets in sockets.ts, further connectors in connectors.ts, transformers in transformers.ts, switches, knobs, meters and what stands on a chassis in chassisParts.ts. Each is a list of solids (`panelSteps`) from which `fastenerPart` makes sketches and extrudes and
 // `fastenerShape` its side view, so both always agree. Lengths a maker's drawing gives are in the tables; the ones
 // marked "drawn" are only there to make the part look right. Pure.
 
@@ -7,10 +7,11 @@ import { TUBE_TABLES, isTubeKind, tubeSteps, type TubeKind } from "./tubes";
 import { SOCKET_TABLES, isSocketKind, socketSteps, type SocketKind, SOCKETS_BELOW } from "./sockets";
 import { CONNECTORS_INSIDE, CONNECTOR_TABLES, connectorSteps, isConnectorKind, type ConnectorKind } from "./connectors";
 import { TRANSFORMER_TABLES, isTransformerKind, transformerSteps, type TransformerKind } from "./transformers";
+import { CHASSIS_INSIDE, CHASSIS_TABLES, chassisSteps, isChassisKind, type ChassisKind } from "./chassisParts";
 import { add, k as K, down, mul, n, neg, sub, type E, type PRow, type Step } from "./panelSteps";
 export type { E, Step } from "./panelSteps";
 
-export type PanelKind = "inlet" | "fuse" | "xlr" | "jack63" | "phono" | "pot" | "toggle" | "toggle2" | ConnectorKind | TransformerKind | SocketKind | TubeKind;
+export type PanelKind = "inlet" | "fuse" | "xlr" | "jack63" | "phono" | "pot" | "toggle" | "toggle2" | ConnectorKind | ChassisKind | TransformerKind | SocketKind | TubeKind;
 type X = Record<string, number>;
 const Z = n(0);
 
@@ -32,18 +33,20 @@ export const PANEL_TABLES: Record<PanelKind, Record<string, PRow>> = {
   toggle: { "7101": { d: 6.35, D: 6.35, x: { BodyW: 12.7, BodyH: 6.86, BodyD: 8.89, BushDia: 6.35, BushL: 8.89, LeverDia: 2.92, LeverL: 10.67, TermL: 3.94, TermPitch: 4.7 } } },
   toggle2: { "7201": { d: 6.35, D: 6.35, x: { BodyW: 12.7, BodyH: 11.43, BodyD: 8.89, BushDia: 6.35, BushL: 8.89, LeverDia: 2.92, LeverL: 10.67, TermL: 3.94, TermPitch: 4.7, RowPitch: 4.83 } } },
   ...CONNECTOR_TABLES,
+  ...CHASSIS_TABLES,
   ...TRANSFORMER_TABLES,
   ...SOCKET_TABLES,
   ...TUBE_TABLES,
 };
 export const isPanelKind = (k: string): k is PanelKind => k in PANEL_TABLES;
 /** Parts whose body lies inside the case: their bush goes out through the hole. */
-export const FROM_INSIDE: string[] = ["jack63", "pot", "toggle", "toggle2", ...CONNECTORS_INSIDE, ...SOCKETS_BELOW];
+export const FROM_INSIDE: string[] = ["jack63", "pot", "toggle", "toggle2", ...CONNECTORS_INSIDE, ...CHASSIS_INSIDE, ...SOCKETS_BELOW];
 
 export function panelSteps(kind: PanelKind, x: X): Step[] {
   if (isTubeKind(kind)) return tubeSteps(kind, x);
   if (isSocketKind(kind)) return socketSteps(kind, x);
   if (isTransformerKind(kind)) return transformerSteps(kind, x);
+  if (isChassisKind(kind)) return chassisSteps(kind, x);
   if (isConnectorKind(kind)) return connectorSteps(kind, x);
   const k = (name: string) => K(x, name);
   switch (kind) {

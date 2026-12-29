@@ -17,6 +17,10 @@ export interface Step {
   rev?: [E, E][]; radii?: (E | null)[];
   /** A flange along X: overall length, width across the middle circle, radius of the two ends. */
   oval?: [E, E, E];
+  /** A profile in the XZ plane (x, z), `l` wide, its middle on Y = 0. */
+  side?: [E, E][];
+  /** A round hole Ø `c` along Y at height `z`, through everything. */
+  cross?: true;
   /** Not in this size (its features are suppressed, so all sizes of a kind have the same ones). */
   off?: boolean;
   /** Centre, when not on the axis. */
