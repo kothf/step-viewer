@@ -15,7 +15,8 @@ import { FEATURE_KERNEL_FAILED, occtText } from "./kernelError";
 import { areaOf, joinMass, massOf, optimalBox, seedMass, stateAt } from "./memo";
 import type { V2, SkEnt } from "../model/types";
 import { placePlane, PlaneError, type PlaneCond, type RefGeo } from "../refPlane";
-import type { RouteFeature, FlexFeature, DeformFeature, WrapFeature, DomeFeature, HealFeature, RecognizedHole, RecognizedBlends, SketchPatternFeature, CopySource, UntrimSurfFeature, IntersectFeature, IntersectRegion, PatternSpot, FeatureCopies, Sketch3dFeature, Sk3Geo, Sk3Rel, CurveFeature, SweepSurfFeature, SweepPath, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, ScaleFeature, ImportFeature, FilletFeature, ChamferFeature, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, SplitFeature, RibFeature, HelixFeature, LoftFeature, SweepFeature, AxisFeature, BodyProps, CsysFeature, CircularPatternFeature, EdgeRef, RefSig, HoleFeature, HoleSink, FaceRef, Feature, FeatureStatus, Frame, LinearPatternFeature, LineRef, MirrorFeature, PartDoc, PlaneFeature, PlaneItem, PlaneRef, PointFeature, ShellFeature, DraftFeature, Num, SketchFeature, ThreadFeature, V3, VertexRef, ExtrudeFeature } from "../model/types";
+import type { PlacedPart, RouteFeature, FlexFeature, DeformFeature, WrapFeature, DomeFeature, HealFeature, RecognizedHole, RecognizedBlends, SketchPatternFeature, CopySource, UntrimSurfFeature, IntersectFeature, IntersectRegion, PatternSpot, FeatureCopies, Sketch3dFeature, Sk3Geo, Sk3Rel, CurveFeature, SweepSurfFeature, SweepPath, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, ScaleFeature, ImportFeature, FilletFeature, ChamferFeature, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, SplitFeature, RibFeature, HelixFeature, LoftFeature, SweepFeature, AxisFeature, BodyProps, CsysFeature, CircularPatternFeature, EdgeRef, RefSig, HoleFeature, HoleSink, FaceRef, Feature, FeatureStatus, Frame, LinearPatternFeature, LineRef, MirrorFeature, PartDoc, PlaneFeature, PlaneItem, PlaneRef, PointFeature, ShellFeature, DraftFeature, Num, SketchFeature, ThreadFeature, V3, VertexRef, ExtrudeFeature } from "../model/types";
+import { mateGeo, placeByMates, type PlacedMate } from "../model/partMates";
 import { dir2Apart, dir2Feature, threadThrough, holeExits, headKind } from "../model/types";
 import { featureRefs } from "../model/doc";
 import { applyRefFixes, type RefFix } from "../model/refFix";
@@ -59,7 +60,7 @@ interface Curve { wire: any; pts: V3[] }
 const SEAM_NEAR = 1e-5;
 /** One copy a pattern or mirror places: its tool, the instance it belongs to, how it was moved and which seed tool it copies. */
 interface Copy { tool: Tool; label: string; trsf?: any; seed?: number }
-interface CacheEntry { joins?: [string, string][]; seams?: any[]; oldEdges?: CtxEdgeSeen[]; key: string; alt?: string; fixed?: Feature; fixes?: RefFix[]; body: Named | null; sheets: Named | null; status: FeatureStatus; frame?: Frame; tools?: Tool[]; sketch?: SketchFeature; curve?: Curve; regions?: IntersectRegion[]; spots?: PatternSpot[]; copies?: FeatureCopies; sm?: SheetState | null }
+interface CacheEntry { placed?: PlacedPart; joins?: [string, string][]; seams?: any[]; oldEdges?: CtxEdgeSeen[]; key: string; alt?: string; fixed?: Feature; fixes?: RefFix[]; body: Named | null; sheets: Named | null; status: FeatureStatus; frame?: Frame; tools?: Tool[]; sketch?: SketchFeature; curve?: Curve; regions?: IntersectRegion[]; spots?: PatternSpot[]; copies?: FeatureCopies; sm?: SheetState | null }
 
 export interface ModelMesh {
   name: string;
@@ -149,6 +150,10 @@ export class Modeller {
   private regions = new Map<string, IntersectRegion[]>();
   /** Instance places of each linear/circular pattern (Instances to skip in the view). */
   private spots = new Map<string, PatternSpot[]>();
+  /** Where each inserted part was put (Insert part). */
+  private placed = new Map<string, PlacedPart>();
+  /** Imported bodies as read, by feature id. */
+  private imports = new Map<string, { brep: string; key: number; shape: any; report: string }>();
   private copies = new Map<string, FeatureCopies>();
   /** A warning set while evaluating the current feature. */
   private warning = "";
@@ -5635,19 +5640,51 @@ export class Modeller {
   }
 
   /** Imported body (FR-FT-130): read the BREP text; with `heal`, sew and fix it (FR-FT-131). A body already there stays: this is another body. */
-  private importBody(f: ImportFeature, prev: Named | null): Named {
+  private importBody(f: ImportFeature, prev: Named | null, frames: Record<string, Frame>): Named {
     const oc = this.oc;
     if (!f.brep) throw new FeatureError("E-IMP-EMPTY", "The imported body has no geometry.");
-    const path = `/imp-${f.id}.brep`;
-    oc.FS.writeFile(path, f.brep);
-    let shape = new oc.TopoDS_Shape();
-    const ok = oc.BRepTools.Read_2(shape, path, new oc.BRep_Builder(), new oc.Message_ProgressRange_1());
-    oc.FS.unlink(path);
-    if (!ok || shape.IsNull()) throw new FeatureError("E-IMP-READ", "The imported body could not be read.");
-    if (f.heal) shape = this.healShape(shape, f.tol?.v ?? 0.1, false).shape;
-    const faces = this.sub(shape, "FACE");
-    const mine: Named = { shape, faces, names: faces.map((_, i) => `${f.id}:f${i}`) };
-    return prev ? this.compoundOf([prev, mine]) : mine;
+    // The body as read (and healed) is kept: moving it, or a changed mate, does not read it again.
+    const key = f.heal ? f.tol?.v ?? 0.1 : -1;
+    let got = this.imports.get(f.id);
+    if (!got || got.brep !== f.brep || got.key !== key) {
+      const path = `/imp-${f.id}.brep`;
+      oc.FS.writeFile(path, f.brep);
+      let shape = new oc.TopoDS_Shape();
+      const ok = oc.BRepTools.Read_2(shape, path, new oc.BRep_Builder(), new oc.Message_ProgressRange_1());
+      oc.FS.unlink(path);
+      if (!ok || shape.IsNull()) throw new FeatureError("E-IMP-READ", "The imported body could not be read.");
+      if (f.heal) shape = this.healShape(shape, f.tol?.v ?? 0.1, false).shape;
+      this.imports.set(f.id, got = { brep: f.brep, key, shape, report: this.warning });
+    } else if (got.report) this.warning = got.report;
+    const faces = this.sub(got.shape, "FACE");
+    const named = f.names?.length === faces.length ? f.names : null;
+    const mine: Named = { shape: got.shape, faces, names: faces.map((_, i) => `${f.id}:${named ? named[i] : `f${i}`}`) };
+    const put = this.placeImport(f, mine, prev, frames);
+    return prev ? this.compoundOf([prev, put]) : put;
+  }
+
+  /** Insert part: the body moved to where its mates hold it, solved from the stored place. */
+  private placeImport(f: ImportFeature, mine: Named, prev: Named | null, frames: Record<string, Frame>): Named {
+    const oc = this.oc, tf0 = f.tf?.length === 12 && f.tf.every(Number.isFinite) ? f.tf : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+    const mates: PlacedMate[] = [], lost: string[] = [];
+    for (const m of f.mates ?? []) {
+      if (!m.a || !m.b) continue;
+      try { mates.push({ m, ga: mateGeo(this.planeRefGeo({ ...m.a, how: "coincident" }, mine, {})), gb: mateGeo(this.planeRefGeo({ ...m.b, how: "coincident" }, prev, frames)) }); }
+      catch (e) { if (!(e instanceof FeatureError)) throw e; lost.push(m.id); }
+    }
+    const box = new oc.Bnd_Box_1();
+    oc.BRepBndLib.Add(mine.shape, box, false);
+    const lo = this.xyz(box.CornerMin()), hi = this.xyz(box.CornerMax());
+    const at = { ...placeByMates(mates, tf0, { centre: mul(add(lo, hi), 0.5), size: Math.max(d3(lo, hi), prev ? this.size(prev.shape) : 0) || 100 }), lost };
+    this.placed.set(f.id, at);
+    const name = (id: string) => String((f.mates ?? []).findIndex(m => m.id === id) + 1);
+    if (at.bad.length) this.warning = `These mates cannot hold together, so the body was not moved: ${at.bad.map(name).join(", ")}.`;
+    else if (lost.length) this.warning = `The face, edge or plane of these mates is gone: ${lost.map(name).join(", ")}.`;
+    if (at.tf.every((v, i) => Math.abs(v - (i % 5 === 0 ? 1 : 0)) < 1e-14)) return mine;
+    const trsf = new oc.gp_Trsf_1(), t = at.tf;
+    trsf.SetValues(t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], t[11]);
+    const shape = new oc.BRepBuilderAPI_Transform_2(mine.shape, trsf, true).Shape();
+    return { shape, faces: this.sub(shape, "FACE"), names: mine.names };
   }
 
   /**
@@ -7504,6 +7541,13 @@ export class Modeller {
     return attempt(good.flatMap(x => x.g.cs), good.flatMap(x => x.g.extra)) ?? good.sort((a, b) => b.out.faces.length - a.out.faces.length)[0].out;
   }
 
+  /** The face names of a body in the order its BREP text gives them back (Insert part). */
+  textNames(body: Named): string[] {
+    const seen = new Map<number, number[]>();
+    body.faces.forEach((x, i) => { const h = x.HashCode(1 << 30), l = seen.get(h); if (l) l.push(i); else seen.set(h, [i]); });
+    return this.sub(body.shape, "FACE").map((x, k) => { const i = seen.get(x.HashCode(1 << 30))?.find(j => body.faces[j].IsSame(x)); return i === undefined ? `f${k}` : body.names[i]; });
+  }
+
   brepText(body: Named): { brep: string; solids: number; faces: number } {
     const oc = this.oc as any;
     const path = `/part${Date.now()}${Math.floor(Math.random() * 1e6)}.brep`;
@@ -8375,7 +8419,7 @@ export class Modeller {
    * Builds the part. Custom features (scripting SC11) are built as their kept output: the statuses come
    * back one per feature of `doc`, and sketches or references inside an output are not handed back.
    */
-  evaluate(doc: PartDoc): { joins: Record<string, string>; oldEdges: CtxEdgeSeen[]; body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; copies: Record<string, FeatureCopies>; took: Record<string, number>; sheet: SheetState | null } {
+  evaluate(doc: PartDoc): { placed: Record<string, PlacedPart>; joins: Record<string, string>; oldEdges: CtxEdgeSeen[]; body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; copies: Record<string, FeatureCopies>; took: Record<string, number>; sheet: SheetState | null } {
     if (!hasCustom(doc)) return this.evaluateFlat(doc);
     const ex = expandCustom(doc);
     const r = this.evaluateFlat(ex.doc);
@@ -8385,7 +8429,7 @@ export class Modeller {
     return { ...r, statuses: foldStatuses(doc, ex, r.statuses) };
   }
 
-  private evaluateFlat(doc: PartDoc): { joins: Record<string, string>; oldEdges: CtxEdgeSeen[]; body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; copies: Record<string, FeatureCopies>; took: Record<string, number>; sheet: SheetState | null } {
+  private evaluateFlat(doc: PartDoc): { placed: Record<string, PlacedPart>; joins: Record<string, string>; oldEdges: CtxEdgeSeen[]; body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; copies: Record<string, FeatureCopies>; took: Record<string, number>; sheet: SheetState | null } {
     const end = doc.rollback ?? doc.features.length;
     // Sketches whose On edge curves moved with the model (FR-SK-064): later features use the moved copy.
     doc = { ...doc, features: [...doc.features] };
@@ -8420,6 +8464,7 @@ export class Modeller {
     this.curves = new Map();
     this.regions = new Map();
     this.spots = new Map();
+    this.placed = new Map();
     this.copies = new Map();
     // How long each feature built now took (ms); the ones from the cache are not in it.
     const took: Record<string, number> = {};
@@ -8445,6 +8490,7 @@ export class Modeller {
         if (hit.curve) this.curves.set(f.id, hit.curve);
         if (hit.regions) this.regions.set(f.id, hit.regions);
         if (hit.spots) this.spots.set(f.id, hit.spots);
+        if (hit.placed) this.placed.set(f.id, hit.placed);
         if (hit.copies) this.copies.set(f.id, hit.copies);
         if (hit.joins) joins.push(...hit.joins);
         if (hit.seams) this.seamsLater.push(...hit.seams);
@@ -8531,7 +8577,7 @@ export class Modeller {
           else if (isSheet(f)) ({ body, sm } = evalSheet(this.sheetApi(frames), f, doc, body, sm, sk => this.frameOf(sk, body, frames)));
           else if (isWeld(f)) body = evalWeld(this as unknown as WeldHost, f, doc, body, frames);
           else if (f.type === "split") body = this.splitLine(f, doc, body, frames);
-          else if (f.type === "import") body = this.importBody(f, body);
+          else if (f.type === "import") body = this.importBody(f, body, frames);
           else if (f.type === "heal") body = this.heal(f, body);
           else if (f.type === "combine") body = this.combine(f, body);
           else if (f.type === "indent") body = this.indent(f, body);
@@ -8583,12 +8629,12 @@ export class Modeller {
       const joined = this.joins.length ? this.joins : undefined;
       this.joins = [];
       if (joined) joins.push(...joined);
-      next.push({ joins: joined, seams: seams.length ? seams : undefined, oldEdges: i === lateAt && this.oldEdges.length ? this.oldEdges : undefined, key: chain, alt, fixed, fixes: fixes.length ? fixes : undefined, body, sheets, status, frame: frame ?? frames[f.id], tools: this.tools.get(f.id), sketch: moved, curve: this.curves.get(f.id), regions: this.regions.get(f.id), spots: this.spots.get(f.id), copies: this.copies.get(f.id), sm });
+      next.push({ placed: this.placed.get(f.id), joins: joined, seams: seams.length ? seams : undefined, oldEdges: i === lateAt && this.oldEdges.length ? this.oldEdges : undefined, key: chain, alt, fixed, fixes: fixes.length ? fixes : undefined, body, sheets, status, frame: frame ?? frames[f.id], tools: this.tools.get(f.id), sketch: moved, curve: this.curves.get(f.id), regions: this.regions.get(f.id), spots: this.spots.get(f.id), copies: this.copies.get(f.id), sm });
     });
     this.cache = next;
     const curves: Record<string, V3[]> = {};
     for (const [id, c] of this.curves) curves[id] = c.pts;
-    return { oldEdges: this.oldEdges, body, sheets, statuses, frames, sketches, refs, curves, regions: Object.fromEntries(this.regions), spots: Object.fromEntries(this.spots), copies: Object.fromEntries(this.copies), took, sheet: sm, joins: joinMap(joins, body ? (body as Named).names : []) };
+    return { oldEdges: this.oldEdges, body, sheets, statuses, frames, sketches, refs, curves, regions: Object.fromEntries(this.regions), spots: Object.fromEntries(this.spots), placed: Object.fromEntries(this.placed), copies: Object.fromEntries(this.copies), took, sheet: sm, joins: joinMap(joins, body ? (body as Named).names : []) };
   }
 
   /** The helpers sheet metal (src/sheetmetal) builds its solids with. */
@@ -8660,7 +8706,7 @@ export class Modeller {
   }
 
   /** Drops cached shapes (a new document). */
-  reset() { this.cache = []; this.cutMemo.clear(); weldMemoClear(this.oc); }
+  reset() { this.cache = []; this.imports.clear(); this.cutMemo.clear(); weldMemoClear(this.oc); }
 }
 
 /** The sketch a feature is built from, if any. */

@@ -78,6 +78,7 @@ export function exprTargets(doc: PartDoc): { owner: Feature; key: string; num: N
     // 3D sketch dimensions (FR-SK-080) follow the variables too; their names are D1, D2… as the panel shows them.
     if (f.type === "sketch3d") { f.dims.forEach((d, i) => { if (d.val.expr) out.push({ owner: f, key: `D${i + 1}@${f.name}`, num: d.val, q: d.t === "angle" ? "angle" : "length", sketch3d: f }); }); continue; }
     if (f.type === "sketch") { for (const d of f.dims) if (d.val.expr) out.push({ owner: f, key: `${d.name}@${f.name}`, num: d.val, q: d.t === "angle" ? "angle" : "length", sketch: f }); continue; }
+    if (f.type === "import") f.mates?.forEach((m, i) => { if (m.value?.expr) out.push({ owner: f, key: `mates.${i}.value`, num: m.value, q: m.type === "angle" ? "angle" : "length" }); });
     for (const [k, v] of Object.entries(f)) {
       if (v && typeof v === "object" && "v" in v && typeof (v as Num).v === "number" && typeof (v as Num).expr === "string") out.push({ owner: f, key: k, num: v as Num, q: /angle/i.test(k) ? "angle" : "length" });
     }

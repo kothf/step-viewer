@@ -858,6 +858,12 @@ export class VaultPanel {
     return (await v.fileOfDoc(docId, kind).catch(() => undefined))?.id ?? null;
   }
 
+  /** The latest version of the vault's part with this document id (an inserted part follows it), or null. */
+  async partBytes(docId: string): Promise<Uint8Array | null> {
+    const id = await this.modelFile(null, "part", docId), v = this.vault;
+    return id && v ? v.versionBytes(id, v.latest(this.rec(id)).n) : null;
+  }
+
   /** Opens (or shows the tab of) the vault file `id`, components as checked in; true when it is on screen. */
   async openTied(id: string): Promise<boolean> {
     await this.openFile(id, undefined, "built");

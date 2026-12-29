@@ -144,7 +144,7 @@ return [f.name, msg];`, null, asm.host, () => {});
   assert.equal(exportFileName(undefined, "", "stl"), "export.stl");
 });
 
-test("AT-SC9-6 part.insert adds the chosen file as an Insert body feature", async () => {
+test("AT-SC9-6 part.insert adds the chosen file as an Insert part feature", async () => {
   const { host, asked } = hostOf([{ name: "bracket.step", brep: "DBRep_DrawableShape …", solids: 1, faces: 6 }, { name: "skin.igs", brep: "x", solids: 0, faces: 3 }]);
   const r = await runMacro(`${PLATE}
 const b = await p.insert(undefined, { name: "Bracket" });

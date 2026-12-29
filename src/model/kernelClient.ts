@@ -17,7 +17,7 @@ import type { SheetState } from "../sheetmetal/sheet";
 import type { CutItem } from "../weldments/types";
 import type { ModelSnap } from "../drawing/drawing.worker";
 import type { RefFix } from "./refFix";
-import type { FaceRef, RecognizedHole, Feature, BodyProps, FeatureStatus, Frame, IntersectRegion, PatternSpot, FeatureCopies, PartDoc, SketchFeature, Sketch3dFeature, V3 } from "./types";
+import type { PlacedPart, FaceRef, RecognizedHole, Feature, BodyProps, FeatureStatus, Frame, IntersectRegion, PatternSpot, FeatureCopies, PartDoc, SketchFeature, Sketch3dFeature, V3 } from "./types";
 
 export interface Rebuild {
   statuses: FeatureStatus[];
@@ -36,6 +36,8 @@ export interface Rebuild {
   regions?: Record<string, IntersectRegion[]>;
   /** Where each linear/circular pattern's instances land (Instances to skip). */
   spots?: Record<string, PatternSpot[]>;
+  /** Where each inserted part stands, and which of its mates do not hold (Insert part). */
+  placed?: Record<string, PlacedPart>;
   /** What patterns, mirrors and moves did to earlier features (cosmetic threads follow them). */
   copies?: Record<string, FeatureCopies>;
   /** Milliseconds each feature took that was built for this result. */
@@ -269,9 +271,9 @@ export class ModelKernel {
   }
 
   /** Evaluates another part document into BREP text for an inserted part (FR-BODY-005). */
-  async partBody(doc: PartDoc): Promise<{ brep: string; solids: number; faces: number }> {
+  async partBody(doc: PartDoc): Promise<{ brep: string; solids: number; faces: number; names: string[]; box: [V3, V3] | null }> {
     await this.start();
-    return this.call<{ brep: string; solids: number; faces: number }>({ type: "partBody", doc });
+    return this.call<{ brep: string; solids: number; faces: number; names: string[]; box: [V3, V3] | null }>({ type: "partBody", doc });
   }
 
   /**

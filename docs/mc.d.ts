@@ -111,7 +111,7 @@ interface Part {
   move(feature: Feature | string, where: { before?: Feature | string; after?: Feature | string }): void;
   /** Makes a file of the part as it is now: STEP, STL or 3MF ("dxf" = the flat pattern of a sheet metal part). The files are saved when the macro ends without an error. */
   export(format: "step" | "stl" | "3mf" | "dxf", options?: ExportOptions): Promise<Exported>;
-  /** Asks for a STEP, IGES or BREP file and adds its bodies as an Insert body feature (healed when it holds no solid, or when `heal` is true). */
+  /** Asks for a STEP, IGES or BREP file and adds its bodies as an Insert part feature (healed when it holds no solid, or when `heal` is true). */
   insert(prompt?: string, options?: { heal?: boolean; name?: string }): Promise<Feature>;
   /** A new sketch on "XY" (default), "XZ", "YZ", a flat face (`feature.face(…)`) or a plane feature. */
   sketch(plane?: Plane, name?: string): Sketch;

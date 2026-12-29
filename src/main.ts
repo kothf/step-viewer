@@ -111,14 +111,14 @@ import { drawingOf, peekDrawing, uniqueDrawings, type FoundDrawing, type ModelKe
 import { packAsm, ASM_EXT, unpackAsm } from "./asm/file";
 import { fileIn, memDir, writeRefs } from "./asm/refs";
 import { LinkedTabs } from "./linkedTabs";
-import { rememberAsmFolder } from "./asm/folders";
+import { asmFolder, folderAccess, rememberAsmFolder } from "./asm/folders";
 import { packedName, renameRefs, renames, type PackNames } from "./asm/packNames";
 import type { AsmDoc } from "./asm/types";
 import { bindValueDrops, dragValue } from "./valueDrop";
 import { bindNumSteps } from "./numStep";
 import { bindLongPress, isLongPress } from "./longPress";
 import { bindAppMenu } from "./appMenu";
-import { handleOf, installDesktop, isDesktop, pickFiles, tApp } from "./desktop";
+import { folderOf, handleOf, installDesktop, isDesktop, pickFiles, tApp } from "./desktop";
 import { installDesktopMenu } from "./desktopMenu";
 
 
@@ -228,8 +228,38 @@ applyThemeToViewer();
 // Part modelling: command bar, Features tab, sketcher; its parts show through showPartModel.
 /** Document tabs at the bottom (FR-DOC-003); set up once the controllers exist. */
 let docs: DocTabs | undefined;
+/** The parked tab of a part, by its document id. */
+const partTabOf = (id: string) => docs?.tabs.find(x => x.kind === "part" && x.state && (x.state as PartTab).store.doc.id === id);
+/** An inserted part's own file: beside the open part, else in the folder it was picked from (desktop app: a page keeps no folders). */
+async function partFileOf(id: string, name: string): Promise<File | null> {
+  for (const dir of [folderOf(modeller.file), await asmFolder(`part:${id}`)]) {
+    if (!dir || await folderAccess(dir, false) !== "granted") continue;
+    const h = await fileIn(dir, name);
+    if (h) return h.getFile();
+  }
+  return null;
+}
 const modeller = new ModelController({
   openDocs: () => openDocs(docs?.tabs ?? []),
+  partSource: async (id: string, file: string): Promise<import("./model/types").PartDoc | null> => {
+    const tab = partTabOf(id);
+    if (tab) return (tab.state as PartTab).store.doc;
+    const held: Uint8Array | ArrayBuffer | null | undefined = await vaultPanel.partBytes(id).catch(() => null) ?? await partFileOf(id, file).then(f => f?.arrayBuffer());
+    if (!held) return null;
+    const doc = await unpackPart(held instanceof Uint8Array ? held.slice().buffer : held).catch(() => null);
+    return doc?.id === id ? doc : null;
+  },
+  openPartSource: async (id: string, file: string): Promise<boolean> => {
+    const tab = partTabOf(id);
+    if (tab) { await docs!.activate(tab.id); return true; }
+    const kept = await vaultPanel.modelFile(null, "part", id).catch(() => null);
+    if (kept) return vaultPanel.openTied(kept);
+    const f = await partFileOf(id, file);
+    if (!f) return false;
+    await modeller.openFile(f, handleOf(f));
+    return true;
+  },
+  keepPartSource: (id, file) => { const dir = folderOf(handleOf(file)); if (dir) void rememberAsmFolder(`part:${id}`, dir); },
   openSettings: page => openSettings(page),
   runMacro: id => void import("./script/ui").then(m => m.runPinned(macroHost, id)),
   // Event macros (FR-SC-143): only when one is set, so a part without them never loads the macro code.
@@ -3752,6 +3782,8 @@ if (docs) docs.extra = {
   close: () => vaultExplorer.close(),
 };
 vaultPanel.onExplorer = () => vaultExplorer.show();
+// Inserted parts follow their files: looked at again when the window comes back to the front.
+window.addEventListener("focus", () => { if (modeller.active) void modeller.checkSources(); });
 vaultPanel.listeners.add(() => { if (vaultExplorer.tabbed || drawing.vault) docs?.render(); });
 onLangChange(syncVaultButton);
 vaultPanel.listeners.add(() => vaultMenu.stale());

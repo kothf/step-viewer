@@ -657,7 +657,7 @@ log(f.name, f.size, "bytes");
 insert(prompt?: string, options?: { heal?: boolean; name?: string }): Promise<Feature>
 ```
 
-Asks for a STEP, IGES or BREP file and adds its bodies as an Insert body feature (healed when it holds no solid, or when `heal` is true).
+Asks for a STEP, IGES or BREP file and adds its bodies as an Insert part feature (healed when it holds no solid, or when `heal` is true).
 
 ```js
 const body = await p.insert("Choose the bracket to add");
