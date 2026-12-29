@@ -9,9 +9,11 @@ import { FASTENERS, defaultLength, familyOf, fastenerInfo, fastenerLengths, fast
 import { fastenerShape, shapeSvg, shapeVolume, torxArea } from "../../src/asm/toolboxShape";
 import { milNumber } from "../../src/asm/toolboxTables";
 import { insertSize } from "../../src/model/holes";
+import { DOME_BASE } from "../../src/asm/fasteners";
 
 const PLAIN = { detail: false };
-const NEW: FastenerKind[] = ["iso7045", "iso7046", "iso14583", "iso14581", "iso7049", "iso7050", "din976", "din1587", "din315", "din562", "insert", "ms51957", "ms24693", "nas1351", "ms21042", "nas1149"];
+const NEW: FastenerKind[] = ["iso7045", "iso7046", "iso14583", "iso14581", "iso7049", "iso7050", "din976", "din1587", "din315", "din562", "insert", "ms51957", "ms24693", "nas1351", "ms21042", "nas1149",
+  "jis1111", "gland", "glandnut", "ms35489", "foot", "footw", "bumper", "bumperd", "handle", "bracket"];
 const close = (a: number, b: number, tol = 1e-3) => assert.ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${a} vs ${b}`);
 const hex = (s: number) => (Math.sqrt(3) / 2) * s * s, cyl = (d: number, h: number) => (Math.PI * d * d / 4) * h;
 const cone = (d1: number, d2: number, h: number) => (Math.PI * h / 12) * (d1 * d1 + d1 * d2 + d2 * d2);
@@ -24,6 +26,7 @@ async function build(pd: ReturnType<typeof fastenerPart>) {
   const p = mod.props(r.body!);
   return { v: p.volume, box: (p as { box?: number[] }).box, r };
 }
+const by = (k: FastenerKind, n: string) => fastenerSizes(k).find(s => s.endsWith(`(${n})`))!;
 const vol = async (k: FastenerKind, s: string, L?: number) => (await build(fastenerPart(k, s, L, PLAIN))).v;
 
 test("toolbox: screw heads, recesses and points have the volume of their table sizes", async () => {
@@ -56,6 +59,27 @@ test("toolbox: nuts, washers and inserts have the volume of their table sizes", 
   close(await vol("nas1149", "#10"), cyl(11.316, 0.813) - cyl(5.156, 0.813));
 });
 
+test("toolbox: glands, grommets, feet, handles and brackets have the volume of their table sizes", async () => {
+  close(await vol("jis1111", "M3", 10), cyl(3, 10) + cyl(5.5, 2) - cross(3.5));
+  // M20 gland: 9 mm of thread, 28 mm above the panel, Ø13 all the way through
+  const tan = Math.tan((25 * Math.PI) / 180), H = 28;
+  close(await vol("gland", "M20"), cyl(20, 9) + hex(25) * 0.75 * H + cyl(22.5, 0.05 * H) + cone(22.5, 22.5 - 0.4 * H * tan, 0.2 * H) - cyl(13, 37));
+  close(await vol("glandnut", "M20"), (hex(24) - cyl(20, 1)) * 3.7);
+  // MS35489-13: groove Ø0.688 in × 0.062, flanges Ø0.938 × 0.125 each, bore Ø0.437
+  close(await vol("ms35489", "MS35489-13"), (cyl(0.688, 0.062) + cyl(0.938, 0.25) - cyl(0.437, 0.312)) * 25.4 ** 3);
+  close(await vol("foot", by("foot", "722")), (cyl(0.718, 0.437) - cyl(0.25, 0.218) - cyl(0.125, 0.219)) * 25.4 ** 3);
+  // 728: Ø0.75 leaning 10°, recess down to 0.25 above the base
+  close(await vol("footw", by("footw", "728")), (cone(0.75, 0.75 - 2 * 0.437 * Math.tan(Math.PI / 18), 0.437) - cyl(0.265, 0.187) - cyl(0.148, 0.25)) * 25.4 ** 3);
+  close(await vol("bumper", by("bumper", "782")), cyl(12.7, 3.556));
+  const a = 0.22 * 25.4, h = (1 - DOME_BASE) * 5.08;
+  close(await vol("bumperd", by("bumperd", "785")), cyl(2 * a, DOME_BASE * 5.08) + (Math.PI * h / 6) * (3 * a * a + h * h));
+  // 7174: centreline 2 legs + 2 quarter bends of 2 D + the straight top; two blind threads 2 d deep
+  const D = 6.35, R = 2 * D, len = 2 * (38.1 - D / 2 - R) + Math.PI * R + 101.6 - 2 * R;
+  close(await vol("handle", by("handle", "7174")), cyl(D, len) - 2 * cyl(4.166, 8.33));
+  close(await vol("bracket", by("bracket", "612")), ((0.375 + 0.343 - 0.062) * 0.062 * 0.25 - cyl(0.112, 0.062) - cyl(0.13, 0.062)) * 25.4 ** 3);
+  close(await vol("bracket", by("bracket", "616")), ((0.312 + 0.453 - 0.047) * 0.047 * 0.25 - cyl(0.112, 0.047) - cyl(0.136, 0.047)) * 25.4 ** 3);
+});
+
 for (const k of NEW) test(`toolbox: ${k} builds in every size with its detail, and as a configuration`, async () => {
   const sizes = fastenerSizes(k);
   for (const s of sizes) {
@@ -63,7 +87,7 @@ for (const k of NEW) test(`toolbox: ${k} builds in every size with its detail, a
     // the panel's mass estimate is within 8 % of the detailed part (it leaves out chamfers and rounding)
     close(shapeVolume(sh), v, 0.08);
     const th = pd.features.filter(f => f.type === "thread");
-    assert.equal(th.length, fastenerInfo(k).group === "Washers" ? 0 : 1, `${k} ${s} thread`);
+    assert.equal(th.length, k === "handle" ? 2 : fastenerInfo(k).group === "Washers" || /^(ms35489|foot|bumper)/.test(k) ? 0 : 1, `${k} ${s} thread`);
     assert.ok(!shapeSvg(sh, { w: 200, h: 120, dims: true }).includes("NaN"));
   }
   // shortest and longest length of the first and last size
@@ -83,6 +107,13 @@ test("toolbox: names, part numbers, families, search and sizes from holes", () =
   assert.equal(milNumber("nas1149", "#6"), "NAS1149FN632P");
   assert.equal(milNumber("nas1149", "1/4"), "NAS1149F0432P");
   assert.equal(fastenerPart("nas1351", "1/4-28", 25.4).props?.partNumber, "NAS1351-4-16");
+  assert.equal(fastenerName("handle", by("handle", "7171")), "Handle 50.8 x 25.4 (7171)");
+  assert.deepEqual([fastenerPart("handle", by("handle", "7171")).props?.partNumber, fastenerPart("handle", by("handle", "7171")).props?.custom?.Vendor], ["7171", "Keystone Electronics"]);
+  assert.equal(fastenerPart("ms35489", "MS35489-13").props?.partNumber, "MS35489-13");
+  assert.deepEqual(["gland", "ms35489", "jis1111", "foot"].map(k => familyOf(fastenerInfo(k as FastenerKind))), ["EN", "MIL / NAS", "JIS", "Maker"]);
+  assert.equal(sizeForHole("gland", 20.5), "M20");
+  assert.equal(sizeForHole("ms35489", 17.5), "MS35489-13");
+  assert.equal(sizeForHole("gland", 23), null);
   const fam = Object.fromEntries(FASTENERS.map(f => [f.kind, familyOf(f)]));
   assert.deepEqual([fam.iso7045, fam.ms51957, fam.nas1149, fam.b183, fam.din976, fam.insert, fam.fan40, fam.bearing], ["ISO", "MIL / NAS", "MIL / NAS", "ASME", "DIN", "Maker", "Maker", "ISO"]);
   assert.deepEqual(searchFasteners("torx").map(f => f.kind), ["iso14583", "iso14581"]);

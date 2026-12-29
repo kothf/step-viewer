@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1068.0] - 2026-12-29
+## [1.1069.0] - 2026-12-29
 
 ### Added
 
@@ -17,6 +17,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - The feature is named after the inserted file, Cancel leaves nothing behind, and a part that would start inside the other one stands beside it, so its faces can be clicked.
+
+## [1.1068.0] - 2026-12-29
+
+### Added
+
+- Toolbox: Cables. Metric cable glands M12 to M63 (EN 62444, sizes from the LAPP catalogue) with their lock nuts, and MS35489 rubber grommets. The panel says which cables, hole and panel thickness each one is for.
+- Toolbox: Hardware. Rubber feet, adhesive bumpers, round handles and threaded angle brackets with the sizes and part numbers of the Keystone catalogue, since no ISO or MIL standard covers them. The BOM shows the maker and the part number.
+- Toolbox: Phillips pan head screws to JIS B 1111, and EN and JIS in the Standard filter.
+- The mass of a Toolbox part is worked out from its own material (rubber, nylon, brass, aluminium), which the panel names.
+
+### Fixed
+
+- In a thin panel a Toolbox part could go onto the side turned away from you: a click on or beside a small hole now takes the end that faces you.
 
 ## [1.1067.0] - 2026-12-29
 
@@ -7989,7 +8002,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1068.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1069.0...HEAD
+[1.1069.0]: https://github.com/kothf/step-viewer/compare/v1.1068.0...v1.1069.0
 [1.1068.0]: https://github.com/kothf/step-viewer/compare/v1.1067.0...v1.1068.0
 [1.1067.0]: https://github.com/kothf/step-viewer/compare/v1.1066.0...v1.1067.0
 [1.1066.0]: https://github.com/kothf/step-viewer/compare/v1.1065.0...v1.1066.0

@@ -1,7 +1,7 @@
 // Toolbox pictures (FR-ASM-028): a standard part as a few simple solids in its own axes (Z = the part's
 // axis, as `fastenerPart` builds it), used for the panel's side views with dimensions, the cards'
 // pictograms, the mass estimate and the see-through preview on a hole. Pure: no DOM, no three.js.
-import { INSERT_BANDS, crossRecess, fastenerInfo, shapeKind, type FastenerKind } from "./fasteners";
+import { DOME_BASE, INSERT_BANDS, crossRecess, fastenerInfo, shapeKind, type FastenerKind } from "./fasteners";
 
 /** A solid of revolution about Z: the closed profile in (r, z), r ≥ 0. */
 export interface RevSolid { t: "rev"; pts: [number, number][]; neg?: boolean }
@@ -10,7 +10,7 @@ export interface HexSolid { t: "hex"; s: number; z0: number; z1: number; ri?: nu
 /** A box centred on Z: `x` along X, `y` along Y, from z0 to z1. */
 export interface BoxSolid { t: "box"; x: number; y: number; z0: number; z1: number; neg?: boolean }
 /** A plate of thickness `y` centred on the XZ plane, with its outline in (x, z). */
-export interface PlateSolid { t: "plate"; pts: [number, number][]; y: number }
+export interface PlateSolid { t: "plate"; pts: [number, number][]; y: number; neg?: boolean }
 export type ShapeSolid = RevSolid | HexSolid | BoxSolid | PlateSolid;
 
 /** A dimension on the side view (X across, Z up): horizontal between x = a and b at z = at, or vertical between z = a and b at x = at. */
@@ -40,6 +40,7 @@ const torxRadius = (a: number, b: number) => Math.sqrt(torxArea(a, b) / Math.PI)
 /** The part of `kind`, size row `size`, length `L` (screws, pins, keys) as simple solids plus its main dimensions. */
 export function fastenerShape(kind: FastenerKind, size: string, L = 0): ToolShape {
   const info = fastenerInfo(kind), r = info.table[size];
+  const std = kind;
   kind = shapeKind(kind);
   const s: ShapeSolid[] = [], dims: ShapeDim[] = [];
   let plan: RingPlan | undefined, fan: FanPlan | undefined;
@@ -115,6 +116,60 @@ export function fastenerShape(kind: FastenerKind, size: string, L = 0): ToolShap
       s.push({ t: "box", x: r.s!, y: r.s!, z0: 0, z1: r.m! }, { t: "rev", pts: rect(0, d / 2, 0, r.m!), neg: true });
       hd("s", r.s!, 0); vd("m", r.m!, 0, r.m!, r.s! / 2 * 1.15);
       break;
+    case "gland": {
+      const H = r.ht!, B = r.B!, R = 0.45 * r.s!;
+      s.push({ t: "rev", pts: rect(0, d / 2, -B, 0) }, { t: "hex", s: r.s!, z0: 0, z1: 0.35 * H }, { t: "rev", pts: rect(0, R, 0.35 * H, 0.4 * H) }, { t: "hex", s: r.s!, z0: 0.4 * H, z1: 0.8 * H },
+        { t: "rev", pts: [[0, 0.8 * H], [R, 0.8 * H], [R - 0.2 * H * Math.tan((25 * Math.PI) / 180), H], [0, H]] }, { t: "rev", pts: rect(0, r.d1! / 2, -B, H), neg: true });
+      hd("d", d, -B); hd("D", r.d1!, H); vd("H", H, 0, H, r.s! * 0.62); vd("L", B, -B, 0, -r.s! * 0.62);
+      break;
+    }
+    case "glandnut":
+      s.push({ t: "hex", s: r.s!, z0: 0, z1: r.m!, ri: d / 2 });
+      hd("s", r.s!, 0); vd("m", r.m!, 0, r.m!, r.s! / Math.sqrt(3) * 1.15);
+      break;
+    case "ms35489": {
+      const g = r.B!, c = r.c!, R = r.dc! / 2;
+      s.push(ring(r.D! / 2, d / 2, -g, 0), ring(R, d / 2, 0, c), ring(R, d / 2, -g - c, -g));
+      hd("D", r.D!, -g - c); hd("d", d, c); vd("g", g, -g, 0, R * 1.15);
+      break;
+    }
+    case "foot": {
+      const B = r.B!, R = r.D! / 2, top = std === "footw" ? R - B * Math.tan((10 * Math.PI) / 180) : R;
+      s.push({ t: "rev", pts: [[0, 0], [R, 0], [top, B], [0, B]] }, { t: "rev", pts: rect(0, r.dk! / 2, B - r.t!, B), neg: true }, { t: "rev", pts: rect(0, r.d1! / 2, 0, B - r.t!), neg: true });
+      hd("D", r.D!, 0); hd("C", r.dk!, B); vd("H", B, 0, B, R * 1.15);
+      break;
+    }
+    case "bumper":
+      s.push({ t: "rev", pts: rect(0, r.D! / 2, 0, r.B!) });
+      hd("D", r.D!, 0); vd("H", r.B!, 0, r.B!, r.D! / 2 * 1.15);
+      break;
+    case "bumperd": {
+      // A straight rim, then a cap of a ball.
+      const a = r.D! / 2, h0 = DOME_BASE * r.B!, h = r.B! - h0, R = (a * a + h * h) / (2 * h), n = 16, w = Math.asin(Math.min(1, a / R)) * (h > a ? -1 : 1) + (h > a ? Math.PI : 0);
+      s.push({ t: "rev", pts: [[0, 0], [a, 0], ...Array.from({ length: n + 1 }, (_, i) => { const q = w * (1 - i / n); return [R * Math.sin(q), r.B! - R + R * Math.cos(q)] as [number, number]; })] });
+      hd("D", r.D!, 0); vd("H", r.B!, 0, r.B!, a * 1.15);
+      break;
+    }
+    case "handle": {
+      // Seen from the side: the rod's outline; `y` gives it the round rod's section area.
+      const D = r.D!, W = r.w!, H = r.ht!, R = 2 * D, z = H - D / 2 - R, q = D / 2;
+      const bend = (x: number, rr: number, a0: number, a1: number) => Array.from({ length: 9 }, (_, i) => { const a = a0 + ((a1 - a0) * i) / 8; return [x + rr * Math.cos(a), z + rr * Math.sin(a)] as [number, number]; });
+      s.push({ t: "plate", y: (Math.PI * D) / 4, pts: [[-q, 0], ...bend(R, R + q, Math.PI, Math.PI / 2), ...bend(W - R, R + q, Math.PI / 2, 0), [W + q, 0], [W - q, 0], ...bend(W - R, R - q, 0, Math.PI / 2), ...bend(R, R - q, Math.PI / 2, Math.PI), [q, 0]] });
+      for (const x of [0, W]) s.push({ t: "plate", y: (Math.PI * d) / 4, neg: true, pts: [[x - d / 2, 0], [x + d / 2, 0], [x + d / 2, r.bd!], [x - d / 2, r.bd!]] });
+      dims.push({ sym: "W", val: W, axis: "h", a: 0, b: W, at: 0 });
+      vd("H", H, 0, H, W + D); dims.push({ sym: "D", val: D, axis: "h", a: W / 2 - D / 2, b: W / 2 + D / 2, at: H });
+      break;
+    }
+    case "bracket": {
+      const b = r.xa!, h = r.h!, hz = r.d1! / 2;
+      // the bend's inside and outside round one centre
+      const bend = (rr: number, a0: number, a1: number) => Array.from({ length: 7 }, (_, i) => { const a = a0 + ((a1 - a0) * i) / 6; return [2 * h - b + rr * Math.cos(a), 2 * h + rr * Math.sin(a)] as [number, number]; });
+      s.push({ t: "plate", y: r.w!, pts: [...bend(2 * h, Math.PI, 1.5 * Math.PI), [r.la! - b, 0], [r.la! - b, h], ...bend(h, 1.5 * Math.PI, Math.PI), [h - b, r.lb!], [-b, r.lb!]] }, { t: "rev", pts: rect(0, d / 2, 0, h), neg: true },
+        { t: "plate", y: (Math.PI * r.d1!) / 4, neg: true, pts: [[-b, r.xb! - hz], [h - b, r.xb! - hz], [h - b, r.xb! + hz], [-b, r.xb! + hz]] });
+      dims.push({ sym: "A", val: r.la!, axis: "h", a: -b, b: r.la! - b, at: 0 });
+      vd("B", r.lb!, 0, r.lb!, r.la! - b);
+      break;
+    }
     case "insert": {
       const B = r.B!, ro = r.dk! / 2, ri = r.d2! / 2;
       s.push(ring(ri, d / 2, -B, 0), ...INSERT_BANDS.map(([a, b]) => ring(ro, ri, -b * B, -a * B)));
@@ -274,7 +329,7 @@ export function shapeSvg(sh: ToolShape, o: { w: number; h: number; dims?: boolea
         solid.push(q, [[0, s.z0], [0, s.z1]]);
         if (s.ri) hidden.push([[-s.ri, s.z0], [-s.ri, s.z1]], [[s.ri, s.z0], [s.ri, s.z1]]);
       }
-    } else if (s.t === "plate") solid.push(s.pts);
+    } else if (s.t === "plate") (s.neg ? hidden : solid).push(s.pts);
     else (s.neg ? hidden : solid).push([[-s.x / 2, s.z0], [s.x / 2, s.z0], [s.x / 2, s.z1], [-s.x / 2, s.z1]]);
   }
   const all = [...solid, ...hidden].flat();
