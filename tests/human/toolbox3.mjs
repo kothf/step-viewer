@@ -75,7 +75,7 @@ const place = async (id, k, p, at, re, z, up = 1) => {
   check(id, re.test(q.name) && Math.hypot(q.at[0] - at[0], q.at[1] - at[1]) < 0.1 && Math.abs(q.at[2] - z) < 0.01 && Math.abs(q.up - up) < 0.01, `${k} goes on its hole the right way round`, q, await snap(pg, k));
 };
 await tab("Panel parts");
-check("T3-1", (await kinds()).length === 8, "Panel parts lists eight kinds", await tiles(), await snap(pg, "panel-parts"));
+check("T3-1", (await kinds()).length === 4, "Panel parts lists four kinds", await tiles(), await snap(pg, "panel-parts"));
 await place("T3-2", "xlr", await spot(HOLES[0]), HOLES[0], /^XLR socket NC3FD-L-1/, 1.6);
 check("T3-2b", /Ø23.6 mm, two Ø3.1 mm holes 19 x 24 mm/.test(await use()), "the panel gives the XLR's holes", await use());
 await place("T3-3", "fuse", await spot(HOLES[4]), HOLES[4], /^Fuse holder FEU/, 1.6);

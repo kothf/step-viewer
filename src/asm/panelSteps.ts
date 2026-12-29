@@ -23,7 +23,7 @@ export interface Step {
   at?: [E, E];
   /** Rounding of a circle's upper rim; bevel of a rectangle's upright edges. */
   round?: E; bevel?: E;
-  /** Cosmetic thread from the lower end of a circle. */
+  /** Cosmetic thread from the free end of a circle: the lower one below the panel, the upper one above it. */
   thread?: { size: string; p: number };
 }
 /** One size: `d` its nominal size, `D` its round panel hole, `x` the part's own named variables; its other names, where the

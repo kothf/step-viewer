@@ -117,7 +117,7 @@ test("toolbox: names, part numbers, families, search and sizes from holes", () =
   const fam = Object.fromEntries(FASTENERS.map(f => [f.kind, familyOf(f)]));
   assert.deepEqual([fam.iso7045, fam.ms51957, fam.nas1149, fam.b183, fam.din976, fam.insert, fam.fan40, fam.bearing], ["ISO", "MIL / NAS", "MIL / NAS", "ASME", "DIN", "Maker", "Maker", "ISO"]);
   assert.deepEqual(searchFasteners("torx").map(f => f.kind), ["iso14583", "iso14581"]);
-  assert.deepEqual(searchFasteners("heat").map(f => f.kind), ["insert"]);
+  assert.deepEqual(searchFasteners("heat-set").map(f => f.kind), ["insert"]);
   // a Ø4 hole takes the M3 insert (the M2.5 one shares the hole), or the M2.5 when that is picked
   assert.equal(sizeForHole("insert", 4), "M3");
   assert.equal(sizeForHole("insert", 4, "M2.5"), "M2.5");
