@@ -5011,7 +5011,6 @@ export const RU: Record<string, string> = {
   "Standards": "Стандарты",
   "Makers' own": "Без стандарта",
   "{m}, about {g} g": "{m}, около {g} г",
-  "Cables": "Кабели",
   "Hardware": "Фурнитура",
   "Pan head screw, Phillips (JIS B 1111)": "Винт с полукруглой головкой, Phillips (JIS B 1111)",
   "Cable gland, metric (EN 62444)": "Кабельный ввод, метрический (EN 62444)",
