@@ -7,12 +7,9 @@ import { activate } from "../../src/model/configs";
 import { refreshExprs } from "../../src/model/params";
 import { TOOLBOX_GROUPS, FASTENERS, familyOf, fastenerInfo, fastenerPart, fastenerSizes, sizeForHole, type FastenerKind } from "../../src/asm/fasteners";
 import { PANEL_TABLES, type PanelKind } from "../../src/asm/panelParts";
-import { isSocketKind } from "../../src/asm/sockets";
-import { isConnectorKind } from "../../src/asm/connectors";
-import { isTubeKind } from "../../src/asm/tubes";
 import { fastenerShape, shapeSvg } from "../../src/asm/toolboxShape";
 
-const KINDS = (Object.keys(PANEL_TABLES) as PanelKind[]).filter(k => !isTubeKind(k) && !isSocketKind(k) && !isConnectorKind(k));
+const KINDS = ["inlet", "fuse", "xlr", "jack63", "phono", "pot", "toggle", "toggle2"] as PanelKind[];
 const near = (a: number, b: number, tol: number, what: string) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b}`);
 let mod: Modeller | null = null;
 async function build(pd: ReturnType<typeof fastenerPart>) {
