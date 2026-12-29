@@ -11,11 +11,14 @@ import { refreshExprs } from "../model/params";
 import type { ExtrudeFeature, Feature, GlobalVar, Num, PartDoc, SketchFeature, SkDim, SkEnt, SkRel } from "../model/types";
 import { BLOWER_SIZES, FANS, FAN_SIZES, blowerFrame, fanById, fanFrame } from "../flow/fans";
 import { findMaterial, toRef } from "../tools/materials";
+import { ROD_LENGTHS, ST_LENGTHS, T1587, T315, T562, T7045, T7046, T7049, T7050, T976, T14581, T14583, TINSERT, TMS21042, TMS24693, TMS51957, TNAS1149, TNAS1351, milNumber } from "./toolboxTables";
 
 export type FastenerKind = "iso4762" | "iso4017" | "iso4014" | "iso7380" | "iso10642" | "iso4026"
   | "iso4032" | "iso4035" | "iso7040" | "iso4161" | "iso7089" | "iso7092" | "iso7093"
   | "iso2338" | "iso8752" | "din6885" | "bearing" | "bearingf" | "thrust" | "linear" | "needle" | "standoff" | "standoffm" | "spacer" | "din127" | "din471" | "din472"
   | "b183" | "b1821" | "b1822" | "b1822m" | "b1822w"
+  | "iso7045" | "iso7046" | "iso14583" | "iso14581" | "iso7049" | "iso7050" | "din976" | "din1587" | "din315" | "din562" | "insert"
+  | "ms51957" | "ms24693" | "nas1351" | "ms21042" | "nas1149"
   /** Axial fans by frame side (mm): `fan40`, `fan120`, … (rows = models, see flow/fans.ts). */
   | `fan${number}`
   /** Radial blowers by body side (mm): `blower51`. */
@@ -26,7 +29,7 @@ export type FastenerKind = "iso4762" | "iso4017" | "iso4014" | "iso7380" | "iso1
  * across flats), t socket depth, m nut height, d1/d2/h washer (d1 also a spring pin's bore), dc/c collar or
  * flange Ø and height, b/hk key width and height, D/B bearing outside Ø and width, lmin/lmax length range.
  */
-interface Row {
+export interface Row {
   d: number; dk?: number; k?: number; s?: number; t?: number; m?: number; d1?: number; d2?: number; h?: number; dc?: number; c?: number; hk?: number; b?: number; D?: number; B?: number; lmin?: number; lmax?: number;
   /** Detail values `detailRow` works out per size and length: tip/edge chamfer, head chamfer, thread length and Ø, bearing shield radii and depth. */
   ch?: number; hc?: number; tl?: number; td?: number; si?: number; so?: number; sd?: number;
@@ -38,10 +41,20 @@ interface Row {
   ft?: number; fp?: number; fh?: number;
   /** Radial blowers (d = body side, D = inlet Ø, ft = thickness): outlet width and height, wall. */
   bw?: number; bh?: number; bt?: number;
+  /** Cross recess: Ø m and wing width (`detail`: drawn). Torx: across the points and across the hollows. */
+  cm?: number; cb?: number; tx?: number; tb?: number;
+  /** Countersunk heads: the rim above the cone. Pan heads: rounding of the head's top edge. */
+  ct?: number; hr?: number;
+  /** Tapping screws: thread core Ø and point length. */
+  core?: number; y?: number;
+  /** Cap and wing nuts: total height; wing nuts: span, wing thickness and corner radius. */
+  ht?: number; we?: number; wg?: number; wr?: number;
+  /** Heat-set inserts: least wall round the hole (not drawn). */
+  wall?: number;
 }
 
 /** ISO 261 coarse pitches by nominal Ø (the thread drawn on screws and nuts). */
-export const COARSE_PITCH: Record<number, number> = { 1.6: 0.35, 2: 0.4, 2.5: 0.45, 3: 0.5, 4: 0.7, 5: 0.8, 6: 1, 8: 1.25, 10: 1.5, 12: 1.75, 14: 2, 16: 2, 20: 2.5, 24: 3, 30: 3.5, 36: 4, 42: 4.5, 48: 5, 56: 5.5, 64: 6 };
+export const COARSE_PITCH: Record<number, number> = { 1.6: 0.35, 2: 0.4, 2.5: 0.45, 3: 0.5, 3.5: 0.6, 4: 0.7, 5: 0.8, 6: 1, 8: 1.25, 10: 1.5, 12: 1.75, 14: 2, 16: 2, 20: 2.5, 24: 3, 30: 3.5, 36: 4, 42: 4.5, 48: 5, 56: 5.5, 64: 6 };
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
 const T4762: Record<string, Row> = {
@@ -220,7 +233,7 @@ const TB1822W = inchRows([["#6-32", 0.138, 0.156, 0.375, 0.049], ["#8-32", 0.164
   ["1/4-20", 0.25, 0.281, 0.625, 0.065], ["5/16-18", 0.3125, 0.344, 0.688, 0.065], ["3/8-16", 0.375, 0.406, 0.812, 0.065], ["7/16-14", 0.4375, 0.469, 0.922, 0.065],
   ["1/2-13", 0.5, 0.531, 1.062, 0.095], ["5/8-11", 0.625, 0.656, 1.312, 0.095], ["3/4-10", 0.75, 0.812, 1.469, 0.134], ["1-8", 1, 1.062, 2, 0.134]], ["d1", "d2", "h"]);
 
-export type ToolboxGroup = "Screws" | "Nuts" | "Washers" | "Spacers" | "Pins" | "Keys" | "Retaining rings" | "Bearings" | "Fans";
+export type ToolboxGroup = "Screws" | "Nuts" | "Inserts" | "Washers" | "Spacers" | "Pins" | "Keys" | "Retaining rings" | "Bearings" | "Fans";
 /** How a part sits on a hole: on its z = 0 face facing -Z ("under" the head, a nut or washer), or flush with its top (+Z on z = 0). */
 export type SeatKind = "under" | "flush";
 export interface FastenerInfo {
@@ -230,10 +243,14 @@ export interface FastenerInfo {
   table: Record<string, Row>;
   /** Preferred length range as multiples of d (default 1.5 d to 10 d), unless the row has lmin/lmax. */
   len?: [number, number];
-  /** Fixed preferred lengths (standoffs and spacers), instead of `len`. */
+  /** Fixed preferred lengths (standoffs, spacers, tapping screws, rod), instead of `len`; a row's lmin/lmax narrows them. */
   lengths?: number[];
-  /** How the size follows a clicked hole: "clear" = largest d that fits, "d" = d matches, "D" = outside Ø (else bore) matches, absent = never. */
-  fit?: "clear" | "d" | "D";
+  /** The length a part starts with (default about 3 d). */
+  usual?: number;
+  /** How the size follows a clicked hole: "clear" = largest d that fits, "d" = d matches, "D" = outside Ø (else bore) matches, "hole" = the insert's hole Ø matches, absent = never. */
+  fit?: "clear" | "d" | "D" | "hole";
+  /** Not a screw of a bolted joint (set screws, tapping screws, threaded rod). */
+  loose?: boolean;
   /** Built like this metric standard (the inch ones). */
   like?: FastenerKind;
   /** Inch sizes: lengths in inches, names "1/4-20 x 1-1/2". */
@@ -247,19 +264,35 @@ export const FASTENERS: FastenerInfo[] = [
   { kind: "iso4014", label: "Hex head bolt (ISO 4014)", name: "ISO 4014", group: "Screws", seat: "under", screw: true, table: T4017, len: [5, 10], fit: "clear" },
   { kind: "iso7380", label: "Button head screw (ISO 7380)", name: "ISO 7380", group: "Screws", seat: "under", screw: true, table: T7380, len: [1.5, 6], fit: "clear" },
   { kind: "iso10642", label: "Countersunk socket screw (ISO 10642)", name: "ISO 10642", group: "Screws", seat: "flush", screw: true, table: T10642, fit: "clear" },
-  { kind: "iso4026", label: "Set screw, flat point (ISO 4026)", name: "ISO 4026", group: "Screws", seat: "flush", screw: true, table: T4026, len: [1, 5], fit: "clear" },
+  { kind: "iso4026", label: "Set screw, flat point (ISO 4026)", name: "ISO 4026", group: "Screws", seat: "flush", screw: true, table: T4026, len: [1, 5], fit: "clear", loose: true },
+  { kind: "iso7045", label: "Pan head screw, Phillips (ISO 7045)", name: "ISO 7045", group: "Screws", seat: "under", screw: true, table: T7045, fit: "clear" },
+  { kind: "iso7046", label: "Countersunk screw, Phillips (ISO 7046)", name: "ISO 7046", group: "Screws", seat: "flush", screw: true, table: T7046, len: [2, 10], fit: "clear" },
+  { kind: "iso14583", label: "Pan head screw, Torx (ISO 14583)", name: "ISO 14583", group: "Screws", seat: "under", screw: true, table: T14583, fit: "clear", like: "iso7045" },
+  { kind: "iso14581", label: "Countersunk screw, Torx (ISO 14581)", name: "ISO 14581", group: "Screws", seat: "flush", screw: true, table: T14581, len: [2, 10], fit: "clear", like: "iso7046" },
+  { kind: "iso7049", label: "Self-tapping screw, pan head (ISO 7049)", name: "ISO 7049", group: "Screws", seat: "under", screw: true, table: T7049, lengths: ST_LENGTHS, fit: "clear", like: "iso7045", loose: true },
+  { kind: "iso7050", label: "Self-tapping screw, countersunk (ISO 7050)", name: "ISO 7050", group: "Screws", seat: "flush", screw: true, table: T7050, lengths: ST_LENGTHS, fit: "clear", like: "iso7046", loose: true },
+  { kind: "din976", label: "Threaded rod (DIN 976)", name: "DIN 976", group: "Screws", seat: "flush", screw: true, table: T976, lengths: ROD_LENGTHS, usual: 100, fit: "clear", loose: true },
   { kind: "b183", label: "Socket head cap screw, inch (ASME B18.3)", name: "ASME B18.3", group: "Screws", seat: "under", screw: true, table: TB183, fit: "clear", like: "iso4762", inch: true },
   { kind: "b1821", label: "Hex cap screw, inch (ASME B18.2.1)", name: "ASME B18.2.1", group: "Screws", seat: "under", screw: true, table: TB1821, len: [2, 12], fit: "clear", like: "iso4014", inch: true },
+  { kind: "nas1351", label: "Socket head cap screw, fine thread (NAS1351)", name: "NAS1351", group: "Screws", seat: "under", screw: true, table: TNAS1351, fit: "clear", like: "iso4762", inch: true },
+  { kind: "ms51957", label: "Pan head screw, Phillips, inch (MS51957)", name: "MS51957", group: "Screws", seat: "under", screw: true, table: TMS51957, fit: "clear", like: "iso7045", inch: true },
+  { kind: "ms24693", label: "Countersunk screw 100°, Phillips, inch (MS24693)", name: "MS24693", group: "Screws", seat: "flush", screw: true, table: TMS24693, len: [2, 10], fit: "clear", like: "iso7046", inch: true },
   { kind: "iso4032", label: "Hex nut (ISO 4032)", name: "ISO 4032", group: "Nuts", seat: "under", screw: false, table: T4032, fit: "clear" },
   { kind: "iso4035", label: "Thin hex nut (ISO 4035)", name: "ISO 4035", group: "Nuts", seat: "under", screw: false, table: T4035, fit: "clear" },
   { kind: "iso7040", label: "Nylon insert lock nut (ISO 7040)", name: "ISO 7040", group: "Nuts", seat: "under", screw: false, table: T7040, fit: "clear" },
   { kind: "b1822", label: "Hex nut, inch (ASME B18.2.2)", name: "ASME B18.2.2", group: "Nuts", seat: "under", screw: false, table: TB1822, fit: "clear", like: "iso4032", inch: true },
   { kind: "b1822m", label: "Machine screw nut, inch (ASME B18.6.3)", name: "ASME B18.6.3", group: "Nuts", seat: "under", screw: false, table: TB1822M, fit: "clear", like: "iso4032", inch: true },
   { kind: "iso4161", label: "Flange nut (ISO 4161)", name: "ISO 4161", group: "Nuts", seat: "under", screw: false, table: T4161, fit: "clear" },
+  { kind: "din1587", label: "Domed cap nut (DIN 1587)", name: "DIN 1587", group: "Nuts", seat: "under", screw: false, table: T1587, fit: "clear" },
+  { kind: "din315", label: "Wing nut (DIN 315)", name: "DIN 315", group: "Nuts", seat: "under", screw: false, table: T315, fit: "clear" },
+  { kind: "din562", label: "Thin square nut (DIN 562)", name: "DIN 562", group: "Nuts", seat: "under", screw: false, table: T562, fit: "clear" },
+  { kind: "ms21042", label: "Self-locking nut, reduced, inch (MS21042)", name: "MS21042", group: "Nuts", seat: "under", screw: false, table: TMS21042, fit: "clear", like: "iso4161", inch: true },
+  { kind: "insert", label: "Heat-set insert", name: "Heat-set insert", group: "Inserts", seat: "flush", screw: false, table: TINSERT, fit: "hole" },
   { kind: "iso7089", label: "Plain washer (ISO 7089)", name: "ISO 7089", group: "Washers", seat: "under", screw: false, table: T7089, fit: "clear" },
   { kind: "iso7092", label: "Small washer (ISO 7092)", name: "ISO 7092", group: "Washers", seat: "under", screw: false, table: T7092, fit: "clear" },
   { kind: "iso7093", label: "Large washer (ISO 7093)", name: "ISO 7093", group: "Washers", seat: "under", screw: false, table: T7093, fit: "clear" },
   { kind: "b1822w", label: "Plain washer, inch (ASME B18.22.1 A)", name: "ASME B18.22.1", group: "Washers", seat: "under", screw: false, table: TB1822W, fit: "clear", like: "iso7089", inch: true },
+  { kind: "nas1149", label: "Flat washer, inch (NAS1149)", name: "NAS1149", group: "Washers", seat: "under", screw: false, table: TNAS1149, fit: "clear", like: "iso7089", inch: true },
   { kind: "din127", label: "Spring lock washer (DIN 127 B)", name: "DIN 127 B", group: "Washers", seat: "under", screw: false, table: T127, fit: "clear" },
   { kind: "standoff", label: "Hex standoff, female-female", name: "Standoff F-F", group: "Spacers", seat: "under", screw: true, table: TSTANDOFF, lengths: [5, 6, 8, 10, 12, 15, 20, 25, 30, 35, 40, 45, 50, 60], fit: "clear" },
   { kind: "standoffm", label: "Hex standoff, male-female", name: "Standoff M-F", group: "Spacers", seat: "under", screw: true, table: TSTANDOFF, lengths: [5, 6, 8, 10, 12, 15, 20, 25, 30, 35, 40, 45, 50, 60], fit: "clear" },
@@ -306,12 +339,30 @@ export function fastenerOfId(id: string | undefined): { kind: FastenerKind; size
   const size = info.screw ? m[2].replace(/x[\d.]+$/, "") : m[2], row = info.table[size];
   if (!row) return null;
   const tpi = /-(\d+)$/.exec(size), d = row.d;
-  const pitch = info.inch && tpi ? 25.4 / Number(tpi[1]) : COARSE_PITCH[d] ?? 0.15 * d;
-  const role = info.group === "Screws" ? (info.kind === "iso4026" ? null : "screw") : info.group === "Nuts" ? "nut" : info.group === "Washers" ? "washer" : null;
+  const pitch = info.inch && tpi ? 25.4 / Number(tpi[1]) : row.p ?? COARSE_PITCH[d] ?? 0.15 * d;
+  const role = info.group === "Screws" ? (info.loose ? null : "screw") : info.group === "Nuts" ? "nut" : info.group === "Washers" ? "washer" : null;
   return { kind: info.kind, size, role, d, pitch };
 }
 
-export const TOOLBOX_GROUPS: ToolboxGroup[] = ["Screws", "Nuts", "Washers", "Spacers", "Pins", "Keys", "Retaining rings", "Bearings", "Fans"];
+/** The families of standards the library can be sorted by; "Maker" = parts no standard covers. */
+export type StandardFamily = "ISO" | "MIL / NAS" | "ASME" | "DIN" | "Maker";
+export const STANDARD_FAMILIES: StandardFamily[] = ["ISO", "MIL / NAS", "ASME", "DIN", "Maker"];
+export function familyOf(f: FastenerInfo): StandardFamily {
+  const s = /\b(ISO|DIN|ASME)\b/.exec(f.label)?.[1];
+  return s ? (s as StandardFamily) : /^(MS|NAS)\d/.test(f.name) ? "MIL / NAS" : "Maker";
+}
+
+/**
+ * The size of screw `kind` for the threaded bore of a toolbox part (nut, insert, standoff) of thread Ø `d`:
+ * the same thread, where a plain hole of that diameter would take a smaller screw. Null for anything but a screw.
+ */
+export function sizeForThread(kind: FastenerKind, d: number): string | null {
+  const info = fastenerInfo(kind);
+  if (info.group !== "Screws" || (info.loose && kind !== "din976" && kind !== "iso4026")) return null;
+  return Object.entries(info.table).find(([, r]) => Math.abs(r.d - d) < 1e-3)?.[0] ?? null;
+}
+
+export const TOOLBOX_GROUPS: ToolboxGroup[] = ["Screws", "Nuts", "Inserts", "Washers", "Spacers", "Pins", "Keys", "Retaining rings", "Bearings", "Fans"];
 
 const LENGTHS = [3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 180, 200, 220, 240, 260, 280, 300];
 /** Inch screw lengths, in inches. */
@@ -337,7 +388,7 @@ export const lengthLabel = (kind: FastenerKind, L: number) => `${lengthText(kind
 export function fastenerLengths(kind: FastenerKind, size: string): number[] {
   const info = fastenerInfo(kind), row = info.table[size];
   if (!info.screw) return [];
-  if (info.lengths) return info.lengths;
+  if (info.lengths) return info.lengths.filter(l => l >= (row?.lmin ?? 0) && l <= (row?.lmax ?? Infinity));
   if (row?.lmin !== undefined) return KEY_LENGTHS.filter(l => l >= row.lmin! && l <= row.lmax!);
   const d = row?.d ?? 6, [a, b] = info.len ?? [1.5, 10];
   const lo = Math.max(3, a * d), hi = b * d;
@@ -345,8 +396,8 @@ export function fastenerLengths(kind: FastenerKind, size: string): number[] {
   return LENGTHS.filter(l => l >= lo - 1e-9 && l <= hi + 1e-9);
 }
 export function defaultLength(kind: FastenerKind, size: string): number {
-  const ls = fastenerLengths(kind, size), d = fastenerInfo(kind).table[size]?.d ?? 6;
-  return ls.reduce((b, l) => (Math.abs(l - 3 * d) < Math.abs(b - 3 * d) ? l : b), ls[0] ?? 3 * d);
+  const ls = fastenerLengths(kind, size), info = fastenerInfo(kind), want = info.usual ?? 3 * (info.table[size]?.d ?? 6);
+  return ls.reduce((b, l) => (Math.abs(l - want) < Math.abs(b - want) ? l : b), ls[0] ?? want);
 }
 
 /** The preferred length of `kind` in `size` nearest `want` (none for parts without a length). */
@@ -416,6 +467,8 @@ export function sizeForHole(kind: FastenerKind, dia: number, current?: string): 
     return best?.[0] ?? null;
   };
   if (info.fit === "d") return near(r => r.d, 0.05);
+  // Two inserts can take one hole (M2.5 and M3): the larger thread, unless the other is the one picked.
+  if (info.fit === "hole") { rows.reverse(); return near(r => r.D, 0.03); }
   if (info.fit === "D") return near(r => r.D, 0.02) ?? near(r => r.d, 0.02);
   return null;
 }
@@ -441,15 +494,25 @@ function threadRun(kind: FastenerKind, d: number, L: number): number | undefined
 export function detailRow(std: FastenerKind, row: Row, L: number): Row {
   const kind = shapeKind(std), r: Row = { ...row }, info = fastenerInfo(kind), P = row.p ?? COARSE_PITCH[row.d] ?? 0.15 * row.d;
   if (info.group === "Screws") {
-    const shank = kind === "iso10642" ? L - row.k! : L;
+    const shank = L - (kind === "iso10642" || kind === "iso7046" ? row.k! : 0) - (row.y ?? 0);
+    if (kind === "iso7045") r.hr = r2(0.4 * row.k!);
+    if (row.core) { r.tl = r2(shank); r.td = row.core; return r; }
     r.ch = r2(Math.max(0.2, 0.7 * P));
+    if (kind === "din976") { r.tl = r2(L - 2 * r.ch); r.td = r2(row.d - 1.2269 * P); return r; }
     r.tl = r2(Math.min(threadRun(std, row.d, L) ?? shank, shank) - r.ch);
     r.td = r2(row.d - 1.2269 * P);
     if (kind === "iso4762") r.hc = r2(0.06 * row.dk!);
   } else if (info.group === "Nuts") {
     const h = kind === "iso7040" ? row.m! + row.c! : row.m!;
-    r.ch = r2(0.1 * row.d);
-    r.tl = r2(h - 2 * r.ch);
+    // (thin-walled lock nuts have less room for the countersink)
+    r.ch = r2(Math.min(0.1 * row.d, row.s ? 0.3 * (row.s - row.d) : Infinity));
+    // A cap nut's blind thread starts from its one countersink.
+    r.tl = r2(kind === "din1587" ? row.bd! - r.ch : h - 2 * r.ch);
+    r.td = row.d;
+    if (kind === "din315") r.wr = r2(0.42 * Math.min((row.we! - row.dc!) / 2, row.ht! - row.m!));
+  } else if (kind === "insert") {
+    r.ch = r2(Math.max(0.1, 0.08 * row.d));
+    r.tl = r2(row.B! - 2 * r.ch);
     r.td = row.d;
   } else if (kind === "standoff" || kind === "standoffm") {
     const P0 = P;
@@ -480,6 +543,7 @@ export function detailRow(std: FastenerKind, row: Row, L: number): Row {
 
 const VAR_NAMES: Record<keyof Row | "L", string> = {
   ch: "Chamfer", hc: "HeadChamfer", tl: "ThreadL", td: "ThreadDia", si: "ShieldIn", so: "ShieldOut", sd: "ShieldDepth",
+  cm: "RecessDia", cb: "RecessW", tx: "TorxA", tb: "TorxB", ct: "HeadRim", hr: "HeadRound", core: "CoreDia", y: "PointL", ht: "TotalH", we: "WingSpan", wg: "WingT", wr: "WingR", wall: "Wall",
   ls: "StudL", bd: "ThreadDepth", g: "Gap", p: "Pitch", ft: "FrameT", fp: "HolePitch", fh: "MountHole", bw: "OutletW", bh: "OutletH", bt: "Wall",
   d: "Dia", dk: "HeadDia", k: "HeadH", s: "Key", t: "KeyDepth", m: "NutH", d1: "HoleDia", d2: "OuterDia", h: "WasherH", L: "Length",
   dc: "CollarDia", c: "CollarH", b: "KeyW", hk: "KeyH", D: "OutsideDia", B: "Width", lmin: "MinLength", lmax: "MaxLength",
@@ -525,6 +589,26 @@ function rectangle(sk: SketchFeature, vx: string, x: number, vy: string, y: numb
     { id: "dy", name: `D2@${sk.name}`, t: "vdistance", e: ["r1", "r2"], val: { v: y, expr: vy } });
 }
 const num = (v: number, expr: string) => ({ v, expr });
+
+/**
+ * The six points of a Torx socket: circles of Ø 0.26 A round the corners of a hexagon, out to Ø A. With the
+ * round of Ø B between them they make the socket's outline (its real flanks are blended between the two).
+ */
+function torxPoints(sk: SketchFeature, v: string, a: number) {
+  hexagon(sk, v, (0.74 * a * Math.sqrt(3)) / 2);
+  for (const e of sk.ents) if (e.t === "line") e.cons = true;
+  for (let i = 0; i < 6; i++) {
+    sk.ents.push({ id: `tc${i}`, t: "circle", c: `p${i}`, r: 0.13 * a });
+    if (i) sk.rels.push({ id: `te${i}`, t: "equal", e: ["tc0", `tc${i}`] });
+  }
+  const dim = sk.dims.find(d => d.id === "dh")!;
+  dim.val = num(0.74 * a, `${v} * 0.74`);
+  sk.dims.push({ id: "dt", name: `D2@${sk.name}`, t: "diameter", e: ["tc0"], val: num(0.26 * a, `${v} * 0.26`) });
+}
+/** Drawn cross recess: wings 0.28 m wide, 0.35 m deep (the real one tapers to a point, about twice as deep). */
+export const crossRecess = (cm: number) => ({ w: 0.28 * cm, t: 0.35 * cm });
+/** An insert's two knurled bands as shares of its length: from the top, and lower down. */
+export const INSERT_BANDS: [number, number][] = [[0, 0.35], [0.5, 0.8]];
 
 /** A blower's outlet seen from above: from the body's middle out past its +X side (`side` / 2 + 1), `w` wide, centred on Y. */
 function outletRect(sk: SketchFeature, side: number, w: number) {
@@ -584,17 +668,42 @@ type Key = keyof Row | "L";
 function detailFeatures(std: FastenerKind, row: Row, feats: Feature[], v: (k: Key) => string, val: (k: Key) => number): Key[] {
   const kind = shapeKind(std), info = fastenerInfo(kind), P = row.p ?? COARSE_PITCH[row.d] ?? 0.15 * row.d;
   // The thread's size as the Hole command writes it: "M6", "1/4-20 UNC".
-  const own = fastenerInfo(std), tsize = own.inch ? `${Object.keys(own.table).find(k => Math.abs(own.table[k].d - row.d) < 1e-6)} UNC` : `M${row.d}`;
+  const own = fastenerInfo(std), oname = Object.keys(own.table).find(k => Math.abs(own.table[k].d - row.d) < 1e-6) ?? "";
+  const tsize = row.core ? `ST${row.d}` : own.inch ? `${oname} ${/^(#10-32|1\/4-28|5\/16-24|3\/8-24)$/.test(oname) ? "UNF" : "UNC"}` : `M${row.d}`;
   const chamfer = (id: string, name: string, edges: [string, string][], k: Key): Feature =>
     ({ id, type: "chamfer", name, distance: num(val(k), v(k)), edges: edges.map(faces => ({ faces })) });
   const thread = (faces: [string, string], internal: boolean): Feature =>
     ({ id: "t1", type: "thread", name: "Cosmetic Thread1", edge: { faces }, size: tsize, diameter: num(val("td"), v("td")), length: num(val("tl"), v("tl")), pitch: P, ...(internal ? { internal: true } : {}) });
   if (info.group === "Screws") {
-    const sh = kind === "iso10642" ? "e2" : "e1";
+    if (kind === "din976") {
+      feats.push(chamfer("c1", "Chamfer1", [["e1:side:c", "e1:start"], ["e1:side:c", "e1:end"]], "ch"), thread(["e1:side:c", "c1:chamfer:0"], false));
+      return ["ch", "tl", "td"];
+    }
+    const sh = kind === "iso10642" || kind === "iso7046" ? "e2" : "e1", rim: (keyof Row)[] = [];
+    if (kind === "iso7045") {
+      feats.push({ id: "r1", type: "fillet", name: "Fillet1", radius: num(val("hr"), v("hr")), edges: [{ faces: ["eh:side:c", "eh:end"] }] });
+      rim.push("hr");
+    }
+    // A tapping screw's thread runs from its point up to the head.
+    if (row.core) { feats.push(thread([`${sh}:side:c`, "ep:chamfer:0"], false)); return [...rim, "tl", "td"]; }
     feats.push(chamfer("c1", "Chamfer1", [[`${sh}:side:c`, `${sh}:end`]], "ch"));
     if (kind === "iso4762") feats.push(chamfer("c2", "Chamfer2", [["e2:side:c", "e2:end"]], "hc"));
     feats.push(thread([`${sh}:side:c`, "c1:chamfer:0"], false));
-    return kind === "iso4762" ? ["ch", "hc", "tl", "td"] : ["ch", "tl", "td"];
+    return kind === "iso4762" ? ["ch", "hc", "tl", "td"] : [...rim, "ch", "tl", "td"];
+  }
+  if (kind === "din1587") {
+    feats.push(chamfer("c1", "Chamfer1", [["e3:side:c", "e1:start"]], "ch"), thread(["e3:side:c", "c1:chamfer:0"], true));
+    return ["ch", "tl", "td"];
+  }
+  if (kind === "insert") {
+    feats.push(chamfer("c1", "Chamfer1", [["e4:side:c", "e1:start"], ["e4:side:c", "e1:end"]], "ch"), thread(["e4:side:c", "c1:chamfer:0"], true));
+    return ["ch", "tl", "td"];
+  }
+  if (kind === "din315") {
+    // Wing corners: outer ones top and bottom, inner ones at the gap over the boss.
+    feats.push({ id: "r1", type: "fillet", name: "Fillet1", radius: num(val("wr"), v("wr")), edges: [["e2:side:rl1", "e2:end"], ["e2:side:rl3", "e2:end"], ["e2:side:rl1", "e2:start"], ["e2:side:rl3", "e2:start"], ["e3:side:rl1", "e2:end"], ["e3:side:rl3", "e2:end"]].map(f => ({ faces: f as [string, string] })) });
+    feats.push(chamfer("c1", "Chamfer1", [["e4:side:c", "e1:start"], ["e4:side:c", "e1:end"]], "ch"), thread(["e4:side:c", "c1:chamfer:0"], true));
+    return ["wr", "ch", "tl", "td"];
   }
   if (info.group === "Nuts") {
     const bore = kind === "iso7040" || kind === "iso4161" ? "e3" : "e2", top = kind === "iso7040" || kind === "iso4161" ? "e2:end" : "e1:end";
@@ -657,6 +766,78 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
       feats.push(s3, cut("e3", "Socket", "s3", num(row.t!, v("t")), num(row.k!, v("k"))));
       used.push("s", "t");
     }
+  } else if (kind === "iso7045" || kind === "iso7046") {
+    // Pan head: shank below z = 0, head on it. Countersunk: the head's rim and cone down from z = 0, the shank through them.
+    // Tapping screws end in a point (its tip 0.1 d wide). The recess or Torx socket is cut from the top of the head.
+    const flat = kind === "iso7046", top = flat ? 0 : row.k!, topX = flat ? "0" : v("k");
+    const at = (z: number, x: string) => (flat && !z ? undefined : num(z, x));
+    const s1 = sketch("s1", "Sketch1"); circle(s1, v("d"), row.d);
+    const shank = ext(flat ? "e2" : "e1", "Shank", "s1", "L", { flip: true });
+    const s2 = sketch("s2", "Sketch2"); circle(s2, v("dk"), row.dk!);
+    if (flat) {
+      const cone = { flip: true, draft: { angle: num(((std === "ms24693" ? 50 : 45) * Math.PI) / 180, std === "ms24693" ? "50" : "45") } };
+      if (row.ct) {
+        feats.push(s2, ext("eh", "Head rim", "s2", "ct", { flip: true }),
+          ext("e1", "Head", "s2", "k", { ...cone, depth: num(row.k! - row.ct, `${v("k")} - ${v("ct")}`), start: "offset", startOffset: num(-row.ct, `-${v("ct")}`) }), s1, shank);
+        used.push("ct");
+      } else feats.push(s2, ext("e1", "Head", "s2", "k", cone), s1, shank);
+    } else feats.push(s1, shank, s2, ext("eh", "Head", "s2", "k"));
+    used.push("d", "L", "dk", "k");
+    if (row.y) {
+      // The cone as a chamfer of two distances: y along the shank, 0.45 d across its end.
+      const sh = flat ? "e2" : "e1";
+      feats.push({ id: "ep", type: "chamfer", name: "Point", mode: "two", distance: num(row.y, v("y")), distance2: num(0.45 * row.d, `${v("d")} * 0.45`), edges: [{ faces: [`${sh}:side:c`, `${sh}:end`] }] });
+      used.push("y");
+    }
+    if (row.tx) {
+      const s3 = sketch("s3", "Sketch3"); circle(s3, v("tb"), row.tb!);
+      const s4 = sketch("s4", "Sketch4"); torxPoints(s4, v("tx"), row.tx);
+      feats.push(s3, cut("e3", "Socket", "s3", num(row.t!, v("t")), at(top, topX)), s4, cut("e4", "Socket", "s4", num(row.t!, v("t")), at(top, topX)));
+      used.push("tx", "tb", "t");
+    } else {
+      const m = row.cm!, { w, t } = crossRecess(m), W = `${v("cm")} * 0.28`, T = num(t, `${v("cm")} * 0.35`);
+      const s3 = sketch("s3", "Sketch3"); rectangle(s3, v("cm"), m, W, w);
+      const s4 = sketch("s4", "Sketch4"); rectangle(s4, W, w, v("cm"), m);
+      feats.push(s3, cut("e3", "Recess", "s3", T, at(top, topX)), s4, cut("e4", "Recess", "s4", T, at(top, topX)));
+      used.push("cm");
+    }
+  } else if (kind === "din976") {
+    const s1 = sketch("s1", "Sketch1"); circle(s1, v("d"), row.d);
+    feats.push(s1, ext("e1", "Rod", "s1", "L", { flip: true }));
+    used.push("d", "L");
+  } else if (kind === "din1587") {
+    // Hexagon, then a round neck up to the dome (a half ball), the blind bore from below.
+    const neck = num(row.ht! - row.m! - row.dc! / 2, `${v("ht")} - ${v("m")} - ${v("dc")} / 2`);
+    const s1 = sketch("s1", "Sketch1"); hexagon(s1, v("s"), row.s!);
+    const s2 = sketch("s2", "Sketch2"); circle(s2, v("dc"), row.dc!);
+    const s3 = sketch("s3", "Sketch3"); circle(s3, v("d"), row.d);
+    feats.push(s1, ext("e1", "Nut", "s1", "m"), s2, { ...ext("e2", "Neck", "s2", "m", { start: "offset", startOffset: num(row.m!, v("m")) }), depth: neck },
+      { id: "dm", type: "dome", name: "Dome", faces: [{ name: "e2:end" }], distance: num(row.dc! / 2, `${v("dc")} / 2`) },
+      s3, { ...cut("e3", "Bore", "s3", num(row.bd!, v("bd"))), flip: true });
+    used.push("s", "m", "dc", "ht", "d", "bd");
+  } else if (kind === "din315") {
+    // Boss, one plate for both wings, the gap over the boss, the bore.
+    const low = 0.15, H = num((1 - low) * row.ht!, `${v("ht")} * ${1 - low}`), gap = num(row.ht! - row.m!, `${v("ht")} - ${v("m")}`), T = num(row.ht!, v("ht"));
+    const s1 = sketch("s1", "Sketch1"); circle(s1, v("dc"), row.dc!);
+    const s2 = sketch("s2", "Sketch2"); rectangle(s2, v("we"), row.we!, v("wg"), row.wg!);
+    const s3 = sketch("s3", "Sketch3"); rectangle(s3, v("dc"), row.dc!, `${v("wg")} + 2`, row.wg! + 2);
+    const s4 = sketch("s4", "Sketch4"); circle(s4, v("d"), row.d);
+    feats.push(s1, ext("e1", "Boss", "s1", "m"), s2, ext("e2", "Wings", "s2", "ht", { depth: H, start: "offset", startOffset: num(low * row.ht!, `${v("ht")} * ${low}`) }),
+      s3, cut("e3", "Gap", "s3", gap, T), s4, cut("e4", "Bore", "s4", num(row.m!, v("m")), num(row.m!, v("m"))));
+    used.push("dc", "m", "we", "wg", "ht", "d");
+  } else if (kind === "din562") {
+    const s1 = sketch("s1", "Sketch1"); rectangle(s1, v("s"), row.s!, v("s"), row.s!);
+    const s2 = sketch("s2", "Sketch2"); circle(s2, v("d"), row.d);
+    feats.push(s1, ext("e1", "Nut", "s1", "m"), s2, cut("e2", "Bore", "s2", num(row.m!, v("m")), num(row.m!, v("m"))));
+    used.push("s", "m", "d");
+  } else if (kind === "insert") {
+    // Body down from z = 0 (flush with the print), two knurled bands on it, the threaded bore through.
+    const s1 = sketch("s1", "Sketch1"); circle(s1, v("d2"), row.d2!);
+    const s2 = sketch("s2", "Sketch2"); circle(s2, v("dk"), row.dk!);
+    const s3 = sketch("s3", "Sketch3"); circle(s3, v("d"), row.d);
+    const band = (id: string, [a, b]: [number, number]) => ext(id, "Knurl", "s2", "B", { flip: true, depth: num((b - a) * row.B!, `${v("B")} * ${+(b - a).toFixed(3)}`), ...(a ? { start: "offset" as const, startOffset: num(-a * row.B!, `-${v("B")} * ${a}`) } : {}) });
+    feats.push(s1, ext("e1", "Body", "s1", "B", { flip: true }), s2, band("e2", INSERT_BANDS[0]), band("e3", INSERT_BANDS[1]), s3, cut("e4", "Bore", "s3", num(row.B!, v("B"))));
+    used.push("d2", "B", "dk", "d");
   } else if (kind === "iso10642") {
     // Head top on z = 0: a 90° cone down to the shank, the shank on below it, the socket cut into the head.
     const s1 = sketch("s1", "Sketch1"); circle(s1, v("dk"), row.dk!);
@@ -801,8 +982,8 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
   }
   if (detail) used.push(...detailFeatures(std, row, feats, v, val));
   pd.features = feats;
-  const plastic = info.group === "Fans" ? findMaterial("Nylon PA66-GF30") : undefined;
-  pd.material = plastic ? toRef(plastic) : { name: "Steel", density: 7.85, E: 210, nu: 0.3, k: 54, cp: 461, alpha: 12 };
+  const other = info.group === "Fans" ? findMaterial("Nylon PA66-GF30") : info.group === "Inserts" ? findMaterial("Brass CuZn39Pb3 (free cutting)") : undefined;
+  pd.material = other ? toRef(other) : { name: "Steel", density: 7.85, E: 210, nu: 0.3, k: 54, cp: 461, alpha: 12 };
   const vars = (r0: Row, len: number): GlobalVar[] => {
     const r = detail ? detailRow(std, r0, len) : r0;
     return used.map(k => ({ name: VAR_NAMES[k], expr: `${+(k === "L" ? len : r[k] ?? 0).toFixed(4)}`, kind: "length" }));
@@ -817,7 +998,7 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
   pd.config = Object.keys(info.table).at(-1);
   activate(pd, size);
   refreshExprs(pd);
-  pd.props = { ...pd.props, partNumber: fastenerName(std, size, L), description: info.label };
+  pd.props = { ...pd.props, partNumber: milNumber(std, size, L) ?? fastenerName(std, size, L), description: info.label };
   const fan = info.group === "Fans" ? fanById(size) : undefined;
   if (fan) pd.props = { ...pd.props, description: `${info.label}, ${fan.volt} V`, custom: { ...pd.props?.custom, ...fanProps(fan) } };
   return pd;

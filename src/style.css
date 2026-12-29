@@ -1994,6 +1994,10 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 #asm-pm .asm-hands { list-style: none; margin: 4px 0; padding: 0; }
 #asm-pm .asm-hands li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
 #asm-pm .asm-hands label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.tb-by { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; font-size: var(--fs-caption); }
+.tb-by > span { color: var(--muted); margin-right: 4px; }
+.tb-by button { min-height: 24px; padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }
+.tb-by button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
 .tb-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 4px; margin-bottom: 8px; }
 .tb-cat { display: flex; align-items: center; gap: 4px; padding: 3px 4px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); color: var(--text); font-size: var(--fs-caption); cursor: pointer; min-width: 0; }
 .tb-cat > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
@@ -2017,6 +2021,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .tb-dt { fill: var(--accent-text); font-size: var(--fs-small); font-family: var(--mono); }
 .tb-view { display: flex; justify-content: center; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel-2); margin: 2px 0 6px; color: var(--text); }
 .tb-view .tb-fill { fill: var(--panel); }
+.tb-view .tb-svg { max-width: 100%; height: auto; }
 .tb-sizes { display: flex; flex-wrap: wrap; gap: 3px; margin: 4px 0 6px; }
 .tb-size { min-width: 38px; padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--panel); color: var(--text); font: var(--fs-caption) var(--mono); cursor: pointer; }
 .tb-size.on { border-color: var(--accent-fill); background: var(--accent-fill); color: var(--white); }

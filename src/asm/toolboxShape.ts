@@ -1,15 +1,17 @@
 // Toolbox pictures (FR-ASM-028): a standard part as a few simple solids in its own axes (Z = the part's
 // axis, as `fastenerPart` builds it), used for the panel's side views with dimensions, the cards'
 // pictograms, the mass estimate and the see-through preview on a hole. Pure: no DOM, no three.js.
-import { fastenerInfo, shapeKind, type FastenerKind } from "./fasteners";
+import { INSERT_BANDS, crossRecess, fastenerInfo, shapeKind, type FastenerKind } from "./fasteners";
 
 /** A solid of revolution about Z: the closed profile in (r, z), r ≥ 0. */
 export interface RevSolid { t: "rev"; pts: [number, number][]; neg?: boolean }
 /** A hexagonal prism on Z, `s` across flats (flats square to X), from z0 to z1, with an optional bore radius `ri`. */
 export interface HexSolid { t: "hex"; s: number; z0: number; z1: number; ri?: number; neg?: boolean }
 /** A box centred on Z: `x` along X, `y` along Y, from z0 to z1. */
-export interface BoxSolid { t: "box"; x: number; y: number; z0: number; z1: number }
-export type ShapeSolid = RevSolid | HexSolid | BoxSolid;
+export interface BoxSolid { t: "box"; x: number; y: number; z0: number; z1: number; neg?: boolean }
+/** A plate of thickness `y` centred on the XZ plane, with its outline in (x, z). */
+export interface PlateSolid { t: "plate"; pts: [number, number][]; y: number }
+export type ShapeSolid = RevSolid | HexSolid | BoxSolid | PlateSolid;
 
 /** A dimension on the side view (X across, Z up): horizontal between x = a and b at z = at, or vertical between z = a and b at x = at. */
 export interface ShapeDim { sym: string; val: number; axis: "h" | "v"; a: number; b: number; at: number }
@@ -24,6 +26,16 @@ export interface ToolShape { solids: ShapeSolid[]; dims: ShapeDim[]; plan?: Ring
 
 const rect = (r0: number, r1: number, z0: number, z1: number): [number, number][] => [[r0, z0], [r1, z0], [r1, z1], [r0, z1]];
 const ring = (ro: number, ri: number, z0: number, z1: number): RevSolid => ({ t: "rev", pts: rect(ri, ro, z0, z1) });
+
+/** Area of a drawn Torx socket: the round of Ø b with six points of Ø 0.26 a on it, out to Ø a. */
+export function torxArea(a: number, b: number): number {
+  const R = b / 2, r = 0.13 * a, D = 0.37 * a;
+  // the part of each point's circle outside the round
+  const c = (R * R + D * D - r * r) / (2 * R * D), e = (r * r + D * D - R * R) / (2 * r * D);
+  const lens = R * R * Math.acos(c) + r * r * Math.acos(e) - 0.5 * Math.sqrt((-D + r + R) * (D + r - R) * (D - r + R) * (D + r + R));
+  return Math.PI * R * R + 6 * (Math.PI * r * r - lens);
+}
+const torxRadius = (a: number, b: number) => Math.sqrt(torxArea(a, b) / Math.PI);
 
 /** The part of `kind`, size row `size`, length `L` (screws, pins, keys) as simple solids plus its main dimensions. */
 export function fastenerShape(kind: FastenerKind, size: string, L = 0): ToolShape {
@@ -62,6 +74,51 @@ export function fastenerShape(kind: FastenerKind, size: string, L = 0): ToolShap
       if (kind === "iso4017" || kind === "iso4014") hd("s", r.s!, k); else hd("dk", r.dk!, k);
       vd("L", L, -L, 0, w + 0.15 * w);
       vd("k", k, 0, k, -w - 0.15 * w);
+      break;
+    }
+    case "iso7045": case "iso7046": {
+      // Pan or countersunk head with a cross recess or Torx socket; tapping screws end in a point.
+      const flat = kind === "iso7046", k = r.k!, R = r.dk! / 2, top = flat ? 0 : k, y = r.y ?? 0;
+      if (flat) s.push({ t: "rev", pts: [[0, 0], [R, 0], ...(r.ct ? [[R, -r.ct] as [number, number]] : []), [d / 2, -k], [0, -k]] }, { t: "rev", pts: rect(0, d / 2, y - L, -k) });
+      else s.push({ t: "rev", pts: rect(0, d / 2, y - L, 0) }, { t: "rev", pts: rect(0, R, 0, k) });
+      if (y) s.push({ t: "rev", pts: [[0, -L], [0.05 * d, -L], [d / 2, y - L], [0, y - L]] });
+      if (r.tx) s.push({ t: "rev", pts: rect(0, torxRadius(r.tx, r.tb!), top - r.t!, top), neg: true });
+      else {
+        const { w, t } = crossRecess(r.cm!);
+        s.push({ t: "box", x: r.cm!, y: w, z0: top - t, z1: top, neg: true }, { t: "box", x: w, y: r.cm! - w, z0: top - t, z1: top, neg: true });
+      }
+      hd("dk", r.dk!, top); hd("d", d, -L);
+      vd("L", L, -L, 0, R * 1.15);
+      if (!flat) vd("k", k, 0, k, -R * 1.15);
+      break;
+    }
+    case "din976":
+      s.push({ t: "rev", pts: rect(0, d / 2, -L, 0) });
+      hd("d", d, 0); vd("L", L, -L, 0, d * 0.6 + 0.02 * L);
+      break;
+    case "din1587": {
+      const R = r.dc! / 2, z = r.ht! - R, n = 12;
+      s.push({ t: "hex", s: r.s!, z0: 0, z1: r.m! }, { t: "rev", pts: [[0, r.m!], [R, r.m!], ...Array.from({ length: n + 1 }, (_, i) => { const a = (i * Math.PI) / 2 / n; return [R * Math.cos(a), z + R * Math.sin(a)] as [number, number]; })] },
+        { t: "rev", pts: rect(0, d / 2, 0, r.bd!), neg: true });
+      hd("s", r.s!, 0); vd("h", r.ht!, 0, r.ht!, r.s! / Math.sqrt(3) * 1.15);
+      break;
+    }
+    case "din315": {
+      const R = r.dc! / 2, E = r.we! / 2, H = r.ht!, lo = 0.15 * H, m = r.m!, g = r.wg!, wr = 0.42 * Math.min(E - R, H - m);
+      const corner = (x: number, z: number, a0: number): [number, number][] => Array.from({ length: 7 }, (_, i) => { const a = a0 + (i * Math.PI) / 12; return [x + wr * Math.cos(a), z + wr * Math.sin(a)]; });
+      const wing: [number, number][] = [[R * 0.98, lo], ...corner(E - wr, lo + wr, -Math.PI / 2), ...corner(E - wr, H - wr, 0), ...corner(R + wr, H - wr, Math.PI / 2)];
+      s.push(ring(R, d / 2, 0, m), { t: "plate", pts: wing, y: g }, { t: "plate", pts: wing.map(([x, z]) => [-x, z]), y: g });
+      hd("e", r.we!, H); vd("h", H, 0, H, E * 1.12); hd("d", d, 0);
+      break;
+    }
+    case "din562":
+      s.push({ t: "box", x: r.s!, y: r.s!, z0: 0, z1: r.m! }, { t: "rev", pts: rect(0, d / 2, 0, r.m!), neg: true });
+      hd("s", r.s!, 0); vd("m", r.m!, 0, r.m!, r.s! / 2 * 1.15);
+      break;
+    case "insert": {
+      const B = r.B!, ro = r.dk! / 2, ri = r.d2! / 2;
+      s.push(ring(ri, d / 2, -B, 0), ...INSERT_BANDS.map(([a, b]) => ring(ro, ri, -b * B, -a * B)));
+      hd("D", r.dk!, 0); hd("d", d, -B); vd("L", B, -B, 0, ro * 1.2);
       break;
     }
     case "iso10642": {
@@ -160,8 +217,12 @@ export function shapeVolume(sh: ToolShape): number {
       }
       q = Math.abs(a) > 1e-12 ? Math.abs(2 * Math.PI * (cr / 6)) : 0;
     } else if (s.t === "hex") q = ((Math.sqrt(3) / 2) * s.s * s.s - Math.PI * (s.ri ?? 0) ** 2) * Math.abs(s.z1 - s.z0);
-    else q = s.x * s.y * Math.abs(s.z1 - s.z0);
-    v += s.t !== "box" && s.neg ? -q : q;
+    else if (s.t === "plate") {
+      let a = 0;
+      s.pts.forEach(([x0, z0], i) => { const [x1, z1] = s.pts[(i + 1) % s.pts.length]; a += x0 * z1 - x1 * z0; });
+      q = Math.abs(a / 2) * s.y;
+    } else q = s.x * s.y * Math.abs(s.z1 - s.z0);
+    v += "neg" in s && s.neg ? -q : q;
   }
   return v;
 }
@@ -213,7 +274,8 @@ export function shapeSvg(sh: ToolShape, o: { w: number; h: number; dims?: boolea
         solid.push(q, [[0, s.z0], [0, s.z1]]);
         if (s.ri) hidden.push([[-s.ri, s.z0], [-s.ri, s.z1]], [[s.ri, s.z0], [s.ri, s.z1]]);
       }
-    } else solid.push([[-s.x / 2, s.z0], [s.x / 2, s.z0], [s.x / 2, s.z1], [-s.x / 2, s.z1]]);
+    } else if (s.t === "plate") solid.push(s.pts);
+    else (s.neg ? hidden : solid).push([[-s.x / 2, s.z0], [s.x / 2, s.z0], [s.x / 2, s.z1], [-s.x / 2, s.z1]]);
   }
   const all = [...solid, ...hidden].flat();
   const x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0]));
