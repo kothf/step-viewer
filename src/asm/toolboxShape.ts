@@ -3,6 +3,7 @@
 // pictograms, the mass estimate and the see-through preview on a hole. Pure: no DOM, no three.js.
 import { DOME_BASE, INSERT_BANDS, crossRecess, fastenerInfo, shapeKind, type FastenerKind } from "./fasteners";
 import { isPanelKind, panelSteps } from "./panelParts";
+import { pinDia, roundedProfile } from "./panelSteps";
 
 /** A solid of revolution about Z: the closed profile in (r, z), r ≥ 0. */
 export interface RevSolid { t: "rev"; pts: [number, number][]; neg?: boolean }
@@ -67,7 +68,8 @@ export function fastenerShape(kind: FastenerKind, size: string, L = 0): ToolShap
     for (const st of panelSteps(kind, r.x!)) {
       const x = st.at?.[0].v ?? 0, a = st.z.v, b = a + st.l.v, neg = st.neg || undefined;
       const slab = (cx: number, w: number, y: number) => s.push({ t: "plate", y, neg, pts: [[cx - w / 2, a], [cx + w / 2, a], [cx + w / 2, b], [cx - w / 2, b]] });
-      if (st.pins) for (const [px] of st.pins.at) slab(px, st.pins.d, (Math.PI * st.pins.d) / 4);
+      if (st.pins) { const pd = pinDia(st.pins.d).v; for (const [px] of st.pins.at) slab(px, pd, (Math.PI * pd) / 4); }
+      else if (st.rev) s.push({ t: "rev", neg, pts: roundedProfile(st.rev.map(([r, z]) => [r.v, z.v]), st.radii?.map(r => r?.v ?? 0)) });
       else if (st.r) slab(x, st.r[0].v, st.r[1].v);
       else if (st.h) s.push({ t: "hex", s: st.h.v, z0: a, z1: b, neg });
       else if (st.at) slab(x, st.c!.v, (Math.PI * st.c!.v) / 4);

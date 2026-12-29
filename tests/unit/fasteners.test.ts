@@ -16,7 +16,7 @@ test("FR-ASM-028: sizes, lengths and names", () => {
   assert.ok(fastenerLengths("iso4762", "M6").includes(20) && !fastenerLengths("iso4762", "M6").includes(100));
   assert.equal(fastenerName("iso4762", "M6", 20), "ISO 4762 M6 x 20");
   assert.equal(fastenerName("iso4032", "M8"), "ISO 4032 M8");
-  assert.equal(FASTENERS.length, 81);
+  assert.equal(FASTENERS.length, 109);
   assert.equal(fastenerName("din6885", "8x7", 32), "DIN 6885 B 8x7 x 32");
   assert.equal(fastenerName("bearing", "6201"), "Ball bearing 6201");
   assert.deepEqual(fastenerLengths("din6885", "6x6"), [14, 16, 18, 20, 22, 25, 28, 32, 36, 40, 45, 50, 56, 63, 70]);
@@ -146,7 +146,7 @@ test("FR-ASM-028: library pictures, mass estimate, search and lengths", () => {
   assert.ok(shapeSvg(fastenerShape("iso4762", "M6", 20), { w: 200, h: 120, dims: true }).includes(">L 20<"));
   assert.deepEqual(searchFasteners("m6 nut").map(f => f.kind), ["iso4032", "iso4035", "iso7040", "iso4161", "din1587", "din315", "din562"]);
   assert.deepEqual(searchFasteners("4762").map(f => f.kind), ["iso4762"]);
-  assert.deepEqual(searchFasteners("6201").map(f => f.kind), ["bearing"]);
+  assert.deepEqual(searchFasteners("6201").map(f => f.kind), ["bearing", "tube9"]);
   assert.deepEqual(searchFasteners("washers").map(f => f.kind), ["iso7089", "iso7092", "iso7093", "b1822w", "nas1149", "din127"]);
   assert.equal(searchFasteners("").length, FASTENERS.length);
   assert.equal(lengthFor("iso4762", "M3", 33), 30);

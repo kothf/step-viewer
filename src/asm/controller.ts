@@ -74,7 +74,7 @@ import { isLongPress } from "../longPress";
 import { lassoMode, mergeSel, rectRegion, regionProbe, type Rect, type Region as SelArea } from "../boxSelect";
 import { SelDrag } from "../selDrag";
 import { findMaterial, toRef, type MatRef } from "../tools/materials";
-import { FASTENERS, STANDARD_FAMILIES, TOOLBOX_GROUPS, defaultLength, familyOf, fastenerInfo, fastenerOfId, fastenerLengths, fastenerName, fastenerPart, fastenerSizes, lengthFor, lengthLabel, searchFasteners, sizeForHole, sizeForThread, type FastenerKind, type Row, type StandardFamily, type ToolboxGroup } from "./fasteners";
+import { FASTENERS, STANDARD_FAMILIES, TOOLBOX_GROUPS, defaultLength, familyOf, fastenerInfo, fastenerOfId, fastenerLengths, fastenerName, fastenerPart, fastenerSizes, lengthFor, lengthLabel, searchFasteners, sizeForHole, sizeInSearch, sizeForThread, type FastenerKind, type Row, type StandardFamily, type ToolboxGroup } from "./fasteners";
 import { utsName } from "./toolboxTables";
 import { FROM_INSIDE } from "./panelParts";
 import { fastenerShape, shapeSvg, shapeVolume, type ToolShape } from "./toolboxShape";
@@ -1478,7 +1478,9 @@ export class AsmController {
     let at = tf;
     if (!at) {
       const box = this.host.viewer.parts.length ? this.host.viewer.computeBounds() : null;
-      at = firstOne || !box ? IDENTITY : translation([box.max.x + Math.max(10, (box.max.x - box.min.x) * 0.2), 0, 0]);
+      // Clear of the model by a little, whatever its size: a share of its width put each next part twice as far away.
+      const wide = Math.max(...fastenerShape(f.kind, f.size, f.length).solids.map(s => (s.t === "rev" || s.t === "plate" ? Math.max(...s.pts.map(q => Math.abs(q[0]))) : s.t === "hex" ? s.s / Math.sqrt(3) : s.x / 2)));
+      at = firstOne || !box ? IDENTITY : translation([box.max.x + wide + 10, 0, 0]);
     }
     this.change(d => {
       d.parts[key] ??= { name: base, file: `${base}.mcadprt`, doc: pd };
@@ -1660,8 +1662,7 @@ export class AsmController {
       case "sock9": case "sock8": return t("Panel hole Ø{d} mm, two Ø{s} mm holes {p} mm apart.", { d: r.D!, s: r.x!.HoleDia, p: r.x!.HolePitch });
       case "fuse": case "phono": return t("Panel hole Ø{d} mm.", { d: r.D! });
       case "jack63": case "pot": case "toggle": case "toggle2": return t("Panel hole Ø{d} mm. Click the hole from the outside: the body goes behind the panel.", { d: r.D! });
-      case "tube9": case "tube8": return t("Largest size of the tube. Click the hole in the middle of its socket.");
-      default: return "";
+      default: return fastenerInfo(kind).group === "Tubes" ? kind === "tubew8" || kind === "tubew5" || kind === "tubenu" ? t("Soldered in by its leads: no socket.") : t("Largest size of the tube. Click the hole in the middle of its socket.") : "";
     }
   }
 
@@ -1670,7 +1671,7 @@ export class AsmController {
     const f = this.fastening, el = document.querySelector<HTMLElement>("#asm-pm [data-fstatus]");
     if (!f || !el) return;
     el.textContent = text ?? (f.placed ? t("{n} part placed. Click more holes, or ✓ to finish.|{n} parts placed. Click more holes, or ✓ to finish.", { n: f.placed })
-      : fastenerInfo(f.kind).fit || ["foot", "footw", "handle", "bracket", "inlet", "tube9", "tube8"].includes(f.kind) ? t("Click the cylindrical face of a hole near the end the part goes in, or drag a card onto it.") : t("Insert it without a hole, then mate it."));
+      : fastenerInfo(f.kind).fit || fastenerInfo(f.kind).group === "Tubes" || ["foot", "footw", "handle", "bracket", "inlet"].includes(f.kind) ? t("Click the cylindrical face of a hole near the end the part goes in, or drag a card onto it.") : t("Insert it without a hole, then mate it."));
   }
 
   private showGhost(tf: Tf, sh: ToolShape, key: string) {
@@ -1785,7 +1786,9 @@ export class AsmController {
       + (info.fit ? `<label class="pm-field pm-check"><input type="checkbox" data-a="auto"${f.auto ? " checked" : ""} /> ${esc(t("Size from the hole"))}</label>` : "")
       + `<p class="tb-desig"><span>${esc(t("Designation"))}</span> <b translate="no">${esc(fastenerName(f.kind, f.size, f.length))}</b></p>`
       + (info.group === "Fans" ? this.fanSpecs(f.size) : info.mixed ? "" : `<p class="pm-help muted">${esc(mat ? t("{m}, about {g} g", { m: t(mat.name), g: gText }) : t("Steel, about {g} g", { g: gText }))}</p>`)
-      + (use ? `<p class="pm-help" data-v="${brass ? "inserthole" : "tbuse"}">${esc(use)}</p>` : "") + `</fieldset>`
+      + (use ? `<p class="pm-help" data-v="${brass ? "inserthole" : "tbuse"}">${esc(use)}</p>` : "")
+      + (row.also ? `<p class="pm-help muted" data-v="tbalso">${esc(t("Also:"))} <span translate="no">${esc(row.also)}</span></p>` : "")
+      + (row.est ? `<p class="pm-help" data-v="tbest">${esc(t("Usual size for this base, not from this tube's drawing: measure yours."))}</p>` : row.src ? `<p class="pm-help muted" data-v="tbsrc">${esc(t("Sizes from:"))} <span translate="no">${esc(row.src.replace("K&L", "Katsnelson & Larionov 1974,"))}</span></p>` : "") + `</fieldset>`
       + `<p class="pm-help" role="status" data-fstatus></p>`
       + `<button class="btn small" data-a="insert">${esc(t("Insert without a hole"))}</button>`;
     this.fastenStatus();
@@ -1849,18 +1852,18 @@ export class AsmController {
     const list = f.q.trim() ? searchFasteners(f.q, t) : FASTENERS.filter(x => (f.by === "std" ? familyOf(x) === f.std : x.group === f.cat));
     if (!list.length) return `<p class="pm-help muted">${esc(t("Nothing in the library matches that."))}</p>`;
     return list.map(x => {
-      const sz = fastenerSizes(x.kind), size = sz.includes(f.size) ? f.size : sz[Math.floor(sz.length / 2)];
+      const sz = fastenerSizes(x.kind), size = (f.q.trim() && sizeInSearch(x.kind, f.q)) || (sz.includes(f.size) ? f.size : sz[Math.floor(sz.length / 2)]);
       const label = t(x.label).replace(/\s*\([^)]*\)\s*$/, "");
       return `<button class="tb-card${x.kind === f.kind ? " on" : ""}" data-kind="${x.kind}" draggable="true" aria-pressed="${x.kind === f.kind}" title="${esc(t(x.label))}">`
         + `${shapeSvg(fastenerShape(x.kind, size, defaultLength(x.kind, size)), { w: 44, h: 34, cls: "tb-pic" })}`
-        + (x.label.startsWith(x.name) ? "" : `<span class="tb-cn" translate="no">${esc(x.name.replace(/^(ISO|DIN) /, ""))}</span>`) + `<span class="tb-cl">${esc(label)}</span></button>`;
+        + (x.label.startsWith(x.name) || x.group === "Tubes" ? "" : `<span class="tb-cn" translate="no">${esc(x.name.replace(/^(ISO|DIN) /, ""))}</span>`) + `<span class="tb-cl">${esc(label)}</span></button>`;
     }).join("");
   }
 
   private bindCards() {
     $("#asm-pm").querySelectorAll<HTMLButtonElement>("[data-kind]").forEach(b => {
       const kind = b.dataset.kind as FastenerKind;
-      b.addEventListener("click", () => { if (this.fastening && kind !== this.fastening.kind) this.setFastener({ kind }); });
+      b.addEventListener("click", () => { const f = this.fastening, size = f?.q.trim() ? sizeInSearch(kind, f.q) : null; if (f && (kind !== f.kind || (size && size !== f.size))) this.setFastener({ kind, ...(size ? { size } : {}) }); });
       b.addEventListener("dragstart", e => {
         this.dragKind = kind;
         e.dataTransfer?.setData(TOOLBOX_MIME, kind);
@@ -1877,7 +1880,7 @@ export class AsmController {
     if (v.kind) {
       f.kind = v.kind as FastenerKind;
       if (!f.q) { f.cat = fastenerInfo(f.kind).group; f.std = familyOf(fastenerInfo(f.kind)); }
-      if (!fastenerSizes(f.kind).includes(f.size)) f.size = fastenerSizes(f.kind).includes("M6") ? (f.kind === "insert" ? "M3" : "M6") : fastenerInfo(f.kind).group === "Fans" ? fastenerSizes(f.kind).at(-1)! : fastenerSizes(f.kind).find(x => x === "ST4.2" || x === "#10-32" || x === "#10-24") ?? fastenerSizes(f.kind)[0];
+      if (!fastenerSizes(f.kind).includes(f.size)) f.size = fastenerInfo(f.kind).first ?? (fastenerSizes(f.kind).includes("M6") ? (f.kind === "insert" ? "M3" : "M6") : fastenerInfo(f.kind).group === "Fans" ? fastenerSizes(f.kind).at(-1)! : fastenerSizes(f.kind).find(x => x === "ST4.2" || x === "#10-32" || x === "#10-24") ?? fastenerSizes(f.kind)[0]);
       if (fastenerInfo(f.kind).usual) f.length = fastenerInfo(f.kind).usual!;
     }
     if (v.size) f.size = v.size;

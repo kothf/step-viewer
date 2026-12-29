@@ -79,8 +79,9 @@ check("T3-1", (await kinds()).length === 8, "Panel parts lists eight kinds", awa
 await place("T3-2", "xlr", await spot(HOLES[0]), HOLES[0], /^XLR socket NC3FD-L-1/, 1.6);
 check("T3-2b", /Ø23.6 mm, two Ø3.1 mm holes 19 x 24 mm/.test(await use()), "the panel gives the XLR's holes", await use());
 await place("T3-3", "fuse", await spot(HOLES[4]), HOLES[4], /^Fuse holder FEU/, 1.6);
-await tab("Tubes");
+await tab("Tube sockets");
 await place("T3-4", "sock9", await spot(HOLES[1]), HOLES[1], /^Noval tube socket B9A/, 1.6);
+await tab("Tubes");
 await place("T3-5", "tube9", await screenOf(pg, [HOLES[1][0] + 1.9, 0, 4.6]), HOLES[1], /^Tube ECC83/, 4.6);
 await pg.locator("#asm-pm .tb-view").scrollIntoViewIfNeeded();
 await snap(pg, "card-tube");

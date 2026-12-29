@@ -1,30 +1,14 @@
-// Toolbox round 3: panel parts (mains inlet, fuse holder, XLR, jacks, potentiometer, toggle switches), tube sockets and
-// tubes. Each is a list of solids (`panelSteps`) from which `fastenerPart` makes sketches and extrudes and
+// Toolbox round 3: panel parts (mains inlet, fuse holder, XLR, jacks, potentiometer, toggle switches) and tube sockets;
+// the tubes are in tubes.ts. Each is a list of solids (`panelSteps`) from which `fastenerPart` makes sketches and extrudes and
 // `fastenerShape` its side view, so both always agree. Lengths a maker's drawing gives are in the tables; the ones
 // marked "drawn" are only there to make the part look right. Pure.
 
-/** A value with the expression that gives it from the part's variables. */
-export interface E { v: number; e: string }
-const n = (v: number): E => ({ v, e: `${v}` });
-const mul = (a: E, f: number): E => ({ v: a.v * f, e: `(${a.e}) * ${f}` });
-const add = (a: E, b: E): E => ({ v: a.v + b.v, e: `${a.e} + ${b.e}` });
-const sub = (a: E, b: E): E => ({ v: a.v - b.v, e: `${a.e} - (${b.e})` });
-const neg = (a: E): E => ({ v: -a.v, e: `-(${a.e})` });
+import { TUBE_TABLES, isTubeKind, tubeSteps, type TubeKind } from "./tubes";
+import { add, k as K, down, mul, n, neg, sub, type E, type PRow, type Step } from "./panelSteps";
+export type { E, Step } from "./panelSteps";
 
-/** One solid, from `z` up by `l`: a circle Ø c, a hexagon h across flats, a rectangle r (X, Y), or round pins Ø d on fixed places. */
-export interface Step {
-  name: string; neg?: boolean; z: E; l: E;
-  c?: E; h?: E; r?: [E, E]; pins?: { at: [number, number][]; d: number };
-  /** Centre, when not on the axis. */
-  at?: [E, E];
-  /** Rounding of a circle's upper rim; bevel of a rectangle's upright edges. */
-  round?: E; bevel?: E;
-  /** Cosmetic thread from the lower end of a circle. */
-  thread?: { size: string; p: number };
-}
-export type PanelKind = "inlet" | "fuse" | "xlr" | "jack63" | "phono" | "pot" | "toggle" | "toggle2" | "sock9" | "sock8" | "tube9" | "tube8";
+export type PanelKind = "inlet" | "fuse" | "xlr" | "jack63" | "phono" | "pot" | "toggle" | "toggle2" | "sock9" | "sock8" | TubeKind;
 type X = Record<string, number>;
-interface PRow { d: number; D?: number; x: X }
 const Z = n(0);
 const ring = (count: number, dia: number, a0 = 0, all = count): [number, number][] =>
   Array.from({ length: count }, (_, i) => { const a = ((a0 + (360 / all) * i) * Math.PI) / 180; return [+((dia / 2) * Math.cos(a)).toFixed(4), +((dia / 2) * Math.sin(a)).toFixed(4)]; });
@@ -51,21 +35,15 @@ export const PANEL_TABLES: Record<PanelKind, Record<string, PRow>> = {
   // Ceramic chassis sockets: hole and screw centres from btb-elektronik.de (noval) and tubesandmore.com (octal, body Ø26.5 × 14.5); plate and lugs drawn.
   sock9: { B9A: { d: 22, D: 22, x: { PlateW: 36, PlateH: 24, PlateT: 3, BodyDia: 21, BodyD: 8, HolePitch: 28, HoleDia: 3.2, LugL: 6 } } },
   sock8: { K8A: { d: 27, D: 27, x: { PlateW: 43, PlateH: 30, PlateT: 3, BodyDia: 26.5, BodyD: 11.5, HolePitch: 35, HoleDia: 3.2, LugL: 8 } } },
-  // Largest sizes of the makers' sheets: Philips ECC83, EL84, EL34; GE 6L6-GC, 6SN7-GTB; M-O Valve KT88 (base height drawn).
-  tube9: { ECC83: { d: 22, x: { Dia: 22, SeatedH: 49.2, TotalH: 55.6 } }, EL84: { d: 22, x: { Dia: 22, SeatedH: 71.4, TotalH: 77.8 } } },
-  tube8: {
-    "6SN7GTB": { d: 30.16, x: { Dia: 30.16, BaseDia: 32.54, SeatedH: 69.85, TotalH: 84.14 } }, EL34: { d: 33.3, x: { Dia: 33.3, BaseDia: 32, SeatedH: 98, TotalH: 112 } },
-    "6L6GC": { d: 39.69, x: { Dia: 39.69, BaseDia: 34.93, SeatedH: 93.66, TotalH: 107.95 } }, KT88: { d: 52, x: { Dia: 52, BaseDia: 44, SeatedH: 110, TotalH: 125 } },
-  },
+  ...TUBE_TABLES,
 };
 export const isPanelKind = (k: string): k is PanelKind => k in PANEL_TABLES;
 /** Parts whose body lies inside the case: their bush goes out through the hole. */
 export const FROM_INSIDE: string[] = ["jack63", "pot", "toggle", "toggle2"];
 
 export function panelSteps(kind: PanelKind, x: X): Step[] {
-  const k = (name: string): E => ({ v: x[name], e: name });
-  /** Down from z = 0 by `l`. */
-  const down = (l: E) => ({ z: neg(l), l });
+  if (isTubeKind(kind)) return tubeSteps(kind, x);
+  const k = (name: string) => K(x, name);
   switch (kind) {
     case "inlet": {
       const C = mul(k("HolePitch"), 0.5), mid: [E, E] = [C, Z], top = add(k("FlangeT"), k("FrontT"));
@@ -101,9 +79,5 @@ export function panelSteps(kind: PanelKind, x: X): Step[] {
         { name: "Contacts", neg: true, z: sub(k("PlateT"), n(8)), l: n(8), pins: { at, d } }, { name: "Centre", neg: true, z: neg(k("BodyD")), l: through, c: n(kind === "sock9" ? 3 : 8.4) },
         { name: "Screw hole", neg: true, z: Z, l: k("PlateT"), c: k("HoleDia"), at: [neg(h), Z] }, { name: "Screw hole", neg: true, z: Z, l: k("PlateT"), c: k("HoleDia"), at: [h, Z] }];
     }
-    case "tube9": return [{ name: "Bulb", z: Z, l: sub(k("SeatedH"), n(5)), c: k("Dia"), round: mul(k("Dia"), 0.3) }, { name: "Tip", z: Z, l: k("SeatedH"), c: n(4), round: n(1.5) },
-      { name: "Pins", ...down(sub(k("TotalH"), k("SeatedH"))), pins: { at: NOVAL, d: 1.02 } }];
-    case "tube8": return [{ name: "Base", z: Z, l: n(14), c: k("BaseDia") }, { name: "Bulb", z: n(13), l: sub(k("SeatedH"), n(13)), c: k("Dia"), round: mul(k("Dia"), 0.35) }, { name: "Key", ...down(sub(k("TotalH"), k("SeatedH"))), c: n(7.9) },
-      { name: "Pins", ...down(n(11)), pins: { at: OCTAL, d: 2.36 } }];
   }
 }
