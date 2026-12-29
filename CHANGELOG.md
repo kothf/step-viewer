@@ -5,6 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1071.0] - 2026-12-29
+
+### Added
+
+- **Files panel**: File ▸ Open folder… shows a folder of your computer as a tree at the left edge of the window, beside parts, assemblies, drawings, boards and the start page. Double-click a file to open it, or press Enter or its Open button; drag a part or STEP file onto an assembly to insert it. Files that are open are marked, and Save writes back into the folder.
+- The filter finds files in every folder below, also in folders that are not unfolded. Files other programs use are counted and shown on request.
+- A board layer opens with the other layers of its folder, an SLDASM with its parts, and an assembly finds its part files without asking.
+- The folder comes back at the next start, with the last ones one click away. In Firefox and Safari a folder is read once.
+- Every side panel (files, left, right, board layers, board properties, drawing) has a ✕ in its title row, and closes when its edge is dragged very narrow. It comes back at the width it had. Ctrl+Shift+[ shows and hides the Files panel.
+
+### Changed
+
+- Desktop app: the folder window starts in your home folder instead of an empty list of recent files.
+
+### Fixed
+
+- A part or assembly opened beside another document no longer shows that document's name on its tab for the first seconds.
+
 ## [1.1070.0] - 2026-12-29
 
 ### Added
@@ -8013,7 +8031,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1070.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1071.0...HEAD
+[1.1071.0]: https://github.com/kothf/step-viewer/compare/v1.1070.0...v1.1071.0
 [1.1070.0]: https://github.com/kothf/step-viewer/compare/v1.1069.0...v1.1070.0
 [1.1069.0]: https://github.com/kothf/step-viewer/compare/v1.1068.0...v1.1069.0
 [1.1068.0]: https://github.com/kothf/step-viewer/compare/v1.1067.0...v1.1068.0

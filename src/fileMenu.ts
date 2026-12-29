@@ -34,6 +34,8 @@ export interface FileHost {
   /** Changed documents. */
   dirtyCount(): number;
   open(): void;
+  /** File ▸ Open folder…: its files as a tree in the Files panel. */
+  openFolder?(): void;
   openFiles(files: File[]): void;
   /** Asks for a thermal package for the model file on screen. */
   addThermalMap?(): void;
@@ -128,6 +130,7 @@ export class FileMenu {
       { id: "part-model", label: t("Make part from model"), on: !!h.partFromModel?.run, hidden: !h.partFromModel, title: t("The opened model becomes a part you can add features to and save as .mcadprt or to the vault"), why: h.partFromModel?.why },
       "-",
       { id: "open", label: t("Open…"), key: "Ctrl+O", on: true },
+      { id: "open-folder", label: t("Open folder…"), on: true, hidden: !h.openFolder, title: t("The folder's files as a tree beside the model; open them from there") },
       { id: "open-drawing", label: t("Open drawing"), on: true, hidden: !h.openDrawing, title: t("The drawing of this part or assembly: open, in a tab, in the vault or in the recent documents") },
       { id: "thermal-map", label: t("Add thermal map…"), on: true, hidden: !h.addThermalMap || (k !== "model" && k !== "pcb"), title: t("A thermal package of this board: temperatures from the board design app, shown on the model") },
       { id: "close", label: t("Close"), key: "Ctrl+Alt+W", on: h.docCount() > 0, why: none },
@@ -237,6 +240,7 @@ export class FileMenu {
       case "asm-part": h.asmFromPart?.(); break;
       case "part-model": h.partFromModel?.run?.(); break;
       case "open": h.open(); break;
+      case "open-folder": h.openFolder?.(); break;
       case "open-drawing": h.openDrawing?.(); break;
       case "thermal-map": h.addThermalMap?.(); break;
       case "close": await h.close(); break;

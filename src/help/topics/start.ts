@@ -56,7 +56,8 @@ ${fig("screen-parts","The parts of the screen, numbered as in the list below")}
 <li><b>Status bar</b>: snapping options, the snapped point and its coordinates, what the current tool expects next, the size of what is selected (an edge's length, a face's area, or a count and sum), the units (click to change them) and, in a sketch, whether it is fully defined.</li>
 <li><b>Document tabs</b> (bottom of the window): every part, assembly, drawing and model file you open or make gets a tab, so you can move between them with one click; each keeps its undo history, and comes back with the view and the selected row you left it with. A drawing tab shows the sheet over the model it was made from. A part or sub-assembly opened from an assembly gets a tab of its own beside the assembly's. The ✕ (or a middle click) closes a tab and asks first when it has unsaved changes. <b>New ▾ → Make assembly from part</b> puts the open part into a new assembly, and <b>Insert component</b> lists the parts open in other tabs.</li>
 <li><b>Modify box</b>: double-click a sketch dimension, or double-click a face (or click a feature in the tree) and click one of its feature's dimensions or values (angle, radius, thickness, count…) shown on the model, to change it in a small box: ✓ or Enter keeps the value, ✕ or Esc goes back, ⟲ rebuilds with it, and ↑/↓ or the wheel step it by the increment in the small field at the right (Shift ×10, Alt ×0.1). A sketch dimension's name in the title can be retyped to rename it, and ⇄ reverses the direction of an extrude depth or other value that has one.</li>
-<li><b>Panel sizes</b>: drag the inner edge of a side panel (or the top of the motion timeline) to resize it; double-click the edge for the default size. Dialogs resize from their corner. Sizes are remembered.</li>
+<li><b>Panel sizes</b>: drag the inner edge of a side panel (or the top of the motion timeline) to resize it; double-click the edge for the default size. Dialogs resize from their corner. Sizes are remembered. The ✕ in a panel's title row hides it, and so does dragging its edge until it is very narrow; the button or key that hides it brings it back at the width it had.</li>
+<li><b>Files panel</b>: a folder of your computer as a tree at the left edge of the window: see ${go("files","Opening files")}.</li>
 </ul>
 <p>The numbers in the picture: <b>1</b> File menu, <b>2</b> command bar, <b>3</b> left panel with the model tree, <b>4</b> view cube, <b>5</b> 3D view, <b>6</b> right panel, <b>7</b> status bar, <b>8</b> Help.</p>
 <p>The right panel starts folded to a strip of icons, so the model gets the room. Click an icon to open its page; the button at the top right or <kbd>Ctrl+]</kbd> folds it again.</p>
@@ -72,7 +73,8 @@ ${fig("screen-parts","Части экрана с номерами, как в с�
 <li><b>Строка состояния</b>: настройки привязки, найденная точка и её координаты, что ждёт текущий инструмент, размер выбранного (длина ребра, площадь грани или число и сумма), единицы (щелчок меняет их) и, в эскизе, определён ли он полностью.</li>
 <li><b>Вкладки документов</b> (внизу окна): у каждой открытой или созданной детали, сборки, чертежа и файла модели есть вкладка, между ними можно переходить одним щелчком; у каждой своя история отмен, и каждая открывается с тем же видом и выбранной строкой, с которыми вы её оставили. Деталь или подсборка, открытая из сборки, получает свою вкладку рядом со вкладкой сборки. Вкладка чертежа показывает лист поверх модели, по которой он сделан. ✕ (или щелчок средней кнопкой) закрывает вкладку и спрашивает, если есть несохранённые изменения. <b>Новый ▾ → Сборка из детали</b> помещает открытую деталь в новую сборку, а <b>Вставить компонент</b> предлагает детали, открытые на других вкладках.</li>
 <li><b>Окно изменения размера</b>: дважды щёлкните размер эскиза, или дважды щёлкните грань (или щёлкните элемент в дереве) и затем размер или значение её элемента (угол, радиус, толщина, число экземпляров…), показанные на модели, чтобы изменить его в маленьком окне: ✓ или Enter сохраняет значение, ✕ или Esc возвращает прежнее, ⟲ перестраивает модель с ним, а ↑/↓ или колесо меняют его шагами (Shift ×10, Alt ×0,1). Шаг задаётся в маленьком поле справа; имя размера эскиза в заголовке можно изменить, а ⇄ меняет направление глубины вытягивания или другого значения с направлением.</li>
-<li><b>Размеры панелей</b>: перетащите внутренний край боковой панели (или верх шкалы исследования движения), чтобы изменить её размер; двойной щелчок по краю возвращает размер по умолчанию. Диалоги меняют размер за угол. Размеры запоминаются.</li>
+<li><b>Размеры панелей</b>: перетащите внутренний край боковой панели (или верх шкалы исследования движения), чтобы изменить её размер; двойной щелчок по краю возвращает размер по умолчанию. Диалоги меняют размер за угол. Размеры запоминаются. ✕ в строке заголовка панели скрывает её, как и перетаскивание края, пока панель не станет совсем узкой; та же кнопка или клавиша возвращает её с прежней шириной.</li>
+<li><b>Панель файлов</b>: папка компьютера в виде дерева у левого края окна: см. ${go("files","Открытие файлов")}.</li>
 </ul>
 <p>Номера на рисунке: <b>1</b> меню «Файл», <b>2</b> панель команд, <b>3</b> левая панель с деревом модели, <b>4</b> куб видов, <b>5</b> 3D-вид, <b>6</b> правая панель, <b>7</b> строка состояния, <b>8</b> справка.</p>
 <p>Правая панель сначала свёрнута в полосу значков, чтобы модели было больше места. Щёлкните значок, чтобы открыть его страницу; кнопка справа вверху или <kbd>Ctrl+]</kbd> сворачивает её снова.</p>
@@ -81,10 +83,20 @@ ${also("См. также",[["navigate","Управление видом"],["tree
   },
   {
     id: "files", group: "start", title: ["Opening files", "Открытие файлов"],
-    keys: "open import formats step iges stl gerber открыть импорт форматы",
+    keys: "open import formats step iges stl gerber folder tree explorer files panel открыть импорт форматы папка дерево проводник",
     en: `
 <p>Open files with <b>File ▸ Open</b> (Ctrl+O), by dropping them onto the window, or from <b>Recent</b> on the start screen and in the File menu. Several files can be opened at once; each becomes a tab at the bottom of the window.</p>
 ${tryIt("file:open","Open a file")}
+<h3>A folder as a tree</h3>
+${steps(["Choose <b>File ▸ Open folder…</b> and pick a folder. Its files show in the <b>Files</b> panel at the left edge, beside parts, assemblies, drawings and boards.","Click a folder to unfold it. Type in the filter to find a file in any folder below.","Double-click a file to open it, or press <kbd>Enter</kbd> or the <b>Open</b> button in its row. Drag a part or a STEP file onto an open assembly to insert it as a component."])}
+${tryIt("file:open-folder","Open a folder")}
+<ul>
+<li>Files that are open are bold with a dot; opening one again shows its tab. Save (<kbd>Ctrl</kbd>+<kbd>S</kbd>) writes back into the folder.</li>
+<li>A board layer opens with the other layers of its folder, and an assembly finds its part files.</li>
+<li>Only files MöbiusCAD opens are listed; <b>Show all</b> at the bottom lists the others too. Click the folder's name for other folders.</li>
+<li>The folder button or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>[</kbd> hides and shows the panel; drag its edge to resize it. The folder comes back at the next start; a browser may ask for access to it again.</li>
+<li>Firefox and Safari give a page no lasting access to a folder: there it is read once, and Save downloads the file.</li>
+</ul>
 <h3>Formats</h3>
 <ul>
 <li><b>File ▸ Open</b> (<kbd>Ctrl</kbd>+<kbd>O</kbd>) or drag files onto the window. The <b>File</b> button at the left of the header also has New, Save, Save as, Save all, Pack and Go, Export, Print, Open drawing, Vault and the recent documents.</li>
@@ -104,6 +116,16 @@ ${tip("Big STEP files are read in pieces on several processor cores at once, and
     ru: `
 <p>Открывайте файлы через <b>Файл ▸ Открыть</b> (Ctrl+O), перетаскиванием в окно или из списка <b>Недавние</b> на начальном экране и в меню «Файл». Можно открыть несколько файлов сразу; каждый становится вкладкой внизу окна.</p>
 ${tryIt("file:open","Открыть файл")}
+<h3>Папка в виде дерева</h3>
+${steps(["Выберите <b>Файл ▸ Открыть папку…</b> и укажите папку. Её файлы появятся на панели <b>Файлы</b> у левого края, рядом с деталями, сборками, чертежами и платами.","Щёлкните папку, чтобы развернуть её. Введите имя в фильтр, чтобы найти файл в любой вложенной папке.","Дважды щёлкните файл, чтобы открыть его, либо нажмите <kbd>Enter</kbd> или кнопку <b>Открыть</b> в его строке. Перетащите деталь или файл STEP на открытую сборку, чтобы вставить его как компонент."])}
+${tryIt("file:open-folder","Открыть папку")}
+<ul>
+<li>Открытые файлы выделены жирным и точкой; повторное открытие показывает вкладку файла. «Сохранить» (<kbd>Ctrl</kbd>+<kbd>S</kbd>) записывает файл обратно в папку.</li>
+<li>Слой платы открывается вместе с остальными слоями из его папки, а сборка находит файлы своих деталей.</li>
+<li>Показаны только файлы, которые открывает MöbiusCAD; <b>Показать все</b> внизу добавляет остальные. Щёлкните имя папки, чтобы выбрать другую.</li>
+<li>Кнопка с папкой или <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>[</kbd> скрывает и показывает панель; ширину меняет её край. При следующем запуске папка откроется снова; браузер может ещё раз спросить доступ.</li>
+<li>Firefox и Safari не дают странице постоянного доступа к папке: там она читается один раз, а «Сохранить» скачивает файл.</li>
+</ul>
 <h3>Форматы</h3>
 <ul>
 <li><b>Файл ▸ Открыть</b> (<kbd>Ctrl</kbd>+<kbd>O</kbd>) или перетащите файлы в окно. В меню кнопки <b>Файл</b> слева в заголовке также есть «Создать», «Сохранить», «Сохранить как», «Сохранить все», «Упаковать», «Экспорт», «Печать», «Открыть чертёж», «Хранилище» и последние документы.</li>

@@ -1,0 +1,52 @@
+/* The Files panel: a column at the left edge, beside every view; a sheet on small screens. */
+.files { grid-area: files; position: relative; width: var(--files-w, 240px); min-width: 0; min-height: 0; display: flex; flex-direction: column; flex: none; background: var(--panel); border-right: 1px solid var(--line); color: var(--text); font-size: var(--fs-body); }
+.files[hidden] { display: none; }
+.grip-files { position: absolute; top: 0; bottom: 0; right: -4px; }
+.fl-head { display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 6px; flex: none; }
+.fl-root { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 6px; border: 0; border-radius: var(--r-m); background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.fl-root:hover { background: var(--panel-2); }
+.fl-rn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-head .icon { width: 28px; height: 28px; border-color: transparent; background: none; }
+.fl-head .icon:hover { background: var(--panel-2); }
+.fl-head .icon[hidden] { display: none; }
+.fl-q { margin: 0 10px 6px; min-width: 0; flex: none; }
+.fl-q[hidden] { display: none; }
+.fl-body { flex: 1; min-height: 0; overflow: auto; padding: 2px 4px 8px; }
+.fl-row, .fl-note { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 4px 0 calc((var(--d) - 1) * 14px); border-radius: var(--r-m); }
+.fl-row { cursor: pointer; user-select: none; content-visibility: auto; contain-intrinsic-size: auto 26px; }
+.fl-row:hover { background: var(--panel-2); }
+.fl-row[aria-selected="true"] { background: var(--accent-soft); }
+.fl-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fl-row svg.i3 { flex: none; }
+.fl-tw { flex: none; width: 14px; display: grid; place-items: center; color: var(--muted); margin-right: -4px; }
+.fl-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-row.is-open .fl-n { font-weight: 600; }
+.fl-row.on .fl-n { color: var(--accent-text); }
+.fl-row.off { color: var(--muted); cursor: default; }
+.fl-row.off svg.i3 { opacity: 0.6; }
+.fl-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.fl-open { flex: none; display: none; min-height: 24px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); color: var(--accent-text); font: inherit; font-size: var(--fs-caption); cursor: pointer; }
+/* the desktop app: clear of the scroll bar, which lies over the rows */
+html.desktop .fl-body { padding-right: 24px; }
+.fl-open:hover { border-color: var(--accent); }
+.fl-row:is(:hover, [aria-selected="true"]) .fl-open { display: inline-block; }
+.fl-row:is(:hover, [aria-selected="true"]) .fl-dot { display: none; }
+.fl-note { color: var(--muted); font-size: var(--fs-caption); padding-left: calc((var(--d) - 1) * 14px + 20px); }
+.fl-note.bad { color: var(--danger); }
+.fl-row .spin { flex: none; width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
+.fl-msg { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 8px; }
+.fl-msg p { margin: 0 0 4px; color: var(--muted); }
+.fl-h { margin: 12px 8px 4px; font-size: var(--fs-caption); font-weight: 600; }
+.fl-rec { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 2px 8px; border: 0; border-radius: var(--r-m); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.fl-rec:hover { background: var(--panel-2); }
+.fl-rec span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-skel { display: flex; flex-direction: column; gap: 12px; padding: 8px; }
+.fl-foot { flex: none; padding: 6px 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--fs-caption); }
+.fl-foot[hidden] { display: none; }
+.fl-link { min-height: 24px; padding: 0 2px; border: 0; background: none; color: var(--accent-text); font: inherit; text-decoration: underline; cursor: pointer; }
+/* touch: the Open button is there without hovering, rows are finger high */
+@media (pointer: coarse) { .fl-row, .fl-note { min-height: 40px; } .fl-open { display: inline-block; min-height: 32px; } }
+@media (max-width: 900px) {
+  .files { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1100; width: auto; height: 60dvh; border-right: 0; border-top: 1px solid var(--line); border-radius: var(--r-l) var(--r-l) 0 0; box-shadow: var(--shadow); padding-bottom: env(safe-area-inset-bottom); animation: sheet-in 200ms ease-in-out; }
+  .grip-files { display: none; }
+}
