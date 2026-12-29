@@ -242,7 +242,7 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
         }
         preview = { position, status };
       }
-      post({ id: r.id, ok: true, statuses: res.statuses, frames: res.frames, sketches: res.sketches, refs: res.refs, joins: res.joins, curves: res.curves, regions: res.regions, spots: res.spots, copies: res.copies, took: res.took, sheet: res.sheet, data, faceNames: shown?.names ?? [], sheetFaces: res.sheets?.faces.length ?? 0, bodies, cutList: cut, props, preview, heap: heap(), ms: { eval: t1 - t0, mesh: performance.now() - t1, info: tInfo - t1, view: tView - tInfo, rest: performance.now() - tView } });
+      post({ id: r.id, ok: true, statuses: res.statuses, frames: res.frames, sketches: res.sketches, refs: res.refs, joins: res.joins, curves: res.curves, regions: res.regions, spots: res.spots, placed: res.placed, copies: res.copies, took: res.took, sheet: res.sheet, data, faceNames: shown?.names ?? [], sheetFaces: res.sheets?.faces.length ?? 0, bodies, cutList: cut, props, preview, heap: heap(), ms: { eval: t1 - t0, mesh: performance.now() - t1, info: tInfo - t1, view: tView - tInfo, rest: performance.now() - tView } });
     } else if (r.type === "prebuild") {
       // Parallel assembly builds (pool.ts): a helper worker evaluates one part and sends its body
       // as BREP text with the face order, plus the analysed mesh, to the assembly's own worker.
@@ -366,7 +366,8 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
       // Insert part (FR-BODY-005): the other part is evaluated on its own, so this part's feature cache stays.
       const other = new Modeller(kernel.module).evaluate(r.doc);
       if (!other.body) throw new Error("The part has no body.");
-      post({ id: r.id, ok: true, ...(modeller ??= new Modeller(kernel.module)).brepText(other.body) });
+      const md = (modeller ??= new Modeller(kernel.module));
+      post({ id: r.id, ok: true, ...md.brepText(other.body), names: md.textNames(other.body), box: md.props(other.body).box ?? null });
     } else if (r.type === "joinOlder") {
       // An older part's flush faces (src/model/joined.ts), tried on a modeller of its own; the open part's cached features answer for it as it is.
       const own = modeller, trial = new Modeller(kernel.module);

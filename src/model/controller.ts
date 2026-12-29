@@ -87,6 +87,9 @@ import { changedVars, startsVarsEvent } from "../script/events";
 import { STD_FRAMES } from "../kernel/model";
 import { faceAxis } from "../topology";
 import { guessHows, HOW_ICON, HOW_LABEL, howsOf, shapeOf, type PlaneHow, type RefGeo } from "../refPlane";
+import { InsertPartTool, type InsertCtx } from "./insertPart";
+import { besideTf } from "./partMates";
+import { bodyHash, holdsPart, linkedImports, sourceAs } from "./partSource";
 import { itemKey, planeItems, setPlaneItems } from "./planeRefs";
 import { wireClearBox } from "../boxClearUi";
 import { bindPlaneResize, cornerArt, disposeArt, planeArt, PLANE_COLORS, type SizedPlane } from "../viewer/planeArt";
@@ -152,8 +155,14 @@ type DragArrow = { obj: THREE.Group; pick: THREE.Mesh; base: THREE.Vector3; dir:
 const recoverName = (j: JournalEntry) => j.fileName || (j.kind === "drawing" ? `${j.doc.name}.mcaddrw` : j.kind === "assembly" ? `${j.doc.name}.mcadasm` : j.doc.name);
 
 export interface ModelHost {
-  /** Documents open in other tabs, for Insert body. */
+  /** Documents open in other tabs, for Insert part. */
   openDocs?(): OpenDoc[];
+  /** The part file an inserted part came from, as it is now: open in a tab, in the open vault or beside this file; null when it cannot be read without asking. */
+  partSource?(id: string, file: string): Promise<PartDoc | null>;
+  /** Shows that part in a tab of its own; false when it cannot be found. */
+  openPartSource?(id: string, file: string): Promise<boolean>;
+  /** A part file was picked for Insert part: its folder is read again for later changes (desktop app). */
+  keepPartSource?(id: string, file: File): void;
   /** Opens an assembly or a drawing kept by the autosave journal (the start screen's recovery list); false = not opened. */
   recover?(j: JournalEntry): Promise<boolean>;
   /** Runs a custom feature's plugin command again (SC11): its new output, or why not. */
@@ -288,7 +297,7 @@ const NO_PLANES = new Set<string>(["smbase", "smflange", "smhem", "smflat", "smt
 /** Commands whose preview can be turned off (Settings ▸ Modelling); the others need the built result to work on. */
 const PREVIEW_TYPES = new Set<string>(["extrude", "revolve", "fillet", "chamfer", "shell", "draft", "mirror", "lpattern", "cpattern", "spattern", "thread", "sweep", "loft", "rib", "dome", "wrap", "scale", "movebody", "combine", "indent", "moveface", "thicken"]);
 /** Commands whose new faces are tinted yellow while their panel is open, besides extrude, revolve and sheet metal. */
-const TINTED = new Set<string>(["mirror", "lpattern", "cpattern", "spattern", "sweep", "loft", "rib", "dome", "wrap", "movebody", "indent"]);
+const TINTED = new Set<string>(["mirror", "lpattern", "cpattern", "spattern", "sweep", "loft", "rib", "dome", "wrap", "movebody", "indent", "import"]);
 /** From this many milliseconds on, Automatic preview outlines a pattern's copies instead of building them at each change. */
 const SLOW_COPIES = 700;
 /** Commands built on a sketch: one selected before the command that they cannot use is said, not dropped in silence. */
@@ -348,6 +357,8 @@ export function statusText(s: FeatureStatus) {
     if (m) return t("{n} of {m} edges could not be rounded and were skipped.", { n: m[1], m: m[2] });
     const h = s.warning.match(/^Check and heal: (\d+) free edges before, (\d+) after; (valid|not valid) before, (valid|not valid) after; (\d+) solid bodies\.$/);
     if (h) return t("Check and heal: {a} free edges before, {b} after; {v0} before, {v1} after; {n} solid bodies.", { a: h[1], b: h[2], v0: t(h[3]), v1: t(h[4]), n: h[5] });
+    const im = s.warning.match(/^(These mates cannot hold together, so the body was not moved|The face, edge or plane of these mates is gone): (.*)\.$/);
+    if (im) return t(`${im[1]}: {names}.`, { names: im[2] });
     const cv = s.warning.match(/^The cover is ([\d.]+) mm too thin to hide the retracted screw's thread/);
     if (cv) return t("The cover is {d} mm too thin to hide the retracted screw's thread: add a boss under the hole or use a shorter screw.", { d: cv[1] });
     const pc = s.warning.match(/^(\d+) of (\d+) copies run past the end of the curve/);
@@ -1317,6 +1328,8 @@ export class ModelController {
   get editing() { return this.mode.kind !== "none"; }
   private get doc() { return this.store!.doc; }
   /** The open part and its file name (null when no part is open). */
+  /** The file the open part was read from or saved to. */
+  get file() { return this.handle; }
   openPart() { return this.store ? { doc: this.store.doc, fileName: this.fileName } : null; }
 
   /** Why a macro cannot change the open part now (FR-SC-044), or null. */
@@ -1895,6 +1908,8 @@ export class ModelController {
     this.multi = null;
     this.followEdges(r);
     this.takeRefs(r);
+    // (the draft may just have taken references over: the place shown belongs to it as it is now)
+    if (gen === this.rebuildGen) this.insertShown = m.kind === "feature" && m.draft.type === "import" ? JSON.stringify(m.draft) : "";
     this.rebuildMs = r.ms.eval + r.ms.mesh;
     this.syncCsys();
     const first = !this.shownOnce;
@@ -1915,6 +1930,7 @@ export class ModelController {
       if (fr) { const ws = this.pendingHole; this.pendingHole = []; for (const w of ws) this.placeHole(hm.draft, this.holeSnap(w.at, fr) ?? w.p, fr); }
     } else this.pendingHole = [];
     if (this.joinTry && gen === this.rebuildGen) void this.joinOlder(r);
+    if (first) void this.checkSources();
   }
 
   /** An older part just opened: its flush faces are still to be joined (`joinOlder`). */
@@ -3092,10 +3108,17 @@ export class ModelController {
       return;
     }
     this.buildNow = "";
+    if (f.type === "import") {
+      const placed = this.insertShown === JSON.stringify(f) ? this.last?.placed?.[f.id] : undefined, bad = this.insertTool.trouble(f, placed);
+      if (bad && (m.isNew || JSON.stringify(this.store!.feature(f.id)) !== JSON.stringify(f))) { this.missing(m, bad); return; }
+      this.insertTool.finish(f, placed);
+    }
     this.mode = { kind: "none" };
     this.store!.change(m.isNew ? `Add ${f.name}` : `Edit ${f.name}`, d => {
       if (m.isNew) d.features.splice(m.index, 0, f); else d.features[m.index] = f;
       if (m.isNew && d.rollback != null) d.rollback++;
+      const look = m.isNew && this.insertLook?.id === f.id ? this.insertLook : null;
+      if (look && Object.keys(look.look).length) for (let k = 0; k < Math.max(1, look.solids); k++) d.bodies = { ...d.bodies, [k ? `${f.id}#${k + 1}` : f.id]: { ...look.look } };
       // Number of planes: the others at equal steps, all one undo step.
       if (m.isNew && f.type === "plane" && f.mode === "offset") for (let k = 2; k <= this.planeCount; k++) {
         d.features.splice(m.index + k - 1, 0, { ...structuredClone(f), id: uid("f"), name: nextName(d, "plane"), offset: { v: f.offset.v * k, ...(f.offset.expr ? { expr: `(${f.offset.expr})*${k}` } : {}) } });
@@ -3746,29 +3769,47 @@ export class ModelController {
   }
 
   /**
-   * Insert body (FR-FT-130, FR-BODY-005): a STEP, IGES or BREP file read by the kernel into BREP text,
-   * kept in the document as an Imported feature at the rollback bar, then opened for Check and heal.
+   * Insert part (FR-FT-130, FR-BODY-005): a part, STEP, IGES or BREP file as a body of this part, at the rollback bar.
+   * Its panel stays open for the mates that place it; a part stays linked to its file.
    */
   importBodyFile(file?: File) {
     if (!this.store) return;
     const run = async (f: File) => {
       if (f.size > 100 * 1024 * 1024) { toast(t("The file is too large to import (over 100 MB)."), true); return; }
       if (this.mode.kind !== "none") this.exitMode(false);
-      this.setBusy(1);
-      let r: { brep: string; solids: number; faces: number };
-      try {
-        // Insert part (FR-BODY-005): a MöbiusCAD part's result, evaluated on its own.
-        r = f.name.toLowerCase().endsWith(PART_EXT) ? await this.kernel.partBody(await unpackPart(await f.arrayBuffer())) : await this.kernel.importBody(await f.arrayBuffer(), f.name);
+      const store = this.store, id = uid("f_");
+      let feat: ImportFeature;
+      this.insertLook = null;
+      if (f.name.toLowerCase().endsWith(PART_EXT)) {
+        let src: PartDoc;
+        try { src = await unpackPart(await f.arrayBuffer()); } catch (err) { toast(t("The file could not be read: {msg}", { msg: t((err as Error).message) }), true); return; }
+        const got = await this.sourceBody(src);
+        if (!got) return;
+        this.host.keepPartSource?.(src.id, f);
+        const { solids, box, ...keep } = got, tf = box && besideTf(box, this.last?.props?.box ?? null);
+        feat = { id, type: "import", name: this.insertName(f.name), file: f.name, ...keep, tol: { v: 0.1 }, ...(solids ? {} : { heal: true }), ...(tf ? { tf } : {}) };
+        this.insertLook = { id, solids, look: { ...(src.material ? { material: src.material } : {}), ...(src.color ? { color: src.color } : {}) } };
+        this.insertTool.source = { id, doc: src };
+      } else {
+        this.setBusy(1);
+        let r: { brep: string; solids: number; faces: number };
+        try { r = await this.kernel.importBody(await f.arrayBuffer(), f.name); }
+        catch (err) { toast(t("The file could not be read: {msg}", { msg: (err as Error).message }), true); return; }
+        finally { this.setBusy(-1); }
+        if (!r.faces) { toast(t("No faces or solids were found in the file."), true); return; }
+        // Faces without solids (a surface model or a broken file): heal it from the start.
+        feat = { id, type: "import", name: this.insertName(f.name), file: f.name, brep: r.brep, tol: { v: 0.1 }, ...(r.solids ? {} : { heal: true }) };
       }
-      catch (err) { toast(t("The file could not be read: {msg}", { msg: (err as Error).message }), true); return; }
-      finally { this.setBusy(-1); }
-      if (!r.faces) { toast(t("No faces or solids were found in the file."), true); return; }
-      const id = uid("f_");
-      const name = nextName(this.doc, "import");
-      // Faces without solids (a surface model or a broken file): heal it from the start.
-      const feat: ImportFeature = { id, type: "import", name, file: f.name, brep: r.brep, tol: { v: 0.1 }, ...(r.solids ? {} : { heal: true }) };
-      this.store!.change(`Add ${name}`, d => { const at = d.rollback ?? d.features.length; d.features.splice(at, 0, feat); if (d.rollback != null) d.rollback++; });
-      this.editFeature(id);
+      if (this.store !== store) return;
+      if (this.mode.kind !== "none") this.exitMode(false);
+      this.mode = { kind: "feature", draft: feat, index: this.doc.rollback ?? this.doc.features.length, isNew: true };
+      this.draftStart = JSON.stringify(feat);
+      this.host.clearPick();
+      this.renderAll();
+      this.panelFocus();
+      await this.rebuild();
+      // It may stand beside the part, out of the picture.
+      if (feat.tf && this.mode.kind === "feature" && this.mode.draft.id === id) this.host.view?.("fit");
     };
     if (file) { void run(file); return; }
     const browse = () => askFile(`.step,.stp,.iges,.igs,.brep,${PART_EXT}`, f => void run(f));
@@ -3782,6 +3823,14 @@ export class ModelController {
         o => void (async () => run(new File([o.part ? (await packPart(o.part, "")) as BlobPart : o.data!], o.name)))()),
       [t("Browse…"), browse],
     ], r?.width ? r.left : innerWidth / 2, r?.width ? r.bottom + 4 : innerHeight / 3, () => back?.focus());
+  }
+
+  /** An inserted part is named after its file, numbered when the name is taken. */
+  private insertName(file: string) {
+    const stem = file.replace(/\.[^.]+$/, "").trim() || "Part", taken = new Set(this.doc.features.map(f => f.name.toLowerCase()));
+    let n = 1;
+    while (taken.has(`${stem}-${n}`.toLowerCase())) n++;
+    return `${stem}-${n}`;
   }
 
   /**
@@ -4340,7 +4389,14 @@ export class ModelController {
       }
     }, true);
     vp.addEventListener("pointerup", e => {
-      if (this.arrowDrag) { e.stopPropagation(); this.endArrowDrag(); return; }
+      if (this.arrowDrag) {
+        e.stopPropagation();
+        const still = !this.arrowDrag.moved, at = this.mode;
+        this.endArrowDrag();
+        // An inserted part's arrows stand in front of its faces: a click without a drag is meant for the face behind.
+        if (still && at === this.mode && at.kind === "feature" && at.draft.type === "import") this.pickInsert(e);
+        return;
+      }
       if (!onCanvas(e)) return;
       const m = this.mode;
       if (m.kind === "sketch") {
@@ -4386,6 +4442,8 @@ export class ModelController {
       else if (m.kind === "feature" && hasContours(m.draft) && m.focus === "contours") this.pickContour(e, m.draft);
       else if (m.kind === "feature" && m.draft.type === "plane") {
         this.pickPlaneItem(e, m.draft);
+      } else if (m.kind === "feature" && m.draft.type === "import") {
+        this.pickInsert(e);
       } else if (m.kind === "feature" && m.draft.type === "extrude" && this.extrudeTarget(m.draft, m.focus)) {
         const f = m.draft, tg = this.extrudeTarget(f, m.focus)!;
         if (tg === "body") {
@@ -4719,25 +4777,26 @@ export class ModelController {
   }
 
   /** A click in the view: a vertex or an edge right under the pointer, else what a plane pick takes, else a round face. */
-  private pickPlaneItem(e: PointerEvent, f: PlaneFeature) {
+  private pickPlaneItem(e: PointerEvent, f: PlaneFeature) { this.pickItem(e, item => this.takePlaneItem(f, item)); }
+  private pickItem(e: PointerEvent, take: (item: Omit<PlaneItem, "how">) => void) {
     const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect(), ed = this.host.edgeAt(e.clientX, e.clientY)?.edge;
     if (ed) {
       const scr = (p: V3): [number, number] => { const q = v.parts[0] ? v.toWorld(v.parts[0], p).project(v.camera) : new THREE.Vector3(...p).project(v.camera); return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height]; };
       const away = (p: V3) => { const s = scr(p); return Math.hypot(s[0] - e.clientX, s[1] - e.clientY); };
       const ref = this.refOfEdge(ed);
-      if (ref && !ed.closed && Math.min(away(ed.start), away(ed.end)) <= 7) { this.takePlaneItem(f, { point: { edge: ref, at: away(ed.start) <= away(ed.end) ? ed.start : ed.end } }); return; }
+      if (ref && !ed.closed && Math.min(away(ed.start), away(ed.end)) <= 7) { take({ point: { edge: ref, at: away(ed.start) <= away(ed.end) ? ed.start : ed.end } }); return; }
       let near = Infinity;
       for (let k = 0; k + 5 < ed.pts.length; k += 3) {
         const a = scr([ed.pts[k], ed.pts[k + 1], ed.pts[k + 2]]), b = scr([ed.pts[k + 3], ed.pts[k + 4], ed.pts[k + 5]]), dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
         const u = L ? Math.max(0, Math.min(1, ((e.clientX - a[0]) * dx + (e.clientY - a[1]) * dy) / L)) : 0;
         near = Math.min(near, Math.hypot(a[0] + u * dx - e.clientX, a[1] + u * dy - e.clientY));
       }
-      if (ref && near <= 4 && (ed.type === "line" || ed.type === "circle" || ed.type === "arc")) { this.takePlaneItem(f, { line: { edge: ref } }); return; }
+      if (ref && near <= 4 && (ed.type === "line" || ed.type === "circle" || ed.type === "arc")) { take({ line: { edge: ref } }); return; }
     }
     const h = this.host.faceAt(e.clientX, e.clientY), fi = h ? v.parts[0]?.data.faces[h.faceId] : undefined, fr = h && faceAxis(fi ?? undefined) ? this.faceRef(h.faceId) : null;
-    if (fr) { this.takePlaneItem(f, { line: { face: fr } }); return; }
+    if (fr) { take({ line: { face: fr } }); return; }
     const p = this.pickRef(e);
-    if (p) this.takePlaneItem(f, { plane: p });
+    if (p) take({ plane: p });
   }
 
   private planeItemText(i: PlaneItem): string {
@@ -5414,7 +5473,7 @@ export class ModelController {
   private searchable(kind: Mode["kind"] = this.mode.kind): [string, string, string][] {
     const m = { kind };
     if (m.kind !== "none" && m.kind !== "sketch") return [];
-    let fixed: [string, string][] = [["sketch", "Sketch"], ["extrude", "Extrude"], ["cut", "Cut"], ["revolve", "Revolve"], ["fillet", "Fillet"], ["chamfer", "Chamfer"], ["hole", "Hole"], ["thread", "Thread"], ["shell", "Shell"], ["draft", "Draft"], ["mirror", "Mirror"], ["lpattern", "Linear pattern"], ["cpattern", "Circular pattern"], ["plane", "Plane"], ["axis", "Axis"], ["point", "Point"], ["csys", "Coordinate system"], ["import", "Insert body"], ["save", "Save"], ["step", "Export STEP"], ["filter", "Selection filter"], ["undo", "Undo"], ["redo", "Redo"]];
+    let fixed: [string, string][] = [["sketch", "Sketch"], ["extrude", "Extrude"], ["cut", "Cut"], ["revolve", "Revolve"], ["fillet", "Fillet"], ["chamfer", "Chamfer"], ["hole", "Hole"], ["thread", "Thread"], ["shell", "Shell"], ["draft", "Draft"], ["mirror", "Mirror"], ["lpattern", "Linear pattern"], ["cpattern", "Circular pattern"], ["plane", "Plane"], ["axis", "Axis"], ["point", "Point"], ["csys", "Coordinate system"], ["import", "Insert part"], ["save", "Save"], ["step", "Export STEP"], ["filter", "Selection filter"], ["undo", "Undo"], ["redo", "Redo"]];
     // In a sketch: Exit sketch, then the features, which exit the sketch and use it (FR-SK-004).
     if (m.kind === "sketch") fixed = [["exit", "Exit sketch"], ...fixed.filter(([id]) => !FROM_SKETCH_SKIP.has(id))];
     let en = withLang("en", () => [...P3_TOOLS(), ...SURF_TOOLS(), ...SM_TOOLS(), ...WELD_TOOLS()].map(x => [x[0], x[1]] as [string, string]));
@@ -7218,6 +7277,7 @@ export class ModelController {
         return [...(d.copy === "faces" ? [{ focus: "faces", label: t("Faces"), faces: d.faces ?? [] }] : []),
           ...(d.type === "spattern" && d.src === "fill" ? [{ focus: "fregion", label: t("Face"), faces: d.region ? [d.region] : [] }] : [])];
       case "bsplit": return [{ focus: "mplane", label: t("Plane"), faces: pf(d.plane) }];
+      case "import": { const c = this.insertNow(); return c ? this.insertTool.picks(c).map(({ side, ref: r }) => ({ focus: `pm${side}`, label: side === "a" ? c.name() : t("This part"), sel: `[data-pms=${side}]`, faces: [...pf(r.plane), ...(r.line?.face ? [r.line.face] : [])], edges: r.line?.edge ? [r.line.edge] : [] })) : []; }
       default: return [];
     }
   }
@@ -7825,7 +7885,7 @@ export class ModelController {
   // ---------- extrude depth arrow (FR-FT-017, FR-UI-027) ----------
 
   /** The extrude or revolve being edited, or the one selected in the tree (dragging it edits it at once). */
-  private arrowFeature(): ExtrudeFeature | RevolveFeature | EndCapFeature | GussetFeature | SmFlangeFeature | SmHemFeature | SmBaseFeature | FlexFeature | DeformFeature | LinearPatternFeature | PlaneFeature | null {
+  private arrowFeature(): ExtrudeFeature | RevolveFeature | EndCapFeature | GussetFeature | SmFlangeFeature | SmHemFeature | SmBaseFeature | FlexFeature | DeformFeature | LinearPatternFeature | PlaneFeature | ImportFeature | null {
     const m = this.mode;
     // Sheet metal flanges show their arrow while folded only (the flat pattern hides where the flange stands).
     const folded = () => !this.doc.features.some(x => x.type === "smflat" && !x.suppressed);
@@ -7836,6 +7896,7 @@ export class ModelController {
       || (f?.type === "deform" && (f.kind ?? "point") === "point" && !!f.face && !!this.last?.frames[f.id])
       || (f?.type === "deform" && f.kind === "freeform" && this.mode.kind === "feature" && !!this.ffPick(f) && !!this.last?.frames[f.id]?.sp);
     // A linear pattern shows its direction arrows while its panel is open (drag = spacing, click = reverse).
+    if (m.kind === "feature" && m.draft.type === "import") return this.last?.placed?.[m.draft.id]?.free ? m.draft : null;
     if (m.kind === "feature" && m.draft.type === "lpattern") return this.last?.spots?.[m.draft.id]?.some(x => x.key === "@1") ? m.draft : null;
     if (m.kind === "feature") return ok(m.draft) ? m.draft : null;
     // A part that was closed or handed back to its assembly has no store; its last selection must not draw (exam bug 40).
@@ -7864,6 +7925,7 @@ export class ModelController {
     if (f.type === "smflange" || f.type === "smhem") { this.drawFlangeArrow(f); return; }
     if (f.type === "smbase") { this.drawBaseArrow(f); return; }
     if (f.type === "flex") { this.drawFlexArrows(f); return; }
+    if (f.type === "import") { this.drawInsertArrows(f); return; }
     if (f.type === "plane") { this.drawPlaneArrow(f); return; }
     if (f.type === "deform" && f.kind === "freeform") {
       // The picked control point moves along the face's normal there; X/Y/Z moves stay in the panel.
@@ -7999,6 +8061,134 @@ export class ModelController {
     this.handleLabel(f.id, "d1", t("Drag the arrow to change the length along face 1; click to type it"));
     this.placeArrow(P.clone(), u2, f.d2.v, false, "d2");
     this.handleLabel(f.id, "d2", t("Drag the arrow to change the length along face 2; click to type it"));
+  }
+
+  // ---------- Insert part ----------
+
+  /** The inserted part's draft the shown place was solved for. */
+  private insertShown = "";
+  private insertTool = new InsertPartTool(() => uid("m"));
+  /** What a part puts on its body in this one when it goes in: its material and colour. */
+  private insertLook: { id: string; look: { material?: MatRef; color?: V3 }; solids: number } | null = null;
+
+  private insertCtx(f: ImportFeature, index: number): InsertCtx {
+    const unit = this.doc.units.length;
+    return {
+      f, unit, placed: () => this.last?.placed?.[f.id],
+      geo: r => this.planeItemGeo({ ...r, how: "coincident" }),
+      text: r => this.planeItemText({ ...r, how: "coincident" }),
+      datums: () => this.doc.features.slice(0, index).filter(x => (x.type === "plane" || x.type === "axis") && !x.suppressed).map(x => ({ id: x.id, type: x.type as "plane" | "axis", name: featureLabel(x.name) })),
+      std: k => stdLabel(this.doc, k),
+      name: () => featureLabel(f.name),
+      length: v => trimNum(v * UNITS[unit].f, 4),
+      value: (text, q) => evaluate(text, q, q === "angle" ? "deg" : unit, evalVars(this.doc, unit).values),
+      changed: () => this.draftChanged(),
+      redraw: () => { this.renderPanel(); this.drawDecor(); },
+      group: () => "", numField: () => "",
+    };
+  }
+  private insertNow(): InsertCtx | null { const m = this.mode; return m.kind === "feature" && m.draft.type === "import" ? this.insertCtx(m.draft, m.index) : null; }
+
+  /** One arrow per axis from the inserted body's middle: dragging it moves the body as far as its mates let it. */
+  private drawInsertArrows(f: ImportFeature) {
+    const data = this.host.viewer.parts[0]?.data, names = this.last?.faceNames ?? [], tf = this.insertTool.tf({ f, placed: () => this.last?.placed?.[f.id] });
+    const box = new THREE.Box3();
+    data?.edges.forEach(e => { if (names[e.faces[0]]?.startsWith(`${f.id}:`)) for (let i = 0; i + 2 < e.pts.length; i += 3) box.expandByPoint(new THREE.Vector3(e.pts[i], e.pts[i + 1], e.pts[i + 2])); });
+    if (box.isEmpty()) return;
+    const mid = box.getCenter(new THREE.Vector3());
+    const slide = this.last?.placed?.[f.id]?.slide;
+    (["X", "Y", "Z"] as const).forEach((c, i) => {
+      if (slide && !slide[i]) return;
+      const dir = new THREE.Vector3(i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0), v = tf[[3, 7, 11][i]];
+      this.placeArrow(mid.clone().addScaledVector(dir, -v), dir, v, false, `ip${c}`);
+    });
+    this.sizeArrow();
+  }
+
+  /** Takes a click in the view for the mate in hand. */
+  private pickInsert(e: PointerEvent) {
+    const c = this.insertNow();
+    if (!c) return;
+    this.pickItem(e, item => {
+      if (!this.planeItemGeo({ ...item, how: "coincident" })) { toast(t("Pick a plane, a flat or round face, a straight or round edge, or a vertex."), true); return; }
+      const r = item.plane && "face" in item.plane ? item.plane.face.name : item.line?.face?.name ?? item.line?.edge?.faces.join() ?? (item.point && "edge" in item.point ? item.point.edge.faces.join() : "");
+      // An edge both bodies share has a face of each: it counts as the part's own.
+      const own = !!r && r.split(",").every(n => n.startsWith(`${c.f.id}:`));
+      this.insertTool.take(c, item, own);
+    });
+  }
+
+  /** The panel's Update from file or Link to a file, and its configuration list. */
+  private insertSource(f: ImportFeature) {
+    const take = async (src: PartDoc, name: string, config?: string) => {
+      const got = await this.sourceBody(src, config);
+      const m = this.mode;
+      if (!got || m.kind !== "feature" || m.draft.id !== f.id || m.draft.type !== "import") return;
+      Object.assign(m.draft, { brep: got.brep, names: got.names, file: name });
+      if (got.src) m.draft.src = got.src; else delete m.draft.src;
+      this.insertTool.source = { id: f.id, doc: src };
+      this.draftChanged();
+    };
+    return {
+      ok: () => this.ok(),
+      update: () => askFile(PART_EXT, file => void (async () => {
+        try { const src = await unpackPart(await file.arrayBuffer()); this.host.keepPartSource?.(src.id, file); await take(src, file.name); }
+        catch (err) { toast(t("The file could not be read: {msg}", { msg: t((err as Error).message) }), true); }
+      })()),
+      config: (name: string) => { const s = this.insertTool.source; if (s?.id === f.id) void take(s.doc, f.file, name); },
+    };
+  }
+
+  /** A part's body as an inserted part keeps it; null (with the reason said) when it cannot go in. */
+  private async sourceBody(src: PartDoc, config?: string): Promise<{ brep: string; names: string[]; src?: NonNullable<ImportFeature["src"]>; solids: number; box: [V3, V3] | null } | null> {
+    // A part that is this one, or already holds it, would feed on itself: it goes in as a copy.
+    const loop = holdsPart(src, this.doc);
+    const doc = sourceAs(src, config);
+    this.setBusy(1);
+    try {
+      const r = await this.kernel.partBody(doc);
+      if (!r.faces) { toast(t("No faces or solids were found in the file."), true); return null; }
+      if (loop) toast(t("{name} is or holds this part, so it goes in as a copy that does not follow its file.", { name: src.name }), "warn");
+      return { brep: r.brep, names: r.names, ...(loop ? {} : { src: { id: src.id, hash: bodyHash(doc), ...(config ? { config } : {}) } }), solids: r.solids, box: r.box };
+    } catch (err) { toast(t("The file could not be read: {msg}", { msg: t((err as Error).message) }), true); return null; }
+    finally { this.setBusy(-1); }
+  }
+
+  private sourcesBusy = false;
+  private sourcesAt = 0;
+  /** Versions of a source taken over once: undoing the update keeps it undone. */
+  private sourcesTaken = new Set<string>();
+  /**
+   * Linked inserted parts follow their files: after the part opens, comes back to the front or the window does, each
+   * source that changed is built and put in, all in one undo step.
+   */
+  async checkSources() {
+    const store = this.store;
+    if (!store || !this.host.partSource || this.sourcesBusy || this.mode.kind !== "none" || Date.now() - this.sourcesAt < 1500) return;
+    const list = linkedImports(this.doc).filter(f => !this.isFrozen(f.id));
+    if (!list.length) return;
+    this.sourcesBusy = true;
+    this.sourcesAt = Date.now();
+    try {
+      const got = new Map<string, Awaited<ReturnType<ModelController["sourceBody"]>>>();
+      for (const f of list) {
+        const src = await this.host.partSource(f.src.id, f.file).catch(() => null);
+        if (!src || holdsPart(src, this.doc)) continue;
+        const h = bodyHash(sourceAs(src, f.src.config)), key = `${this.doc.id}|${f.id}|${h}`;
+        if (h === f.src.hash || this.sourcesTaken.has(key)) continue;
+        const body = await this.sourceBody(src, f.src.config);
+        this.sourcesTaken.add(key);
+        if (body) got.set(f.id, body);
+      }
+      if (!got.size || this.store !== store || this.mode.kind !== "none") return;
+      const names: string[] = [];
+      store.change("Update inserted parts", d => {
+        for (const f of d.features) { const b = f.type === "import" ? got.get(f.id) : null; if (b && f.type === "import") { f.brep = b.brep; f.names = b.names; if (b.src) f.src = b.src; names.push(featureLabel(f.name)); } }
+      });
+      this.renderAll();
+      void this.rebuild();
+      toast(t("Updated from the changed part: {names}.", { names: names.join(", ") }), "success");
+    } finally { this.sourcesBusy = false; }
   }
 
   /** Flex (FR-FT-105): an arrow on each trim plane, from the bodies' end inwards, dragging its offset. */
@@ -8337,6 +8527,8 @@ export class ModelController {
     }
     this.arrowDrag = f.type === "revolve"
       ? { start: 0, depth: f.angle.v, moved: false, raw: this.pointerAngle(e), key }
+      : f.type === "import"
+        ? { start: this.axisParam(e), depth: this.insertTool.tf(this.insertNow()!)[[3, 7, 11]["XYZ".indexOf(key[2])]], moved: false, key }
       : f.type === "flex" && /^o[xyz]$/.test(key)
         ? { start: this.axisParam(e), depth: (f.origin ?? this.last?.frames[f.id]?.o ?? [0, 0, 0])["xyz".indexOf(key[1])], moved: false, key }
         : key === "ffn" && f.type === "deform"
@@ -8352,7 +8544,7 @@ export class ModelController {
     const m = this.mode, d = this.arrowDrag, a = this.arrow;
     if (m.kind === "feature" && m.draft.type === "revolve" && d && a?.ang) { this.moveAngle(e, m.draft, d); return; }
     if (m.kind === "feature" && m.draft.type === "moveface" && d?.key === "push" && a) { this.movePush(e, m.draft, d); return; }
-    if (m.kind !== "feature" || (m.draft.type !== "extrude" && m.draft.type !== "endcap" && m.draft.type !== "gusset" && m.draft.type !== "smflange" && m.draft.type !== "smhem" && m.draft.type !== "smbase" && m.draft.type !== "flex" && m.draft.type !== "deform" && m.draft.type !== "lpattern" && m.draft.type !== "plane") || !d || !a) return;
+    if (m.kind !== "feature" || (m.draft.type !== "extrude" && m.draft.type !== "endcap" && m.draft.type !== "gusset" && m.draft.type !== "smflange" && m.draft.type !== "smhem" && m.draft.type !== "smbase" && m.draft.type !== "import" && m.draft.type !== "flex" && m.draft.type !== "deform" && m.draft.type !== "lpattern" && m.draft.type !== "plane") || !d || !a) return;
     // Up to reference: the spacing follows the plane; the arrow only reverses on a click.
     if (m.draft.type === "lpattern" && (a.key === "spacing" ? m.draft.upTo : m.draft.upTo2)) return;
     const key = a.key;
@@ -8363,6 +8555,17 @@ export class ModelController {
     const step = 10 ** Math.floor(Math.log10(Math.max(px, 1e-6)));
     const fu = UNITS[units.current].f;
     v = (Math.round((v * fu) / step) * step) / fu;
+    if (m.draft.type === "import") {
+      const c = this.insertNow()!, i = "XYZ".indexOf(key[2]);
+      if (Math.abs(v - this.insertTool.tf(c)[[3, 7, 11][i]]) < 1e-12) return;
+      d.moved = true;
+      this.insertTool.dragTo(c, i, v);
+      const inp = $("#mc-pm").querySelector<HTMLInputElement>(`input[data-k=${key}]`);
+      if (inp) inp.value = trimNum(v * fu, 4);
+      a.obj.position.copy(a.base).addScaledVector(a.dir, v);
+      void this.rebuild();
+      return;
+    }
     if (m.draft.type === "flex" && /^o[xyz]$/.test(key)) {
       // The triad's point moves along a world axis; the box stops following the bodies' centre.
       const f = m.draft, i = "xyz".indexOf(key[1]);
@@ -8917,6 +9120,7 @@ export class ModelController {
         : m.kind === "feature" && (m.draft.type === "fillet" || m.draft.type === "chamfer") ? t("Click edges, or a face for all its edges; click again to remove.")
         : m.kind === "feature" && m.draft.type === "shell" ? this.boxAsk || t("Click the faces to leave open; none makes a closed hollow body.")
         : m.kind === "feature" && m.draft.type === "sketch3d" ? $("#mc-status").textContent
+        : m.kind === "feature" && m.draft.type === "import" ? this.insertTool.step(this.insertCtx(m.draft, m.index))
         : m.kind === "feature" && m.draft.type === "delbody" ? t("Red bodies are deleted. Click a face to pick or drop one.")
         : m.kind === "feature" && m.draft.type === "hole" && m.focus !== "hupto" ? this.holeStep(m.draft)
         : m.kind === "feature" && (m.draft.type === "combine" || m.draft.type === "indent") && m.draft.main && !m.draft.tools.length ? t(m.draft.type === "indent" ? "Click a face of each tool body." : "Click a face of each body to combine with the main body.")
@@ -9881,7 +10085,7 @@ export class ModelController {
       // A feature with an absorbed sketch folds it away (FR-HIS-013).
       const kidsOf = [...absorbed.values()].includes(i), open = !this.closedFeats.has(f.id);
       const twist = kidsOf ? `<button class="icon ft-twist" tabindex="-1" data-a="twist" aria-expanded="${open}" title="${esc(open ? t("Collapse") : t("Expand"))}" aria-label="${esc(open ? t("Collapse") : t("Expand"))}">${chev(open ? "down" : "right")}</button>` : "";
-      return row(f.id, glyph, featureLabel(f.name), runMark + ext + relMark + note + ice + badge + tools, `${hid ? " hid" : ""}${child ? " child" : ""}${inFolder ? " infolder" : ""}${f.suppressed ? " sup" : ""}${i >= end ? " rolled" : ""}${i < frozen ? " frozen" : ""}${editing ? " editing" : ""}${s && !s.ok ? " bad" : ""}${rel}${kidsOf ? " ft-parentrow" : ""}`, ` data-i="${i}"${f.comment ? ` title="${esc(`${featureLabel(f.name)}\n${f.comment}`)}"` : ""} draggable="${m.kind === "none" && i >= frozen}"${kidsOf ? ` aria-expanded="${open}"` : ""}`).replace('<span class="ft-ico"', `${twist}<span class="ft-ico"`);
+      return row(f.id, glyph, featureLabel(f.name), runMark + ext + (f.type === "import" && f.src ? `<span class="ft-ext" title="${esc(t("Linked to {file}", { file: f.file }))}" role="img" aria-label="${esc(t("Linked to {file}", { file: f.file }))}" translate="no">-></span>` : "") + relMark + note + ice + badge + tools, `${hid ? " hid" : ""}${child ? " child" : ""}${inFolder ? " infolder" : ""}${f.suppressed ? " sup" : ""}${i >= end ? " rolled" : ""}${i < frozen ? " frozen" : ""}${editing ? " editing" : ""}${s && !s.ok ? " bad" : ""}${rel}${kidsOf ? " ft-parentrow" : ""}`, ` data-i="${i}"${f.comment ? ` title="${esc(`${featureLabel(f.name)}\n${f.comment}`)}"` : ""} draggable="${m.kind === "none" && i >= frozen}"${kidsOf ? ` aria-expanded="${open}"` : ""}`).replace('<span class="ft-ico"', `${twist}<span class="ft-ico"`);
     };
     // Folders (FR-HIS-009): a folder row comes before its first member; closed folders hide their members.
     const frozen = this.frozenCount();
@@ -10024,6 +10228,11 @@ export class ModelController {
             if (this.doc.features.findIndex(x => x.id === id) >= mm.index) { toast(t("A plane can only stand on planes above it in the tree."), true); return; }
             this.takePlaneItem(mm.draft, item!); return;
           }
+        }
+        if (mm.kind === "feature" && mm.draft.type === "import" && mm.draft.id !== id) {
+          const item = asRef ? { plane: asRef } : this.store!.feature(id)?.type === "axis" ? { line: { axis: id } } : null;
+          if (item && this.doc.features.findIndex(x => x.id === id) >= mm.index) { toast(t("Pick a plane or an axis above {name} in the tree.", { name: featureLabel(mm.draft.name) }), true); return; }
+          if (item) { this.insertTool.take(this.insertNow()!, item, false); return; }
         }
         if (mm.kind === "feature" && mm.draft.type === "extrude") {
           const tg = this.extrudeTarget(mm.draft, mm.focus), pt = this.store!.feature(id)?.type === "point" ? { point: id } : null;
@@ -10256,6 +10465,11 @@ export class ModelController {
     if (f) {
       items.push([f.type === "sketch" ? t("Edit sketch") : t("Edit feature"), () => this.editFeature(f.id)]);
       if (f.type === "extrude" || f.type === "revolve") items.push([t("Edit sketch"), () => void this.editSketch(f.sketch)]);
+      if (f.type === "import" && f.src) {
+        const { src, file } = f;
+        items.push([t("Open its part"), () => void this.host.openPartSource?.(src.id, file).then(ok => { if (!ok) toast(t("{file} was not found: open it with File ▸ Open.", { file }), "warn"); })]);
+        items.push([t("Break link"), () => this.store!.change("Break link", d => { const q = d.features.find(x => x.id === f.id); if (q?.type === "import") delete q.src; })]);
+      }
       if (f.type === "hole" && f.sketch && this.store!.feature(f.sketch)) items.push([t("Edit position sketch"), () => void this.editSketch(f.sketch!)]);
       if (f.type === "sketch") items.push([t("Edit sketch plane"), () => this.editSketchPlane(f.id)]);
       if (canCopy(f)) items.push([t("Copy (Ctrl+C)"), () => { this.copyFeature(f.id); }]);
@@ -10695,7 +10909,7 @@ export class ModelController {
     // A command just opened is only waiting for its first pick: that is the panel's step, not an error, until ✓ is tried.
     const asks = m.isNew && !m.tried && !!status && !status.ok && /^(Pick|Click|Select) /.test(status.message ?? "");
     // What ✓ found missing is said once, in the panel; it goes with the next change of the draft.
-    const lack = m.lack && m.lack.draft === JSON.stringify(f) ? m.lack.text : "";
+    const lack = m.lack && m.lack.draft === JSON.stringify(f) ? m.lack.text : f.type === "import" ? this.insertTool.trouble(f, this.last?.placed?.[f.id]) : "";
     const err = lack ? `<p class="pm-err" role="alert" data-lack>⚠ ${esc(lack)}</p>` : status && !status.ok && !asks ? `<p class="pm-err" role="alert">⚠ ${esc(statusText(status))}</p>` : "";
     this.stepOff = !!err;
     if (asks !== !!this.asking || asks) { this.asking = asks ? statusText(status!) : ""; this.syncModeStatus(); }
@@ -11135,11 +11349,12 @@ export class ModelController {
     if (f.type === "planesurf" || f.type === "extsurf" || f.type === "offsurf" || f.type === "knit" || f.type === "thicken" || f.type === "replaceface" || f.type === "revsurf" || f.type === "loftsurf" || f.type === "trimsurf" || f.type === "fillsurf" || f.type === "extendsurf" || f.type === "untrimsurf") ({ title, body } = this.surfPanel(f, sketches, group, numField, chk));
     if (f.type === "import") {
       const st = this.last?.statuses.find(x => x.id === f.id);
-      title = t("Imported body");
-      body = group(t("File"), `<p class="pm-count" translate="no">${esc(f.file)}</p>`)
+      title = m.isNew ? t("Insert part") : featureLabel(f.name);
+      const c = this.insertCtx(f, m.index);
+      body = this.insertTool.panel({ ...c, group, numField })
         + group(t("Check and heal"), chk("heal", f.heal, t("Check and heal (sew gaps into solids)")) + (f.heal ? numField("tol", t("Tolerance"), f.tol ?? { v: 0.1 }, "length") : "")
-          + ((st?.code === "warning" || st?.code === "note") && st.warning ? `<p class="pm-help" role="status" data-heal>${esc(statusText(st))}</p>` : "")
-          + `<p class="pm-help muted">${esc(t("Healing sews faces whose edges are closer than the tolerance and closes the result into solids."))}</p>`);
+          + (st?.warning?.startsWith("Check and heal") ? `<p class="pm-help" role="status" data-heal>${esc(statusText(st))}</p>` : "")
+          + (f.heal ? `<p class="pm-help muted">${esc(t("Healing sews faces whose edges are closer than the tolerance and closes the result into solids."))}</p>` : ""));
     }
     if (f.type === "heal") {
       const st = this.last?.statuses.find(x => x.id === f.id);
@@ -11177,7 +11392,7 @@ export class ModelController {
         try { v = evaluate(inp.value, q, q === "angle" ? "deg" : unit, evalVars(this.doc, unit).values); }
         catch (err) { inp.setAttribute("aria-invalid", "true"); toast(t((err as ExprError).key ?? String(err), (err as ExprError).params), true); return; }
         // Helix start angle and taper may be 0 or negative.
-        if (!(v > 0) && !(key === "start" || key === "span.start" || key === "taper" || key === "twist" || (f.type === "spattern" && (key === "angle" || (key === "margin" && v >= 0))) || ((key === "angle" || /^groups\.\d+\.angle$/.test(key)) && f.type === "member") || /^vpitch\.0\.h$/.test(key)) && !(key === "clearance" && (f.type === "indent" || f.type === "deform") && v === 0) && !(f.type === "flex" && (key === "angle" || key === "distance" || ((key === "trim1" || key === "trim2") && v >= 0)))) { inp.setAttribute("aria-invalid", "true"); toast(t("The value must be more than 0."), true); return; }
+        if (!(v > 0) && !(key === "start" || (/^mates\.\d+\.value$/.test(key) && v >= 0) || key === "span.start" || key === "taper" || key === "twist" || (f.type === "spattern" && (key === "angle" || (key === "margin" && v >= 0))) || ((key === "angle" || /^groups\.\d+\.angle$/.test(key)) && f.type === "member") || /^vpitch\.0\.h$/.test(key)) && !(key === "clearance" && (f.type === "indent" || f.type === "deform") && v === 0) && !(f.type === "flex" && (key === "angle" || key === "distance" || ((key === "trim1" || key === "trim2") && v >= 0)))) { inp.setAttribute("aria-invalid", "true"); toast(t("The value must be more than 0."), true); return; }
         inp.removeAttribute("aria-invalid");
         const n: Num = isPlain(inp.value) ? { v } : { v, expr: inp.value.trim() };
         // "thin.t" and "draft.angle" live one level down, "vpitch.0.h" two.
@@ -11228,6 +11443,14 @@ export class ModelController {
         if (k === "livePreview") { setPrefs({ livePreview: String(val) as Prefs["livePreview"] }); this.shownBase = ""; this.draftChanged(); return; }
         if (k === "name") { const s = String(val).trim(); if (s) f.name = s === featureLabel(f.name) ? f.name : s; this.renderPanel(); return; }
         if (k === "mode" && (f.type === "axis" || f.type === "point")) { upd(() => { (f as { mode: string }).mode = String(val); delete f.edge; delete f.face; if (f.type === "axis") delete f.planes; if (f.type === "point") delete f.at; }, true); return; }
+        if (f.type === "import" && /^i[pr][XYZ]$/.test(k)) {
+          const c = this.insertCtx(f, m.index);
+          try { this.insertTool.typeAt(c, k, String(val)); }
+          catch (err) { el.setAttribute("aria-invalid", "true"); toast(t((err as ExprError).key ?? String(err), (err as ExprError).params), true); return; }
+          el.removeAttribute("aria-invalid");
+          upd(() => {});
+          return;
+        }
         if (f.type === "flex" && /^o[xyz]$/.test(k)) {
           let v: number;
           try { v = evaluate(String(val), "length", unit, evalVars(this.doc, unit).values); }
@@ -11804,6 +12027,7 @@ export class ModelController {
     pm.querySelector("[data-k=clearContours]")?.addEventListener("click", () => { if (hasContours(f)) { delete f.contours; this.draftChanged(); } });
     pm.querySelector("[data-k=clear]")?.addEventListener("click", () => { if (f.type === "fillet" || f.type === "chamfer") { f.edges = []; this.drawDecor(); this.renderPanel(); void this.rebuild(); } });
     if (f.type === "plane") this.bindPlanePanel(pm, f);
+    if (f.type === "import") this.insertTool.bind(pm, this.insertCtx(f, m.index), this.insertSource(f));
     pm.querySelector("[data-k=focus-axis]")?.addEventListener("click", () => { if (m.kind === "feature") { m.focus = "axis"; this.renderPanel(); this.drawDecor(); } });
     pm.querySelectorAll<HTMLElement>("[data-focus]").forEach(b => b.addEventListener("click", () => { if (m.kind === "feature") { m.focus = b.dataset.focus as Focus; this.renderPanel(); this.drawDecor(); } }));
     // Hole favourites (FR-FT-056): a saved definition (type, size, diameters, end) applied in one go; kept in this browser.
@@ -13909,7 +14133,7 @@ const P3_TOOLS = (): [string, string, string][] => [
   ["projcurve", t("Projected Curve"), t("Projected curve: a sketch projected onto faces")],
   ["rib", t("Rib"), t("Rib: a thin wall from an open sketch line to the body")],
   ["split", t("Split Line"), t("Split line: project a sketch onto faces to split them")],
-  ["import", t("Insert body"), t("Insert body: a part, STEP, IGES or BREP file into this part, with check and heal")],
+  ["import", t("Insert part"), t("Insert part: a part, STEP, IGES or BREP file as a body of this part, placed with mates")],
   ["heal", t("Check-Heal"), t("Check and heal: sew gaps, fix faces and close shells into solids, with a before and after report")],
   ["combine", t("Combine"), t("Combine bodies: add, subtract or keep the common part")],
   ["savebodies", t("Save Bodies"), t("Save bodies: each solid body becomes a part file, with an assembly that puts them together")],

@@ -1436,7 +1436,7 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
       async export(format: "step" | "stl" | "3mf" | "dxf", opts?: { name?: string; quality?: "coarse" | "fine" | "xfine" }): Promise<Exported> {
         return exportOf("part", D(), format, opts);
       },
-      /** Asks for a STEP, IGES or BREP file and adds it as an Insert body feature. */
+      /** Asks for a STEP, IGES or BREP file and adds it as an Insert part feature. */
       async insert(prompt?: string, opts?: { heal?: boolean; name?: string }): Promise<Handle> {
         D();
         const o = optsOf<{ heal: boolean; name: string }>(opts, ["heal", "name"], "part.insert()");

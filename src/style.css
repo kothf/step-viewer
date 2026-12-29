@@ -1458,6 +1458,16 @@ html.desktop :is(#new-part, #new-more, #vault-btn:not(.on), #settings-btn, #them
 /* Assembly mates (FR-MATE-003) */
 .pm-mates { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
 .pm-mates .btn { gap: 4px; }
+/* Insert part: its mates as a list, each with what it joins; the names of the two sides are as long as the files'. */
+.pm-items.pm-pmates { max-height: 180px; }
+.pm-items .pm-mate { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px; border: 0; border-radius: var(--r-s); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pm-items .pm-mate:hover { background: var(--panel); }
+.pm-items .pm-mate.on { background: var(--accent-soft); }
+.pm-items .pm-mate > span:nth-child(2) { min-width: 0; }
+.pm-items .pm-mate small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.pm-items .pm-mate > span:not(:nth-child(2)) { flex: none; }
+.pm-items li.bad .pm-mate { color: var(--danger); }
+.pm-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pm-check { display: flex; align-items: center; gap: 6px; }
 .ft-row.ft-mates .ft-ico, .ft-row.ft-mate .ft-ico { color: var(--accent-text); }
 dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(100vw - 32px)); }
