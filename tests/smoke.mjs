@@ -269,12 +269,24 @@ const limitClose = (x, what) => {
   };
   for (const k of TRACED) if (typeof x[k] === "function") { const f = x[k].bind(x); x[k] = (...a) => { lastCall = `${what}.${k}(${String(a[0] ?? "").slice(0, 160)})`; return f(...a); }; }
 };
+// The page's "load" event does not wait for the app's script (src/start.ts): a page of the app is there once it says so.
+const waitStart = x => {
+  if (typeof x.goto !== "function") return;
+  for (const k of ["goto", "reload"]) {
+    const f = x[k].bind(x);
+    x[k] = async (...a) => {
+      const r = await f(...a);
+      if (new URL(x.url()).pathname.endsWith("/index.html")) await x.waitForFunction(() => "started" in document.documentElement.dataset, null, { timeout: 30_000 });
+      return r;
+    };
+  }
+};
 setInterval(() => {
   if (Date.now() - lastCheck < STALL_MS) return;
   console.error(`STALLED: no check for ${STALL_MS / 60_000} min; block #${blockTimes.at(-1)?.n}, last call ${lastCall}`);
   process.exit(1);
 }, 5000).unref();
-{ const make = browser.newContext.bind(browser); browser.newContext = async o => { const c = await make(o); await c.addInitScript(() => { try { if (localStorage.getItem("mc:simFold") === null) localStorage.setItem("mc:simFold", "[]"); } catch { /* no storage */ } }); limitClose(c, "context"); c.on("page", p => limitClose(p, "page")); return c; }; }
+{ const make = browser.newContext.bind(browser); browser.newContext = async o => { const c = await make(o); await c.addInitScript(() => { try { if (localStorage.getItem("mc:simFold") === null) localStorage.setItem("mc:simFold", "[]"); } catch { /* no storage */ } }); limitClose(c, "context"); c.on("page", p => { limitClose(p, "page"); waitStart(p); }); return c; }; }
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 const errors = [];
 page.on("pageerror", e => errors.push(e.message));
@@ -8038,8 +8050,8 @@ try {
     // first visit: the offline copy takes what the page has loaded from the browser's cache (the app's script came twice
     // before), and the Russian texts are not part of the English start
     const times = re => [...served].filter(([u]) => re.test(u)).reduce((n, [u, k]) => n + k - (before.get(u) ?? 0), 0);
-    const once = { script: times(/\/assets\/index-[\w-]+\.js$/), worker: times(/\/assets\/pdf\.worker-[\w-]+\.mjs$/), ru: /i18n\.ru/.test(await pg.evaluate(async () => (await fetch("index.html")).text())), lang: await pg.evaluate(() => document.documentElement.lang) };
-    check(once.script === 1 && once.worker === 1 && !once.ru && once.lang === "en", `first visit: the offline copy downloads nothing the page already has (${JSON.stringify(once)})`);
+    const once = { script: Math.max(times(/\/assets\/index-[\w-]+\.js$/), times(/\/assets\/main-[\w-]+\.js$/)), started: times(/\/assets\/main-[\w-]+\.js$/) === 1, worker: times(/\/assets\/pdf\.worker-[\w-]+\.mjs$/), ru: /i18n\.ru/.test(await pg.evaluate(async () => (await fetch("index.html")).text())), lang: await pg.evaluate(() => document.documentElement.lang) };
+    check(once.script === 1 && once.started && once.worker === 1 && !once.ru && once.lang === "en", `first visit: the offline copy downloads nothing the page already has (${JSON.stringify(once)})`);
     const swState = await pg.evaluate(async () => { const ks = (await caches.keys()).filter(k => k.startsWith("mobiuscad-")); const c = ks.length ? await caches.open(ks[0]) : null; const urls = c ? (await c.keys()).map(r => new URL(r.url).pathname) : []; const reg = await navigator.serviceWorker.getRegistration(); return { script: new URL(reg.active.scriptURL).search, caches: ks.length, n: urls.length, index: urls.includes("/index.html"), occt: urls.some(u => u.endsWith("occt-import-js.wasm")), full: urls.some(u => u.endsWith("opencascade.full.wasm")), ctl: !!navigator.serviceWorker.controller }; });
     // 1.1053: a file without a hash in its name is asked for as ?v=<hash of its content> (a CDN may hold an older one at the plain address) and kept by path
     const marks = await pg.evaluate(async () => {

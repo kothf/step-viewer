@@ -31,6 +31,11 @@ on:
       - "src/desktop.ts"
       - "src/desktopMenu.ts"
       - "src/selfTest.ts"
+      - "src/start.ts"
+      - "src/i18n.ts"
+      - "src/userConfig.ts"
+      - "vite.config.ts"
+      - "tests/desktop/firststart.sh"
       - "scripts/rust-licenses.mjs"
       - ".github/workflows/desktop.yml"
   # the native reader's OpenCASCADE library is cached from main (a pull request may read main's cache)
@@ -153,6 +158,10 @@ jobs:
             gio info -a standard::icon "$f" | tee /dev/stderr | grep -q "$t"
           done
           test -s /usr/share/doc/mobiuscad/THIRD-PARTY-RUST.txt && test -s /usr/share/doc/mobiuscad/README.mobiuscad-import.txt
+
+      # a first start with an empty home folder, ten times: the page's script must run each time, not only the process
+      - name: First starts
+        run: xvfb-run -a tests/desktop/firststart.sh 10
 
       # ST-1..ST-9 in the installed app (WebGL and the start time are only reported: the runner has no GPU)
       - name: Self-test

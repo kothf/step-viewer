@@ -37,7 +37,10 @@ function initial(): Lang {
 }
 
 let current: Lang = initial();
-if (current === "ru" && !(await loadRussian())) current = "en";
+/** The start language's texts are there (start.ts waits for this before the app is loaded); English when they could not be had. */
+export function langReady(): Promise<void> {
+  return current === "ru" ? loadRussian().then(ok => { if (!ok) current = "en"; }) : Promise.resolve();
+}
 const listeners: (() => void)[] = [];
 
 export const lang = () => current;
