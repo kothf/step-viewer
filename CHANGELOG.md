@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1070.0] - 2026-12-29
+
+### Added
+
+- Toolbox: Panel parts, sized from their makers' drawings: a C14 mains inlet, a 5 x 20 fuse holder, XLR, 6.35 mm and phono (RCA) sockets, a 17 mm potentiometer and toggle switches with one and two poles. The panel gives the holes to make. For jacks, potentiometers and switches click the hole from the outside: the body goes behind the panel.
+- Toolbox: Tubes. Noval and octal sockets, and ECC83, EL84, 6SN7GTB, EL34, 6L6GC and KT88 at the largest size their data sheets allow. Click the middle of a socket to put a tube in it.
+
+### Changed
+
+- The cards of the lock nut, grommet and sockets no longer show their name twice.
+
 ## [1.1069.0] - 2026-12-29
 
 ### Added
@@ -8002,7 +8013,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1069.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1070.0...HEAD
+[1.1070.0]: https://github.com/kothf/step-viewer/compare/v1.1069.0...v1.1070.0
 [1.1069.0]: https://github.com/kothf/step-viewer/compare/v1.1068.0...v1.1069.0
 [1.1068.0]: https://github.com/kothf/step-viewer/compare/v1.1067.0...v1.1068.0
 [1.1067.0]: https://github.com/kothf/step-viewer/compare/v1.1066.0...v1.1067.0
