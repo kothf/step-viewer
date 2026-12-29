@@ -414,6 +414,13 @@ export function initPanels(app: HTMLElement, drawingSide?: () => boolean) {
   };
   $("#nav-toggle").addEventListener("click", () => toggle("left"));
   $("#panel-toggle").addEventListener("click", () => toggle("right"));
+  // The × in a panel's title row: the button that brings the panel back takes the focus.
+  document.querySelectorAll<HTMLElement>("[data-panel-x]").forEach(b => b.addEventListener("click", () => {
+    const side = b.dataset.panelX as "left" | "right";
+    if (isOpen(side)) toggle(side);
+    const back = side === "right" ? $("#rp-tabs [aria-selected=true]") : $("#nav-toggle");
+    (back.offsetParent ? back : $(side === "left" ? "#nav-toggle" : "#panel-toggle")).focus();
+  }));
 
   // Phone sheets
   const nav = $("#g-bottomnav");
@@ -446,7 +453,7 @@ export function initPanels(app: HTMLElement, drawingSide?: () => boolean) {
   }
 
   window.addEventListener("keydown", e => {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.key !== "[" && e.key !== "]")) return;
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || (e.key !== "[" && e.key !== "]")) return;
     e.preventDefault();
     toggle(e.key === "[" ? "left" : "right");
   });
@@ -490,6 +497,7 @@ export function initPanels(app: HTMLElement, drawingSide?: () => boolean) {
     setGerberTabSelector: (f: (t: string) => void) => { selectGerberTab = f; },
     toggle,
     /** Opens a collapsed side panel. */
+    hide: (side: "left" | "right") => { if (isOpen(side)) toggle(side); },
     show: (side: "left" | "right") => { if (!isOpen(side)) toggle(side); },
     apply,
   };

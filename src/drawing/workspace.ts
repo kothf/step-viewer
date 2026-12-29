@@ -938,6 +938,7 @@ export class DrawingWorkspace {
           <div class="drw-ptabs-row">
             <h2 class="drw-pal-h" id="drw-pt-views">${esc(t("View palette"))}</h2>
             <button class="drw-palfold" data-a="palfold" aria-expanded="true" aria-label="${esc(t("Fold the palette"))}" title="${esc(t("Fold the palette"))}">${CHEVRON}</button>
+            <button class="icon panel-x" data-a="hideside" aria-label="${esc(t("Hide this panel (Ctrl+[)"))}" title="${esc(t("Hide this panel (Ctrl+[)"))}">${icon("close", 16)}</button>
           </div>
           <div class="drw-pal" id="drw-pane-views" role="group" aria-labelledby="drw-pt-views">
             <p class="drw-pal-note">${esc(t("Drag a view onto the sheet, or click it and then click the sheet."))}</p>
@@ -993,7 +994,7 @@ export class DrawingWorkspace {
     this.bindPalette(first);
     // The side panel resizes from its edge and keeps its width (FR-UI-002).
     const side = this.el.querySelector<HTMLElement>(".drw-side")!;
-    side.after(makeGrip({ key: "drw-side", axis: "x", sign: 1, def: 280, min: 200, max: () => Math.min(640, window.innerWidth * 0.45), apply: px => { side.style.width = px == null ? "" : `${px}px`; }, label: "Resize the side panel" }));
+    side.after(makeGrip({ key: "drw-side", axis: "x", sign: 1, def: 280, min: 200, max: () => Math.min(640, window.innerWidth * 0.45), apply: px => { side.style.width = px == null ? "" : `${px}px`; }, close: () => document.getElementById("nav-toggle")!.click(), label: "Resize the side panel" }));
     try { if (localStorage.getItem("mc:drwPalFold") === "1") this.foldPalette(true); } catch { /* storage off */ }
     try { this.showCmdTab(localStorage.getItem("mc:drwTab") ?? "layout"); } catch { this.showCmdTab("layout"); }
     new ResizeObserver(() => this.applyViewBox()).observe(this.svg);
@@ -4251,6 +4252,7 @@ export class DrawingWorkspace {
     if (b.dataset.ctab) { this.closeMenus(); this.showCmdTab(b.dataset.ctab, true); return; }
     // A view command that cannot run says why instead of doing nothing.
     if (b.getAttribute("aria-disabled") === "true") { this.closeMenus(); toast(t(b.dataset.why ?? "")); return; }
+    if (a === "hideside") { const nav = document.getElementById("nav-toggle")!; nav.click(); nav.focus(); return; }
     if (a === "palfold") { this.foldPalette(!this.el.querySelector(".drw-side")!.classList.contains("palfold")); return; }
     if (a === "pmclose") { this.cancelMode(); this.selA = null; this.sel = null; this.renderTree(); this.renderProps(); this.renderOverlay(); return; }
     if (b.dataset.orient) { this.closeMenus(); this.startModel(b.dataset.orient as Orient); return; }
@@ -4607,8 +4609,8 @@ export class DrawingWorkspace {
     if (!this.open) return;
     const tgt = e.target as HTMLElement;
     const typing = tgt.matches?.("input, select, textarea");
-    if (tgt.closest?.("dialog")) return;
     const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+    if (tgt.closest?.("dialog") || (!mod && tgt.closest?.("#files, .own-menu"))) return;
     let used = true;
     if (mod && k === "s") void this.save();
     else if (mod && k === "p") void this.exportAs("print");

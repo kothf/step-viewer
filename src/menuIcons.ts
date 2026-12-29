@@ -40,6 +40,7 @@ export type MenuIconName = keyof typeof MI;
 
 // Rules in order: the first whose pattern matches the label's English text wins.
 const RULES: [RegExp, MenuIconName][] = [
+  [/^open folder|^files panel/, "folder"],
   [/^open part/, "openPart"],
   [/^open sub-assembly/, "openAsm"],
   [/^edit in context/, "editPart"],
