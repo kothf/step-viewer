@@ -66,13 +66,13 @@ await pg.waitForTimeout(3000); await idle(pg);
 names = await comps();
 check("IO-11", names.length === 2 && !names.some(n => /^Part1/.test(n)), "The part is replaced by the open STEP file", names.join(", "));
 
-// Insert body in a part.
+// Insert part in a part.
 await file("new-part");
-await cmd(pg, "Insert body");
+await cmd(pg, "Insert part");
 await pg.waitForTimeout(400);
 r = await rows();
 await snap(pg, "insert body");
-check("IO-12", r.some(x => /^Part1/.test(x.text)), "Insert body offers the open documents too", r.map(x => x.text).join(" | "));
+check("IO-12", r.some(x => /^Part1/.test(x.text)), "Insert part offers the open documents too", r.map(x => x.text).join(" | "));
 await pg.getByRole("menuitem", { name: /^Part1/ }).click();
 await pg.waitForTimeout(2500); await idle(pg);
 const vol = await pg.evaluate(() => window.__sv.modeller.doc.features.map(f => f.type).join());

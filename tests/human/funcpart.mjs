@@ -419,7 +419,7 @@ await scenarios(pg, [
     const s = await part(pg);
     check("P-heal", rel(s.v, V0, 1e-6) && /0 free edges before, 0 after/.test(txt) && !s.bad.length, "Check-Heal on a good block finds nothing to heal and keeps the volume", { v: s.v, bad: s.bad });
   }],
-  ["P-insert", "Insert body of an exported STEP, then Recognize Features gives editable features of the same volume", async () => {
+  ["P-insert", "Insert part of an exported STEP, then Recognize Features gives editable features of the same volume", async () => {
     // the model: block with a blind Ø20 hole 10 deep
     await makeBlock(pg);
     await holeCut(pg, -20, 0, 10, 10);
@@ -432,12 +432,12 @@ await scenarios(pg, [
     await (await dl).saveAs(file);
     await newPart(pg);
     const fc = pg.waitForEvent("filechooser", { timeout: 30000 }); fc.catch(() => {});
-    await cmd(pg, "Insert body");
+    await cmd(pg, "Insert part");
     await (await fc).setFiles(file);
     await pg.waitForTimeout(1500); await idle(pg);
     if ((await part(pg)).mode === "feature") await ok(pg);
     const a = await part(pg);
-    check("P-insert", rel(a.v, v1, 1e-4) && a.feats.includes("import") && !a.bad.length, "Insert body of an exported STEP keeps the model's volume", { v: a.v, v1, feats: a.feats, bad: a.bad });
+    check("P-insert", rel(a.v, v1, 1e-4) && a.feats.includes("import") && !a.bad.length, "Insert part of an exported STEP keeps the model's volume", { v: a.v, v1, feats: a.feats, bad: a.bad });
     await cmd(pg, "Recognize Features"); await pg.waitForTimeout(3000); await idle(pg);
     const r = await part(pg);
     check("P-recognize", rel(r.v, v1, 1e-4) && r.feats.some(t => t === "extrude") && r.feats.some(t => t === "hole" || t === "extrude" && r.feats.filter(x => x === "extrude").length > 1) && !r.bad.length, "Recognize Features turns it into editable features of the same volume", { v: r.v, v1, feats: r.feats, bad: r.bad });

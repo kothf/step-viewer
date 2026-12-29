@@ -239,6 +239,8 @@ export function featureRefs(f: Feature): { faces: string[]; features: string[] }
     line(f.about);
     for (const r of f.refs ?? []) { plane(r.plane); line(r.line); if (r.point) { if ("point" in r.point) features.push(r.point.point); else faces.push(...r.point.edge.faces); } }
   }
+  // An inserted part's own faces (`a`) are its own output; what it is mated to stands before it.
+  if (f.type === "import") for (const m of f.mates ?? []) { plane(m.b?.plane); line(m.b?.line); const v = m.b?.point; if (v) { if ("point" in v) features.push(v.point); else faces.push(...v.edge.faces); } }
   if (f.type === "moveface") line(f.axis);
   if (f.type === "wrap") { features.push(f.sketch); if (f.face) faces.push(f.face.name); }
   if (f.type === "hole") { if (f.sketch) features.push(f.sketch); else plane(f.plane); if (f.end === "upto") plane(f.upTo); }

@@ -48,7 +48,7 @@ origin; plate = sheet metal base flange 120 × 80 × 2 (V = 19,200 mm³).
 | P-wrap | Wrap (emboss 1) | 10 × 10 square on Ø40: + 102.5 |
 | P-indent | Indent (cut) | overlap 70 × 60 × 5 out of the target, tool kept |
 | P-heal | Check-Heal | 0 free edges before and after, V |
-| P-insert | Insert body (STEP exported from a block with a hole) | same volume |
+| P-insert | Insert part (STEP exported from a block with a hole) | same volume |
 | P-recognize | Recognize Features | sketch + extrude + hole, same volume |
 | — | Extrude, Cut, Revolve, Plane, up-to ends, thin | `extrude.mjs`, `revaxis.mjs`, `core*.mjs` |
 | — | Fillet, Chamfer, Shell, Hole, Mirror, Linear/Circular/Curve driven pattern | `core.mjs`, `core2.mjs`, `core3.mjs`, `holepos.mjs` |

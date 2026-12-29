@@ -1175,7 +1175,29 @@ export interface ImportFeature {
   brep: string;
   heal?: boolean;
   tol?: Num;
+  /** Insert part: the source part's face names, in the order of the faces of `brep`; the body's faces are `<id>:<name>`, so references hold when the source changes. */
+  names?: string[];
+  /** The part document this body came from, while linked: its id, and what of it the body was made from (`src/model/partSource.ts`). */
+  src?: { id: string; hash: string; config?: string };
+  /** Where the body stands (row-major 3×4; absent = as in its file). The mates are solved from here on every rebuild. */
+  tf?: number[];
+  mates?: PartMate[];
 }
+
+export type PartMateType = "coincident" | "parallel" | "perpendicular" | "tangent" | "concentric" | "distance" | "angle";
+/** What a mate of an inserted part holds on to: a plane or flat face, a line, axis or round face, or a vertex. */
+export type PartMateRef = Pick<PlaneItem, "plane" | "line" | "point">;
+/** A mate between the inserted body (`a`, in its own coordinates; its origin planes and axes are the `std` ones) and the part before it (`b`). One without both does nothing yet. */
+export interface PartMate {
+  id: string; type: PartMateType;
+  a?: PartMateRef; b?: PartMateRef;
+  /** Distance (mm) or angle (rad). */
+  value?: Num;
+  /** As on an assembly's mates (`src/asm/types.ts`). */
+  align?: "aligned" | "anti"; way?: "aligned" | "anti"; flip?: boolean; about?: V3;
+}
+/** Where a rebuild put an inserted part: `bad` = mates that cannot hold together, `lost` = mates whose face, edge or plane is gone, `free` = ways it can still move (0 to 6), `slide` = whether it can still be moved along X, Y and Z. */
+export interface PlacedPart { tf: number[]; bad: string[]; lost: string[]; free: number; slide: [boolean, boolean, boolean] }
 
 /**
  * Check and heal (FR-FT-131): the whole body sewn within `tol`, fixed with ShapeFix and closed shells
