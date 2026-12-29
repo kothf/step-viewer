@@ -82,7 +82,7 @@ const LARGE = {
   hsfischer: rows(`${BOARD} HoleZ2`, ([["25,4", 25.4], ["38,1", 38.1], ["50,8", 50.8], ["63,5", 63.5]] as const).map(([s, l]): [string, number[]] => [`SK 104 ${s} STS`, [34.9, 12.7, l, 1.5, 16, 2.3, 4.5, 3.2, 13.5, 10.8, 6.5, 18.3]]), { src: "Fischer Elektronik SK 104 (fins drawn straight)" }),
   // Outlines as Fischer lists them; its drawings of these four profiles were not to be had, so base and fins are drawn.
   hsprofile: rows("FlangeW Height Length BaseT FinT", ([["SK 31 50", 50, 12, 50, 3, 1.5], ["SK 08 50", 88, 35, 50, 5, 2], ["SK 92 50", 100, 40, 50, 10, 2.5], ["SK 92 75", 100, 40, 75, 10, 2.5], ["SK 92 100", 100, 40, 100, 10, 2.5], ["SK 85 37,5", 160, 40, 37.5, 10, 3], ["SK 85 50", 160, 40, 50, 10, 3], ["SK 85 75", 160, 40, 75, 10, 3], ["SK 85 100", 160, 40, 100, 10, 3]] as const).map(([s, ...v]): [string, number[]] => [s, [...v]]), { src: "Fischer Elektronik list (outside size only)" }),
-  reverb: rows("FlangeW FlangeH Height", [["Type 1, 2 springs", [235, 111, 33]], ["Type 8, 3 springs", [235, 111, 33]], ["Type 4, 2 springs", [425, 111, 33]], ["Type 9, 3 springs", [425, 111, 33]]], { src: "Accutronics part number guide (outside size only)" }),
+  reverb: rows("FlangeW FlangeH Height", [["Type 1, 2 springs", [235, 111, 33]], ["Type 8, 3 springs", [235, 111, 33]], ["Type 4, 2 springs", [425, 111, 33]], ["Type 9, 3 springs", [425, 111, 33]]], { src: "Tube Amp CAD list (outside size only)" }),
 };
 
 const TABLES = { ...SWITCHES, ...KNOBS, ...METERS, ...CANS, ...LARGE };

@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1076.0] - 2026-12-29
+
+### Added
+
+- Toolbox: large electromechanics from their makers' drawings, in five new categories. **Switches**: rocker, toggle (NKK, and Honeywell to MIL-DTL-3950), foot, metal push-button, 22 mm push-button and 12-position rotary switches. **Knobs**: Alcoswitch aluminium and fluted knobs and a turns-counting dial. **Lamps and meters**: LED panel lamps and Hoyt VU meters. **Capacitors**: JJ can capacitors with 1 to 4 sections and the clamps that hold them. **Heatsinks**: Fischer and Aavid.
+- Toolbox: 20 Antek toroidal transformers, a rotary encoder and a reverb tank.
+- The panel gives each part's hole or cut-out with its key way, pin or studs, names the clamp for each can, and says when only the outside size is the maker's.
+- Toolbox search finds a size by the part number in its brackets (CK1030, 43020-0600).
+
+### Changed
+
+- Toolbox: the toggle switches moved from Panel parts to Switches.
+
 ## [1.1075.0] - 2026-12-29
 
 ### Added
@@ -8077,7 +8090,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1075.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1076.0...HEAD
+[1.1076.0]: https://github.com/kothf/step-viewer/compare/v1.1075.0...v1.1076.0
 [1.1075.0]: https://github.com/kothf/step-viewer/compare/v1.1074.0...v1.1075.0
 [1.1074.0]: https://github.com/kothf/step-viewer/compare/v1.1073.0...v1.1074.0
 [1.1073.0]: https://github.com/kothf/step-viewer/compare/v1.1072.0...v1.1073.0

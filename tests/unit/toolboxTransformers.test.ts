@@ -51,7 +51,7 @@ for (const [k, label] of TRANSFORMER_KINDS) test(`toolbox: ${label}: every model
 });
 
 test("toolbox: transformers are listed, found by model and explained", () => {
-  assert.equal(FASTENERS.filter(f => f.group === "Transformers").length, 7);
+  assert.equal(FASTENERS.filter(f => f.group === "Transformers").length, 8);
   for (const [k, label, , first] of TRANSFORMER_KINDS) {
     assert.ok(RU[label] && TRANSFORMER_TABLES[k][first], k);
     for (const [s, r] of Object.entries(TRANSFORMER_TABLES[k])) assert.ok(r.src!.endsWith(s) && Object.values(r.x).every(v => v > 0) && RU[transformerNeeds(r)[0]], s);

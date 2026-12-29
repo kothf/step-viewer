@@ -477,7 +477,7 @@ export function searchFasteners(q: string, shown: (label: string) => string = x 
   if (!words.length) return FASTENERS;
   return FASTENERS.filter(f => {
     const text = `${f.name} ${f.label} ${shown(f.label)} ${f.group} ${shown(f.group)} ${f.kind}${f.inch ? " inch unc ansi" : " metric"}${f.group === "Fans" ? ` ${Object.keys(f.table).join(" ")} fan cooler` : ""}`.toLowerCase();
-    const sizes = Object.entries(f.table).flatMap(([x, r]) => [x, ...(r.also ? r.also.split(", ") : [])]).map(x => x.toLowerCase());
+    const sizes = Object.entries(f.table).flatMap(([x, r]) => [x, ...(/\(([\w-]+)\)$/.exec(x)?.slice(1) ?? []), ...(r.also ? r.also.split(", ") : [])]).map(x => x.toLowerCase());
     // A size matches whole, or by its start from three characters with a digit ("lm8" → LM8UU, "hk10" → HK1010).
     const sizeHit = (w: string) => sizes.includes(w) || (w.length >= 3 && /\d/.test(w) && sizes.some(x => x.startsWith(w)));
     return words.every(w => text.includes(w) || sizeHit(w) || (w.length > 3 && text.includes(w.replace(/s$/, ""))));
@@ -487,7 +487,7 @@ export function searchFasteners(q: string, shown: (label: string) => string = x 
 /** The size a search names ("6н2п", "12ax7", "m6"), or null: whole first, else the first that starts with a word of it. */
 export function sizeInSearch(kind: FastenerKind, q: string): string | null {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const names = Object.entries(fastenerInfo(kind).table).map(([x, r]) => ({ x, all: [x, ...(r.also ? r.also.split(", ") : [])].map(a => a.toLowerCase()) }));
+  const names = Object.entries(fastenerInfo(kind).table).map(([x, r]) => ({ x, all: [x, ...(/\(([\w-]+)\)$/.exec(x)?.slice(1) ?? []), ...(r.also ? r.also.split(", ") : [])].map(a => a.toLowerCase()) }));
   return (names.find(s => s.all.some(a => words.includes(a))) ?? names.find(s => s.all.some(a => words.some(w => w.length >= 3 && /\d/.test(w) && a.startsWith(w)))))?.x ?? null;
 }
 
