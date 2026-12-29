@@ -30,6 +30,7 @@ import { Viewer, type DisplayMode, type Part } from "./viewer/Viewer";
 import { autoColors, filePartKeys, ToneBook } from "./viewer/autoColor";
 import { NavCube } from "./viewer/NavCube";
 import { openDocs } from "./openDocs";
+import type { PartDoc } from "./model/types";
 import { DocTabs, type DocTab } from "./docTabs";
 import { packPart, PART_EXT, toJson, unpackPart } from "./model/file";
 import { journalDrop, journalKeep, onJournalFull, type JournalDoc } from "./model/journal";
@@ -230,23 +231,26 @@ applyThemeToViewer();
 let docs: DocTabs | undefined;
 /** The parked tab of a part, by its document id. */
 const partTabOf = (id: string) => docs?.tabs.find(x => x.kind === "part" && x.state && (x.state as PartTab).store.doc.id === id);
-/** An inserted part's own file: beside the open part, else in the folder it was picked from (desktop app: a page keeps no folders). */
-async function partFileOf(id: string, name: string): Promise<File | null> {
+/** Remembers the folder an inserted part's file is in (desktop app: a page keeps no folders). */
+const keepPartFolder = (id: string, handle: unknown) => { const dir = folderOf(handle); if (dir) void rememberAsmFolder(`part:${id}`, dir); };
+/** An inserted part's own file: beside the open part, else in the folder it was last seen in; another part of the same name is passed over. */
+async function partFileOf(id: string, name: string): Promise<{ file: File; doc: PartDoc } | null> {
   for (const dir of [folderOf(modeller.file), await asmFolder(`part:${id}`)]) {
     if (!dir || await folderAccess(dir, false) !== "granted") continue;
-    const h = await fileIn(dir, name);
-    if (h) return h.getFile();
+    const file = await fileIn(dir, name).then(h => h?.getFile()).catch(() => null);
+    const doc = file && await file.arrayBuffer().then(unpackPart).catch(() => null);
+    if (file && doc?.id === id) return { file, doc };
   }
   return null;
 }
 const modeller = new ModelController({
   openDocs: () => openDocs(docs?.tabs ?? []),
-  partSource: async (id: string, file: string): Promise<import("./model/types").PartDoc | null> => {
+  partSource: async (id: string, file: string): Promise<PartDoc | null> => {
     const tab = partTabOf(id);
-    if (tab) return (tab.state as PartTab).store.doc;
-    const held: Uint8Array | ArrayBuffer | null | undefined = await vaultPanel.partBytes(id).catch(() => null) ?? await partFileOf(id, file).then(f => f?.arrayBuffer());
-    if (!held) return null;
-    const doc = await unpackPart(held instanceof Uint8Array ? held.slice().buffer : held).catch(() => null);
+    if (tab) { const s = tab.state as PartTab; keepPartFolder(id, s.handle); return s.store.doc; }
+    const held = await vaultPanel.partBytes(id).catch(() => null);
+    if (!held) return (await partFileOf(id, file))?.doc ?? null;
+    const doc = await unpackPart(held.slice().buffer as ArrayBuffer).catch(() => null);
     return doc?.id === id ? doc : null;
   },
   openPartSource: async (id: string, file: string): Promise<boolean> => {
@@ -254,12 +258,12 @@ const modeller = new ModelController({
     if (tab) { await docs!.activate(tab.id); return true; }
     const kept = await vaultPanel.modelFile(null, "part", id).catch(() => null);
     if (kept) return vaultPanel.openTied(kept);
-    const f = await partFileOf(id, file);
+    const f = (await partFileOf(id, file))?.file;
     if (!f) return false;
     await modeller.openFile(f, handleOf(f));
     return true;
   },
-  keepPartSource: (id, file) => { const dir = folderOf(handleOf(file)); if (dir) void rememberAsmFolder(`part:${id}`, dir); },
+  keepPartSource: keepPartFolder,
   openSettings: page => openSettings(page),
   runMacro: id => void import("./script/ui").then(m => m.runPinned(macroHost, id)),
   // Event macros (FR-SC-143): only when one is set, so a part without them never loads the macro code.

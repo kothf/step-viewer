@@ -25198,6 +25198,15 @@ return res.maxDisplacement;`);
     const want = Math.round(6000 * 16 - 36 * Math.PI * 16 + 36 * Math.PI * 50);
     check(start.x > 100 && start.bodies === 2 && seated.x === 30 && seated.y === 20 && seated.z === -20 && seated.free === 1 && rows === 2 && apart.z === -12 && /Pin-1/.test(undo) && lifted.z === -6 && Math.abs(followed.v - want) <= 2 && !followed.warn && !errs.length,
       `insert part: a pin from another tab concentric with a hole and level with the plate, 8 mm above it, following both parts (${JSON.stringify({ start, seated, rows, apart, undo, lifted, followed, want, errs })})`);
+    // A plate opened from its file shows the picture kept in it first; the pin changed meanwhile still comes in.
+    const file = [...await ip.evaluate(async () => [...await window.__sv.modeller.partBytes()])];
+    await ip.click('#doc-tabs [data-dt]:has-text("Pin")'); await ip.waitForFunction(() => window.__sv.modeller.doc.name === "Pin"); await idle();
+    await ip.evaluate(() => { window.__sv.modeller.store.change("Longer", d => { d.features[1].depth = { v: 60 }; }); return window.__sv.modeller.rebuild(); }); await idle();
+    await ip.evaluate(b => window.__sv.modeller.openFile(new File([new Uint8Array(b)], "Saved.mcadprt")), file);
+    const longer = want + Math.round(36 * Math.PI * 10);
+    await ip.waitForFunction(v => Math.abs((window.__sv.model.last()?.props?.volume ?? 0) - v) <= 3, longer, { timeout: 60000 }).catch(() => {});
+    const reopened = await ip.evaluate(() => Math.round(window.__sv.model.last()?.props?.volume ?? 0));
+    check(Math.abs(reopened - longer) <= 3 && !errs.length, `insert part 1.1071: a part opened from its file takes over what changed in the inserted part (${JSON.stringify({ reopened, longer, errs })})`);
     await ctx.close();
   }
   // ---------- insert open documents: a STEP file, a part and an assembly open in other tabs go into an assembly ----------
