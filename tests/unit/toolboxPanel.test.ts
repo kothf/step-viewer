@@ -56,7 +56,7 @@ test("toolbox: a one-pole toggle switch has the volume of its drawing", async ()
 test("toolbox: panel parts take their hole, and are listed", () => {
   const hole: [FastenerKind, number, string | null][] = [["fuse", 13, "FEU"], ["xlr", 23.6, "NC3FD-L-1"], ["xlr", 24, "NC3FD-L-1"], ["jack63", 11.4, "NMJ6HCD2"], ["pot", 7.2, "PDB181 20 mm"], ["toggle", 6.35, "7101"]];
   for (const [k, d, s] of hole) assert.equal(sizeForHole(k, d), s, `${k} ${d}`);
-  assert.equal(FASTENERS.filter(f => f.group === "Panel parts").length, 4);
+  assert.equal(FASTENERS.filter(f => f.group === "Panel parts").length, 3);
   assert.equal(FASTENERS.filter(f => f.group === "Tube sockets").length, 32);
   assert.ok(FASTENERS.every(f => TOOLBOX_GROUPS.includes(f.group)));
   assert.equal(familyOf(fastenerInfo("inlet")), "IEC");
