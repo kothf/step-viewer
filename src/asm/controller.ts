@@ -1780,14 +1780,11 @@ export class AsmController {
     pm.dataset.id = "fastener";
     const info = fastenerInfo(f.kind);
     const opt = (v: string, label: string, on: boolean) => `<option value="${esc(v)}"${on ? " selected" : ""}>${esc(label)}</option>`;
-    const tile = (attr: string, id: string, label: string, n: number, on: boolean, ico = "") =>
-      `<button class="tb-cat${on ? " on" : ""}" data-${attr}="${id}" title="${esc(label)}" role="tab" aria-selected="${on}">${ico}<span>${esc(label)}</span><span class="tb-n">${n}</span></button>`;
+    const tile = (attr: string, id: string, label: string, n: number, on: boolean) =>
+      `<button class="tb-cat${on ? " on" : ""}" data-${attr}="${id}" title="${esc(label)}" role="tab" aria-selected="${on}"><span>${esc(label)}</span><span class="tb-n">${n}</span></button>`;
     const cats = f.by === "std"
       ? STANDARD_FAMILIES.map(st => tile("std", st, st === "Maker" ? t("Makers' own") : st, FASTENERS.filter(x => familyOf(x) === st).length, !f.q && f.std === st)).join("")
-      : TOOLBOX_GROUPS.map(gr => {
-        const ks = FASTENERS.filter(x => x.group === gr), k0 = ks[0], sz = fastenerSizes(k0.kind), mid = sz[Math.floor(sz.length / 2)];
-        return tile("cat", gr, t(gr), ks.length, !f.q && f.cat === gr, shapeSvg(fastenerShape(k0.kind, mid, defaultLength(k0.kind, mid)), { w: 30, h: 24, cls: "tb-ico" }));
-      }).join("");
+      : TOOLBOX_GROUPS.map(gr => tile("cat", gr, t(gr), FASTENERS.filter(x => x.group === gr).length, !f.q && f.cat === gr)).join("");
     const by = (v: "type" | "std", label: string) => `<button data-by="${v}" class="${f.by === v ? "on" : ""}" aria-pressed="${f.by === v}">${esc(label)}</button>`;
     const L = info.screw ? f.length : 0, shape = fastenerShape(f.kind, f.size, L);
     const brass = info.group === "Inserts", mat = info.mat ? findMaterial(info.mat) : undefined, grams = shapeVolume(shape) * (mat?.density ?? 7.85) * 1e-3, gText = grams < 10 ? +grams.toFixed(2) : +grams.toFixed(1);
@@ -1795,7 +1792,7 @@ export class AsmController {
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Toolbox"))}</h3><span class="pm-okc"><button class="pm-ok" data-a="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button></span></div>`
       + `<input type="search" class="tb-q" data-f="q" value="${esc(f.q)}" placeholder="${esc(t("Search: M6 nut, 4762, Torx…"))}" aria-label="${esc(t("Search the library"))}" />`
       + `<div class="tb-by" role="group" aria-labelledby="tb-by-l"><span id="tb-by-l">${esc(t("Filter by"))}</span>${by("type", t("Type"))}${by("std", t("Standard"))}</div>`
-      + `<div class="tb-cats" role="tablist" aria-label="${esc(f.by === "std" ? t("Standards") : t("Categories"))}">${cats}</div>`
+      + `<div class="tb-cats"${f.q ? " hidden" : ""} role="tablist" aria-label="${esc(f.by === "std" ? t("Standards") : t("Categories"))}">${cats}</div>`
       + `<div class="tb-cards" data-cards>${this.fastenerCards()}</div>`
       + `<fieldset class="pm-group tb-pick"><legend>${esc(t(info.label))}</legend>`
       + `<div class="tb-view">${shapeSvg(shape, { w: 248, h: 150, dims: true, cls: "tb-svg", label: esc(fastenerName(f.kind, f.size, f.length)) })}</div>`
@@ -1840,6 +1837,7 @@ export class AsmController {
     q.addEventListener("input", () => {
       f.q = q.value;
       pm.querySelectorAll(".tb-cat").forEach(b => { const d = (b as HTMLElement).dataset, on = !f.q && (d.std ? d.std === f.std : d.cat === f.cat); b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
+      pm.querySelector<HTMLElement>(".tb-cats")!.hidden = !!f.q;
       pm.querySelector("[data-cards]")!.innerHTML = this.fastenerCards();
       this.bindCards();
     });

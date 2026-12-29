@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - Toolbox: the toggle switches moved from Panel parts to Switches.
+- Toolbox: categories show their names in full in a more compact list, and give way to the results while you search.
 
 ## [1.1075.0] - 2026-12-29
 
