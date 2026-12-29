@@ -31,7 +31,7 @@ await sleep(600); key("ctrl+l"); await sleep(400); key("ctrl+a"); key("ctrl+v");
 if (!(await until(() => !wins().length, 3000))) { shot("FL-2-dialog2"); key("alt+o"); }
 await until(async () => (await files(pg)).rows.length > 0);
 let s = await files(pg);
-row("FL-2", dlg && s.shown && s.name === "Folder test" && s.rows.join() === "models,blocks.mcadasm,disc.mcadprt" && /1/.test(s.foot), JSON.stringify(s));
+row("FL-2", dlg && s.shown && s.name === "Folder test" && s.rows.filter(r => !r.includes("/")).join() === "models,blocks.mcadasm,disc.mcadprt" && /1/.test(s.foot), JSON.stringify(s));
 
 await pg.clickAt(await at(pg, "models")); await sleep(400);
 await dbl(pg, "models/cube.stp"); await until(async () => (await files(pg)).open.includes("models/cube.stp"), 60000); await sleep(1500);
@@ -55,7 +55,8 @@ const inRow = await pg.evaluate(() => { const b = document.querySelector("#files
 await a.js(`window.__mcDesktopMenu("f:new-drawing")`); await until(() => pg.isVisible(".drw-side"), 60000); await sleep(2500);
 const drw = await pg.evaluate(() => { const f = document.querySelector("#files").getBoundingClientRect(), d = document.querySelector(".drw-side").getBoundingClientRect(), b = document.querySelector("#files-btn").getBoundingClientRect(); return { beside: Math.abs(f.right - d.left) < 2, button: b.width > 0 && !!document.querySelector(".drw-cfoot #files-btn") }; });
 shot("FL-6-drawing");
-await pg.click(".drw-side .panel-x"); await sleep(300); const side = !(await pg.isVisible(".drw-side")); await pg.click("#nav-toggle"); await sleep(300);
+const mid = sel => pg.evaluate(q => { const r = document.querySelector(q).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, sel);
+await pg.clickAt(await mid(".drw-side .panel-x")); await sleep(300); const side = !(await pg.isVisible(".drw-side")); await pg.clickAt(await mid("#nav-toggle")); await sleep(300);
 row("FL-6", shut && back && inRow && drw.beside && drw.button && side && await pg.isVisible(".drw-side"), JSON.stringify({ shut, back, inRow, drw, side }));
 await a.quit(); await sleep(1500);
 

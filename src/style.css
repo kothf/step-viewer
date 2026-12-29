@@ -198,6 +198,8 @@ h4 { margin: 10px 0 4px; font-size: var(--fs-caption); font-weight: 600; color: 
 .right > .panel-top { position: sticky; top: 0; z-index: 2; background: var(--panel); }
 .icon.panel-x { width: 28px; height: 28px; margin-right: 4px; border-color: transparent; background: none; }
 .icon.panel-x:hover { background: var(--panel-2); }
+/* WebKitGTK lays a panel's scroll bar over its last 22 px and takes the clicks there. */
+html.desktop :is(.right, .drw-side) .panel-x { margin-right: 24px; }
 @media (max-width: 767px) { #app.gerber .panel-x:not(.fl-x) { display: none; } }
 @media (min-width: 901px) {
   #app.no-right:not(.gerber) .right .panel-top { border-bottom: 0; }

@@ -26,6 +26,8 @@
 .fl-row.off svg.i3 { opacity: 0.6; }
 .fl-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .fl-open { flex: none; display: none; min-height: 24px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); color: var(--accent-text); font: inherit; font-size: var(--fs-caption); cursor: pointer; }
+/* the desktop app: clear of the scroll bar, which lies over the rows */
+html.desktop .fl-body { padding-right: 24px; }
 .fl-open:hover { border-color: var(--accent); }
 .fl-row:is(:hover, [aria-selected="true"]) .fl-open { display: inline-block; }
 .fl-row:is(:hover, [aria-selected="true"]) .fl-dot { display: none; }
