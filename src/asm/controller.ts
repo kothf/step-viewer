@@ -1870,7 +1870,8 @@ export class AsmController {
     if (!list.length) return `<p class="pm-help muted">${esc(t("Nothing in the library matches that."))}</p>`;
     return list.map(x => {
       const sz = fastenerSizes(x.kind), size = (f.q.trim() && sizeInSearch(x.kind, f.q)) || (sz.includes(f.size) ? f.size : sz[Math.floor(sz.length / 2)]);
-      const label = t(x.label).replace(/\s*\([^)]*\)\s*$/, "");
+      // Two short lines: a transformer's card leaves out the word its category says, so what tells the cards apart shows.
+      const label = t(x.label.replace(/ transformer(?=,|$)/, "")).replace(/\s*\([^)]*\)\s*$/, "");
       return `<button class="tb-card${x.kind === f.kind ? " on" : ""}" data-kind="${x.kind}" draggable="true" aria-pressed="${x.kind === f.kind}" title="${esc(t(x.label))}">`
         + `${shapeSvg(fastenerShape(x.kind, size, defaultLength(x.kind, size)), { w: 44, h: 34, cls: "tb-pic" })}`
         + (x.label.startsWith(x.name) || x.group === "Tubes" || x.group === "Tube sockets" || x.group === "Connectors" || x.group === "Transformers" || isChassisKind(x.kind) ? "" : `<span class="tb-cn" translate="no">${esc(x.name.replace(/^(ISO|DIN) /, ""))}</span>`) + `<span class="tb-cl">${esc(label)}</span></button>`;

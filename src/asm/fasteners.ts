@@ -475,13 +475,15 @@ export function lengthFor(kind: FastenerKind, size: string, want: number): numbe
 export function searchFasteners(q: string, shown: (label: string) => string = x => x): FastenerInfo[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return FASTENERS;
+  // A kind with a size of just that name comes before kinds whose sizes only start with it ("300b": the tube, then the 300BX).
+  const whole = (f: FastenerInfo) => Object.entries(f.table).some(([x, r]) => [x, ...(r.also ? r.also.split(", ") : [])].some(a => words.includes(a.toLowerCase()))) ? 0 : 1;
   return FASTENERS.filter(f => {
-    const text = `${f.name} ${f.label} ${shown(f.label)} ${f.group} ${shown(f.group)} ${f.kind}${f.inch ? " inch unc ansi" : " metric"}${f.group === "Fans" ? ` ${Object.keys(f.table).join(" ")} fan cooler` : ""}`.toLowerCase();
+    const text = `${f.name} ${f.maker ?? ""} ${f.label} ${shown(f.label)} ${f.group} ${shown(f.group)} ${f.kind}${f.inch ? " inch unc ansi" : " metric"}${f.group === "Fans" ? ` ${Object.keys(f.table).join(" ")} fan cooler` : ""}`.toLowerCase();
     const sizes = Object.entries(f.table).flatMap(([x, r]) => [x, ...(/\(([\w-]+)\)$/.exec(x)?.slice(1) ?? []), ...(r.also ? r.also.split(", ") : [])]).map(x => x.toLowerCase());
     // A size matches whole, or by its start from three characters with a digit ("lm8" → LM8UU, "hk10" → HK1010).
     const sizeHit = (w: string) => sizes.includes(w) || (w.length >= 3 && /\d/.test(w) && sizes.some(x => x.startsWith(w)));
     return words.every(w => text.includes(w) || sizeHit(w) || (w.length > 3 && text.includes(w.replace(/s$/, ""))));
-  });
+  }).sort((a, b) => whole(a) - whole(b));
 }
 
 /** The size a search names ("6н2п", "12ax7", "m6"), or null: whole first, else the first that starts with a word of it. */
