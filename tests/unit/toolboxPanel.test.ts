@@ -8,10 +8,11 @@ import { refreshExprs } from "../../src/model/params";
 import { TOOLBOX_GROUPS, FASTENERS, familyOf, fastenerInfo, fastenerPart, fastenerSizes, sizeForHole, type FastenerKind } from "../../src/asm/fasteners";
 import { PANEL_TABLES, type PanelKind } from "../../src/asm/panelParts";
 import { isSocketKind } from "../../src/asm/sockets";
+import { isConnectorKind } from "../../src/asm/connectors";
 import { isTubeKind } from "../../src/asm/tubes";
 import { fastenerShape, shapeSvg } from "../../src/asm/toolboxShape";
 
-const KINDS = (Object.keys(PANEL_TABLES) as PanelKind[]).filter(k => !isTubeKind(k) && !isSocketKind(k));
+const KINDS = (Object.keys(PANEL_TABLES) as PanelKind[]).filter(k => !isTubeKind(k) && !isSocketKind(k) && !isConnectorKind(k));
 const near = (a: number, b: number, tol: number, what: string) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b}`);
 let mod: Modeller | null = null;
 async function build(pd: ReturnType<typeof fastenerPart>) {
@@ -58,7 +59,7 @@ test("toolbox: a one-pole toggle switch has the volume of its drawing", async ()
 test("toolbox: panel parts take their hole, and are listed", () => {
   const hole: [FastenerKind, number, string | null][] = [["fuse", 13, "FEU"], ["xlr", 23.6, "NC3FD-L-1"], ["xlr", 24, "NC3FD-L-1"], ["jack63", 11.4, "NMJ6HCD2"], ["pot", 7.2, "PDB181 20 mm"], ["toggle", 6.35, "7101"]];
   for (const [k, d, s] of hole) assert.equal(sizeForHole(k, d), s, `${k} ${d}`);
-  assert.equal(FASTENERS.filter(f => f.group === "Panel parts").length, 8);
+  assert.equal(FASTENERS.filter(f => f.group === "Panel parts").length, 4);
   assert.equal(FASTENERS.filter(f => f.group === "Tube sockets").length, 32);
   assert.ok(FASTENERS.every(f => TOOLBOX_GROUPS.includes(f.group)));
   assert.equal(familyOf(fastenerInfo("inlet")), "IEC");
