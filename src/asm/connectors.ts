@@ -36,7 +36,17 @@ const MAINS = {
   inletsw: { DC11: { d: 3.2, src: "Schurter DC11", x: { FlangeW: 44, FlangeH: 34, FlangeT: 2, FrontW: 27.3, FrontH: 31.3, FrontT: 2.2, HolePitch: 36, HoleDia: 3.2, BodyW: 27, BodyH: 31.15, BodyD: 17.9, TermL: 32.3, CutW: 27.6, CutH: 31.6 } } },
   inletsf: { DD11: { d: 3.25, src: "Schurter DD11", x: { FlangeW: 65, FlangeH: 30.5, FlangeT: 2.5, FrontW: 46.7, FrontH: 27.7, FrontT: 2.5, HolePitch: 56, HoleDia: 3.25, BodyW: 46.6, BodyH: 27.1, BodyD: 22.9, TermL: 33.1, CutW: 47.1, CutH: 28.1 } } },
   c20s: { "PX0598/15/63": { d: 32.3, src: "Bulgin PX0598", x: { FlangeW: 35, FlangeH: 27, FlangeT: 3.2, BodyW: 32, BodyH: 24, BodyD: 20.2, TermL: 31.3, CutW: 32.3, CutH: 24.3 } } },
+  // Terminals: solder, 6.3 mm tabs. PX0675 measures its depth from the back of the flange, like the others here.
+  outletf: Object.fromEntries([["6600.3100", "Schurter 6600-3", 50, 28, 3, 3.5, 21, 24.1, 32.5, 24.8], ["6600.3300", "Schurter 6600-3", 50, 28, 3, 3.5, 21, 27.5, 32.5, 24.8], ["PX0675/28", "Bulgin PX0675", 49.6, 28.8, 2.6, 3.4, 23.8, 33.1, 32.26, 24.77], ["PX0675/63", "Bulgin PX0675", 49.6, 28.8, 2.6, 3.4, 23.8, 35.4, 32.26, 24.77]].map(([s, src, FlangeW, FlangeH, FlangeT, HoleDia, BodyD, TermL, CutW, CutH]) =>
+    [s, { d: HoleDia, src, also: "IEC320", x: { FlangeW, FlangeH, FlangeT, HolePitch: 40, HoleDia, BodyW: 32.2, BodyH: 24.5, BodyD, TermL, CutW, CutH } } as PRow])),
   outlet: { "6600.4115": { d: 32.5, src: "Schurter 6600-4", x: { FlangeW: 35, FlangeH: 28, FlangeT: 3, BodyW: 32.2, BodyH: 24.5, BodyD: 21, TermL: 24.1, CutW: 32.5, CutH: 24.8 } } },
+};
+
+// Rewirable mains connectors for a cable. z = 0 is the face of the panel connector they are pushed into, the cable goes up.
+// BodyL (without the cable's sleeve) and TotalL are the drawings'; how much of it goes in (NoseL) is drawn.
+const CORDS = {
+  cordc13: { "4782": { d: 1, src: "Schurter 4782", also: "IEC320", x: { BodyW: 28.7, BodyH: 21, BodyL: 62, TotalL: 87.5, NoseL: 18.3, NoseW: 22.9, NoseH: 15.6, SleeveDia: 12 } } },
+  cordc14: { PX0686: { d: 1, src: "Bulgin PX0686", also: "IEC320", x: { BodyW: 29, BodyH: 22.6, BodyL: 51.2, TotalL: 78.6, NoseL: 14.5, SleeveDia: 11 } } },
 };
 
 // ---- Jacks, posts, DIN ----
@@ -97,7 +107,7 @@ const MOLEX = {
   mfjrr: Object.fromEntries(COLS.map((c, i): [string, PRow] => [`${size(2, c)} (5557)`, { d: 1, src: "Molex SD-5557-003", x: { BodyW: +(5.4 + 4.2 * i).toFixed(2), BodyH: 9.6, BodyL: 10.7, TotalL: 19.6, LatchW: 3.4, LatchH: 1 } }])),
   megafit: Object.fromEntries([8.35, 12.05, 17.75, 23.45, 29.15, 34.85].map((BodyW, i): [string, PRow] => [`${size(2, i + 1)} (171692)`, { d: 1, src: "Molex SD-171692", x: { BodyW, BodyH: 12.4, BodyL: 14, TotalL: 24.92, LatchW: 5, LatchH: 1.86 } }])),
 };
-const TABLES = { ...D_SIZE, ...MAINS, ...SMALL, ...COAX, ...ROUND, ...MOLEX };
+const TABLES = { ...D_SIZE, ...MAINS, ...CORDS, ...SMALL, ...COAX, ...ROUND, ...MOLEX };
 export type ConnectorKind = keyof typeof TABLES;
 export const CONNECTOR_TABLES: Record<ConnectorKind, Record<string, PRow>> = TABLES;
 const NYLON = "Nylon PA66-GF30", BRASS = "Brass CuZn39Pb3 (free cutting)", STEEL = "Steel S235JR";
@@ -107,18 +117,20 @@ export const CONNECTOR_KINDS: [ConnectorKind, string, string, string, string, st
   ["jackd", "Jack 6.35 mm, locking, D size", "Jack", "Neutrik", NYLON], ["jackth", "Jack 6.35 mm, 3/8 in bush", "Jack", "Switchcraft", NYLON], ["rcad", "Phono (RCA) socket, D size", "Phono (RCA) socket", "Neutrik", BRASS], ["din", "DIN socket, 3 to 8 contacts", "DIN socket", "Switchcraft", STEEL, "57GB5FX"],
   ["banana", "Banana socket, 4 mm", "Banana socket", "Keystone Electronics", BRASS], ["bpost", "Binding post, 4 mm", "Binding post", "Pomona", BRASS], ["dcjack", "DC power jack", "DC power jack", "Switchcraft", BRASS, "722A"],
   ["powercon", "powerCON mains inlet, D size", "powerCON inlet", "Neutrik", NYLON], ["true1", "powerCON TRUE1 mains inlet, D size", "powerCON TRUE1 inlet", "Neutrik", NYLON],
-  ["inletsw", "Mains inlet C14 with switch", "Mains inlet", "Schurter", NYLON], ["inletsf", "Mains inlet C14 with switch and fuses", "Mains inlet", "Schurter", NYLON], ["c18", "Mains inlet C18, no earth", "Mains inlet", "Bulgin", NYLON], ["c20", "Mains inlet C20, 16 A", "Mains inlet", "Bulgin", NYLON], ["c20s", "Mains inlet C20, snap-in", "Mains inlet", "Bulgin", NYLON], ["outlet", "Mains outlet C13, snap-in", "Mains outlet", "Schurter", NYLON],
+  ["inletsw", "Mains inlet C14 with switch", "Mains inlet", "Schurter", NYLON], ["inletsf", "Mains inlet C14 with switch and fuses", "Mains inlet", "Schurter", NYLON], ["c18", "Mains inlet C18, no earth", "Mains inlet", "Bulgin", NYLON], ["c20", "Mains inlet C20, 16 A", "Mains inlet", "Bulgin", NYLON], ["c20s", "Mains inlet C20, snap-in", "Mains inlet", "Bulgin", NYLON], ["outletf", "Mains outlet C13, two screws", "Mains outlet", "Schurter", NYLON], ["outlet", "Mains outlet C13, snap-in", "Mains outlet", "Schurter", NYLON], ["cordc13", "Mains cable socket C13", "Mains cable socket", "Schurter", NYLON], ["cordc14", "Mains cable plug C14", "Mains cable plug", "Bulgin", NYLON],
   ["bnc", "BNC socket", "BNC socket", "Amphenol", BRASS], ["bncd", "BNC coupler, D size", "BNC coupler", "Neutrik", NYLON], ["sma", "SMA coupler", "SMA coupler", "Amphenol", BRASS], ["nconn", "N socket, square flange", "N socket", "Amphenol", BRASS], ["uhf", "UHF socket SO-239", "UHF socket", "Amphenol", BRASS],
   ["rj45", "Ethernet RJ45 socket, D size", "RJ45 socket", "Neutrik", NYLON], ["usbd", "USB coupler, D size", "USB coupler", "Neutrik", NYLON], ["hdmi", "HDMI coupler, D size", "HDMI coupler", "Neutrik", NYLON], ["ipdata", "USB or Ethernet coupler, sealed", "Sealed coupler", "Bulgin", NYLON],
   ["dsub", "D-sub socket, 9 to 50 contacts", "D-sub socket", "Amphenol", STEEL], ["ms3102", "Round connector MS3102 (MIL-DTL-5015)", "MS3102", "Amphenol", "Aluminium 6061", "18"], ["m12", "M12 socket, 4 contacts (IEC 61076-2-101)", "M12 socket", "Phoenix Contact", BRASS], ["hr10", "Round push-pull connector HR10", "HR10", "Hirose", BRASS], ["xt60", "XT60 power plug for a panel", "XT60 plug", "Amass", NYLON],
   ["mfjr", "Molex Mini-Fit Jr. panel plug", "Mini-Fit Jr. plug", "Molex", NYLON, "2x2 (5559)"], ["mfjrr", "Molex Mini-Fit Jr. cable socket", "Mini-Fit Jr. socket", "Molex", NYLON, "2x2 (5557)"], ["mf3", "Molex Micro-Fit 3.0 panel plug, two rows", "Micro-Fit plug", "Molex", NYLON, "2x3 (43020-0600)"], ["mf3s", "Molex Micro-Fit 3.0 panel plug, one row", "Micro-Fit plug", "Molex", NYLON, "1x4 (43640)"], ["mx093", "Molex .093 in panel plug", "Molex .093 plug", "Molex", NYLON, "1x3 (19-09-2038)"], ["megafit", "Molex Mega-Fit cable socket", "Mega-Fit socket", "Molex", NYLON, "2x2 (171692)"],
 ];
 export const isConnectorKind = (k: string): k is ConnectorKind => k in TABLES;
+/** Connectors on the end of a cable. */
+export const CONNECTORS_CABLE: string[] = ["mfjrr", "megafit", "cordc13", "cordc14"];
 export const isDSize = (k: string) => k in D_SIZE;
 /** Connectors whose body is inside the case, their front going out through the panel. */
 export const CONNECTORS_INSIDE: string[] = ["jackth", "dcjack", "nconn", "m12", "xt60", "mfjr", "mf3", "mf3s", "mx093"];
 /** Connectors placed by one of their screw holes (their cut-out is no circle). */
-export const ON_SCREW_HOLE: string[] = ["inlet", "c18", "c20", "inletsw", "inletsf", "dsub", "xt60"];
+export const ON_SCREW_HOLE: string[] = ["inlet", "c18", "c20", "inletsw", "inletsf", "outletf", "dsub", "xt60"];
 
 const box = (name: string, z: E, l: E, w: E, h: E, at?: [E, E], extra: Partial<Step> = {}): Step => ({ name, z, l, r: [w, h], ...(at ? { at } : {}), ...extra });
 const cyl = (name: string, z: E, l: E, c: E, extra: Partial<Step> = {}): Step => ({ name, z, l, c, ...extra });
@@ -132,6 +144,7 @@ export function connectorSteps(kind: ConnectorKind, x: X): Step[] {
   // Sizes of one kind may differ in their contacts only: the row is known by its own record of sizes.
   const k = (name: string) => K(x, name), row = Object.entries(CONNECTOR_TABLES[kind]).find(([, r]) => r.x === x)?.[0];
   if (isDSize(kind)) return dSteps(kind, k);
+  if (kind in CORDS) return cordSteps(kind, k);
   if (kind in MAINS) return mainsSteps(kind, x, k);
   const square = (T: E): Step[] => { const p = half(k("HolePitch")); return [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([i, j]) => cyl("Screw hole", Z, T, k("HoleDia"), { ...CUT, at: [mul(p, i), mul(p, j)] })); };
   switch (kind) {
@@ -251,22 +264,31 @@ function dSteps(kind: ConnectorKind, k: (name: string) => E): Step[] {
 }
 
 /** Mains inlets and outlets: the first screw hole on the axis, or the middle when they snap in. */
+/** Where the contacts of a C13 / C14 pair are, seen from the front of the panel. */
+const C13 = [[-7, -2], [7, -2], [0, 2]];
+function cordSteps(kind: ConnectorKind, k: (name: string) => E): Step[] {
+  const N = k("NoseL"), B = sub(k("BodyL"), N), R = sub(k("TotalL"), N), W = k("BodyW"), H = k("BodyH"), D = k("SleeveDia"), sleeve = cyl("Cable sleeve", sub(B, n(1)), add(sub(R, B), n(1)), D), cable = cyl("Cable hole", sub(R, n(18)), n(18), sub(D, n(3)), CUT);
+  const screw = box("Screw recess", n(18), n(5), n(5), n(1), [Z, half(H)], CUT);
+  if (kind === "cordc13") return [box("Nose", neg(N), add(N, n(1)), k("NoseW"), k("NoseH"), undefined, { bevel: n(3) }), box("Body", Z, B, W, H, undefined, { bevel: n(3) }), sleeve, cable, screw, ...C13.map(([a, b]) => box("Slot", neg(N), n(15), n(2.6), n(4.8), [n(a), n(b)], CUT))];
+  // C14: the shell goes round the insert of the outlet, the blades end a little inside it.
+  return [box("Body", neg(N), add(N, B), W, H, undefined, { bevel: n(4) }), box("Recess", neg(N), add(N, n(1.5)), n(24), n(16.5), undefined, { ...CUT, bevel: n(3.5) }), ...C13.map(([a, b]) => box("Blade", neg(sub(N, n(2))), add(N, n(0.5)), n(2), n(4), [n(a), n(b)])), sleeve, cable, screw];
+}
 function mainsSteps(kind: ConnectorKind, x: X, k: (name: string) => E): Step[] {
   const C = x.HolePitch ? half(k("HolePitch")) : Z, at: [E, E] = [C, Z], T = k("FlangeT"), top = x.FrontT ? add(T, k("FrontT")) : T, B = k("BodyD"), R = k("TermL");
   const P = (dx: number, dy: number): [E, E] => [add(C, n(dx)), n(dy)];
   const term = (dx: number, dy: number, w = 2, h = 6.3): Step => box("Terminal", neg(R), add(R, n(1)), n(w), n(h), P(dx, dy));
   const pocket = (w: number, h: number, dx = 0, dy = 0, deep = 14) => box("Recess", sub(top, n(deep)), n(deep), n(w), n(h), P(dx, dy), { ...CUT, bevel: n(4) });
-  const out: Step[] = [box("Flange", Z, T, k("FlangeW"), k("FlangeH"), at, { bevel: n(x.HolePitch ? +Math.min(9, x.FlangeH * 0.28).toFixed(1) : 1.5) })];
+  const out: Step[] = [box("Flange", Z, T, k("FlangeW"), k("FlangeH"), at, { bevel: n(kind === "outletf" ? 10.5 : x.HolePitch ? +Math.min(9, x.FlangeH * 0.28).toFixed(1) : 1.5) })];
   if (x.FrontT) out.push(box("Front", T, k("FrontT"), k("FrontW"), k("FrontH"), at));
-  out.push(box("Body", neg(B), B, k("BodyW"), k("BodyH"), at));
+  out.push(box("Body", neg(B), B, k("BodyW"), k("BodyH"), at, kind === "outletf" ? { bevel: n(1.5) } : {}));
   if (kind === "c18") out.push(pocket(24, 16), term(-7, 0), term(7, 0));
   else if (kind === "c20" || kind === "c20s") out.push(pocket(29, 21), term(-8, -3.5, 8, 2), term(8, -3.5, 8, 2), term(0, 4.5, 8, 2));
   else if (kind === "inletsw") out.push(pocket(24, 16.5, 0, -6), term(-7, -6), term(7, -6), term(0, -9.5), box("Switch opening", sub(top, n(5)), n(5), n(23), n(11), P(0, 9.2), CUT), box("Switch", sub(top, n(6)), n(6), n(21), n(9.5), P(0, 9.2)));
   else if (kind === "inletsf") out.push(pocket(17, 24, 13, 0), term(12, -7, 6.3, 2), term(12, 7, 6.3, 2), term(16, 0, 6.3, 2), box("Switch opening", sub(top, n(5)), n(5), n(13), n(24), P(-15.6, 0), CUT), box("Switch", sub(top, n(6)), n(6), n(11.5), n(22), P(-15.6, 0)), box("Fuse drawer", sub(top, n(0.6)), n(0.6), n(10), n(24), P(-2.5, 0), CUT));
   else {
     // C13 outlet: a groove round the insert, three slots.
-    const contacts = [[-7, -2], [7, -2], [0, 2]];
-    out.push(pocket(28.5, 21, 0, 0, 15), box("Insert", neg(B), add(B, sub(T, n(0.5))), n(22.4), n(15), at, { bevel: n(3) }), ...contacts.map(([a, b]) => box("Slot", sub(T, n(12)), n(12), n(2.6), n(4.8), P(a, b), CUT)), ...contacts.map(([a, b]) => box("Terminal", neg(R), sub(R, B), n(1), n(4), P(a, b))));
+    const contacts = C13;
+    out.push(pocket(29.6, 23.2, 0, 0, 15), box("Insert", neg(B), add(B, sub(T, n(0.5))), n(22.4), n(15), at, { bevel: n(3) }), ...contacts.map(([a, b]) => box("Slot", sub(T, n(12)), n(12), n(2.6), n(4.8), P(a, b), CUT)), ...contacts.map(([a, b]) => box("Terminal", neg(R), sub(R, B), n(1), n(4), P(a, b))));
   }
   if (!x.HolePitch) out.push(box("Snaps", n(-6), n(4), n(10), add(k("BodyH"), n(1.6))));
   if (kind === "c20s") out.push(box("Recess", n(-7), n(6), n(12), n(20), undefined, CUT), term(0, 4.5, 8, 2));
@@ -282,7 +304,7 @@ export function connectorNeeds(kind: ConnectorKind, r: PRow): [string, Record<st
   else if (kind === "mfjr" || kind === "mf3" || kind === "mf3s") out.push(["Cut-out {w} x {h} mm, with a {a} x {b} mm slot across it for the ears and a {k} mm wide key up to {m} mm.", { w: x.CutW, h: x.CutH, a: x.SlotW, b: x.SlotH, k: x.KeyW, m: x.KeyH }]);
   else if (x.CutW) out.push(x.HolePitch ? ["Cut-out {w} x {h} mm, two Ø{d} mm holes {p} mm apart.", { w: x.CutW, h: x.CutH, d: x.HoleDia, p: x.HolePitch }] : ["Cut-out {w} x {h} mm. It snaps in: no screws.", { w: x.CutW, h: x.CutH }]);
   else if (kind === "dsub") out.push(["Two Ø{d} mm holes {p} mm apart, a cut-out for the {w} x {h} mm body between them.", { d: x.HoleDia, p: x.HolePitch, w: x.BodyW, h: x.BodyH }]);
-  else if (kind === "mfjrr" || kind === "megafit") out.push(["On a cable: no hole needed.", {}]);
+  else if (CONNECTORS_CABLE.includes(kind)) out.push(["On a cable: no hole needed.", {}]);
   else if (x.Side) out.push(["Panel hole Ø{d} mm, four Ø{s} mm holes in a {p} mm square.", { d: mm(r.D!), s: mm(x.HoleDia), p: mm(x.HolePitch) }]);
   else if (kind === "din") out.push(["Panel hole from Ø{d} mm, two Ø{s} mm holes {p} mm apart.", { d: r.D!, s: x.HoleDia, p: x.HolePitch }]);
   else if (kind === "m12") out.push(["Panel hole Ø{d} mm with two flats {f} mm apart.", { d: r.D!, f: x.CutFlat }]);

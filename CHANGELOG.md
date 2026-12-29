@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1078.0] - 2026-12-29
+
+### Added
+
+- Toolbox: mains outlet C13 on two screws (Schurter 6600-3, Bulgin PX0675), and the rewirable cable connectors that go with it and with the C14 inlets: a C13 cable socket (Schurter 4782) and a C14 cable plug (Bulgin PX0686).
+
+### Fixed
+
+- Toolbox: the opening of the snap-in C13 outlet was drawn too small for a C14 plug.
+
 ## [1.1077.0] - 2026-12-29
 
 ### Added
@@ -8103,7 +8113,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1077.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1078.0...HEAD
+[1.1078.0]: https://github.com/kothf/step-viewer/compare/v1.1077.0...v1.1078.0
 [1.1077.0]: https://github.com/kothf/step-viewer/compare/v1.1076.0...v1.1077.0
 [1.1076.0]: https://github.com/kothf/step-viewer/compare/v1.1075.0...v1.1076.0
 [1.1075.0]: https://github.com/kothf/step-viewer/compare/v1.1074.0...v1.1075.0
