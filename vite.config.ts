@@ -37,6 +37,32 @@ const iconUrls: Plugin = {
   },
 };
 
+// src/start.ts loads the app (src/main.ts) once the language is ready. The page names the app's files itself, so they are
+// fetched together with that first script, and its styles are there before the first paint.
+const appFirst: Plugin = {
+  name: "app-first",
+  apply: "build",
+  transformIndexHtml: { order: "post", handler(html, ctx) {
+    const chunks = Object.values(ctx.bundle ?? {}).filter(c => c.type === "chunk");
+    const main = chunks.find(c => c.moduleIds.some(m => m.endsWith("/src/main.ts")));
+    if (!main) throw new Error("index.html: no chunk for src/main.ts");
+    const files = new Set<string>(), css = new Set<string>();
+    const add = (name: string) => {
+      const c = chunks.find(x => x.fileName === name);
+      if (!c || files.has(name)) return;
+      files.add(name);
+      c.viteMetadata?.importedCss.forEach(f => css.add(f));
+      c.imports.forEach(add);
+    };
+    add(main.fileName);
+    const has = (f: string) => html.includes(`"./${f}"`);
+    return [
+      ...[...files].filter(f => !has(f)).map(f => ({ tag: "link", attrs: { rel: "modulepreload", crossorigin: true, href: `./${f}` }, injectTo: "head" as const })),
+      ...[...css].filter(f => !has(f)).map(f => ({ tag: "link", attrs: { rel: "stylesheet", crossorigin: true, href: `./${f}` }, injectTo: "head" as const })),
+    ];
+  } },
+};
+
 // The files in occt/ keep their names from release to release; "?v=<hash of the content>" is their address for the
 // page and for the service worker alike (src/occtUrl.ts), so an unchanged kernel is not downloaded again.
 const occtMarks = () => {
@@ -51,7 +77,7 @@ export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(version), __BUILD_IDS__: JSON.stringify(buildIds()), __OCCT_MARKS__: JSON.stringify(occtMarks()) },
   worker: { format: "es" },
   // credits.json + THIRD-PARTY-LICENSES.txt for the About page; occt-import-js is loaded from occt/ at runtime
-  plugins: [icons, iconUrls, sw({ version }), credits({
+  plugins: [icons, iconUrls, appFirst, sw({ version }), credits({
     extra: [
       { dir: "node_modules/@fontsource-variable/inter", entry: { name: "Inter", author: "The Inter Project Authors", url: "https://rsms.me/inter/" },
         files: ["node_modules/@fontsource-variable/inter/LICENSE"], note: "The interface font (Latin, Cyrillic and Greek letters), unmodified." },
@@ -69,5 +95,6 @@ export default defineConfig({
     // package.json names one maintainer; the licence names the copyright holders
     overrides: { three: { author: "three.js authors" }, jspdf: { author: "James Hall, yWorks GmbH" }, "dejavu-fonts-ttf": { license: "Bitstream Vera Fonts License (DejaVu changes: public domain)", author: "Bitstream, DejaVu fonts team" } },
   })],
-  build: { target: "es2022", chunkSizeWarningLimit: 1500 },
+  // three.js in a file of its own: it stays the same from release to release, so an update does not fetch it again
+  build: { target: "es2022", chunkSizeWarningLimit: 1500, rollupOptions: { output: { manualChunks: { three: ["three"] } } } },
 });

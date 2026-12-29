@@ -82,6 +82,7 @@ the bug: which other place to check, which test to add, what to document. Every 
 - **B11** · `mobiuscad --self-test out.json` → JSON written, ST-1..ST-9 pass (`scripts/self-test-check.mjs`).
 - **B12** · Start with no network at all (`unshare -n`) → same as B1 (no wait on a network call).
 - **B13** · Start time from launch to Start card ≤ 10 s cold, ≤ 5 s warm.
+- **B14** · Ten first starts, each with an empty home folder → buttons work and the menus are there every time (`tests/desktop/firststart.sh 10`).
 
 ## C. Window
 

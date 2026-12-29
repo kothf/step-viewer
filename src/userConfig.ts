@@ -1,7 +1,7 @@
 // Desktop app: settings and material libraries live in the user's config folder
 // (~/.config/tech.aerocat.mobiuscad: settings.json and materials/<library>.json), not only in WebKit's
 // own storage, so they survive a cleared web cache and can be copied, backed up or shared as files.
-// main.ts imports this module first: before any other module reads localStorage the folder's values are put
+// start.ts imports this module first: before any other module reads localStorage the folder's values are put
 // there, and every later change to an app key (sv:, mc:) is written back a moment later and when the window
 // closes. In a browser nothing here runs; the browser's storage is where settings live.
 import { MINE_NAME, customFile, libraryFile, libraryName, libraryId, parseCustom, parseLibraries } from "./tools/materials";

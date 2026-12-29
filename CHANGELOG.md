@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1066.0] - 2026-12-29
+
+### Fixed
+
+- The Linux app could stand still at its first start: the start page was drawn, but no button worked and the menus were missing until the app was closed and opened again. It came with 1.1064.0 and happened in most first starts after an installation, now and then in later ones too. Safari could be caught by the same fault.
+
 ## [1.1065.0] - 2026-12-28
 
 ### Fixed
@@ -7954,6 +7960,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1065.0...HEAD
+[1.1066.0]: https://github.com/kothf/step-viewer/compare/v1.1065.0...v1.1066.0
 [1.1065.0]: https://github.com/kothf/step-viewer/compare/v1.1064.0...v1.1065.0
 [1.1064.0]: https://github.com/kothf/step-viewer/compare/v1.1063.0...v1.1064.0
 [1.1063.0]: https://github.com/kothf/step-viewer/compare/v1.1062.0...v1.1063.0
