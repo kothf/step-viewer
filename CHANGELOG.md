@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1073.0] - 2026-12-29
+
+### Added
+
+- Toolbox: **Tubes** now holds more than 150 radio tubes on 30 kinds of base, all those of Tube Amp CAD: noval, octal, 7-pin miniature, 4-pin (300B, 2A3, 45), magnoval, compactron, loctal, transmitting tubes (211, 845, 813, GM-70, GU-50, GU-81M), nuvistors, subminiature tubes and Nutube. Sizes are the largest ones the handbooks and data sheets allow; the panel names the source, and says when a size is only the usual one for the base.
+- Toolbox: a tube is found by any of its names (12AX7, ECC83, 6н2п), and its card takes that size at once. The same goes for every part whose size you search: "M6 nut" gives an M6 nut.
+
+### Changed
+
+- Toolbox: tube sockets have a category of their own.
+
+### Fixed
+
+- Toolbox: parts put in without a hole stand close beside the model. Each one went twice as far away as the one before.
+
 ## [1.1072.0] - 2026-12-29
 
 ### Fixed
@@ -8039,7 +8054,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1072.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1073.0...HEAD
+[1.1073.0]: https://github.com/kothf/step-viewer/compare/v1.1072.0...v1.1073.0
 [1.1072.0]: https://github.com/kothf/step-viewer/compare/v1.1071.0...v1.1072.0
 [1.1071.0]: https://github.com/kothf/step-viewer/compare/v1.1070.0...v1.1071.0
 [1.1070.0]: https://github.com/kothf/step-viewer/compare/v1.1069.0...v1.1070.0
