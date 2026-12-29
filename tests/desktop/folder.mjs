@@ -29,11 +29,12 @@ shot("FL-2-dialog");
 execSync("xclip -selection clipboard", { input: W, stdio: ["pipe", "ignore", "ignore"], env: { ...process.env, DISPLAY: ":99" } });
 await sleep(600); key("ctrl+l"); await sleep(400); key("ctrl+a"); key("ctrl+v"); await sleep(700); key("Delete"); await sleep(300); key("Return"); // GTK completes the path with the first subfolder
 if (!(await until(() => !wins().length, 3000))) { shot("FL-2-dialog2"); key("alt+o"); }
+await sleep(1500); // the folder of the run before may be on screen already
 await until(async () => (await files(pg)).rows.length > 0);
 let s = await files(pg);
 row("FL-2", dlg && s.shown && s.name === "Folder test" && s.rows.filter(r => !r.includes("/")).join() === "models,blocks.mcadasm,disc.mcadprt" && /1/.test(s.foot), JSON.stringify(s));
 
-await pg.clickAt(await at(pg, "models")); await sleep(400);
+if (!(await at(pg, "models/cube.stp"))) { await pg.clickAt(await at(pg, "models")); await sleep(400); } // unfolded still from a run before
 await dbl(pg, "models/cube.stp"); await until(async () => (await files(pg)).open.includes("models/cube.stp"), 60000); await sleep(1500);
 await dbl(pg, "disc.mcadprt"); await until(async () => (await files(pg)).open.includes("disc.mcadprt"), 60000); await sleep(3000);
 s = await files(pg); shot("FL-3-open");
