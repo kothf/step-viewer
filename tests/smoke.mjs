@@ -8676,7 +8676,7 @@ try {
     await mp.click("#mc-ok");
     await settle();
     const done = await mp.evaluate(() => ({ v: window.__sv.model.last().props.volume, bad: window.__sv.model.last().statuses.filter(s => !s.ok).length, f: window.__sv.model.store.doc.features.map(f => f.type + ":" + f.name).join(",") }));
-    check(ib.title === "Insert part" && ib.file && Math.abs(ib.volume - 1000) < 1 && ib.bodies === 1 && /^Check and heal: \d+ free edges before, 0 after; valid before, valid after; 1 solid bodies\.$/.test(heal) && !done.bad && Math.abs(done.v - 1000) < 1 && /import:Imported1/.test(done.f),
+    check(ib.title === "Insert part" && ib.file && Math.abs(ib.volume - 1000) < 1 && ib.bodies === 1 && /^Check and heal: \d+ free edges before, 0 after; valid before, valid after; 1 solid bodies\.$/.test(heal) && !done.bad && Math.abs(done.v - 1000) < 1 && /import:Cube 10x10-1/.test(done.f),
       `model 1.58: Insert part reads a STEP cube into the part and Check and heal reports it (FR-FT-130/131) (${JSON.stringify(ib)}, ${heal}, ${JSON.stringify(done)})`);
     await ctx.close();
   }
@@ -25139,6 +25139,67 @@ return res.maxDisplacement;`);
     await ctx.close();
   }
 
+  // ---------- insert part: a pin from its own tab seated in a plate with two mates, following both parts ----------
+  if (inShard(4)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const ip = await ctx.newPage();
+    const errs = [];
+    ip.on("pageerror", e => errs.push(e.message));
+    await ip.goto(`${origin}/index.html?debug`);
+    await ip.waitForFunction(() => window.__sv);
+    const idle = async () => { await ip.waitForTimeout(200); await ip.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last(), null, { timeout: 120000 }); await ip.waitForTimeout(200); };
+    // Rings and rectangles on Top, extruded: a Ø12 x 30 pin, and a 100 x 60 x 10 plate with a Ø12 hole at (30, 20).
+    const make = (name, w, h, x, y, r, depth) => ip.evaluate(([name, w, h, x, y, r, depth]) => {
+      window.__sv.modeller.newPart(name);
+      const c = [[0, 0], [w, 0], [w, h], [0, h]], ents = [{ id: "c", t: "point", x, y }, { id: "k", t: "circle", c: "c", r }];
+      if (w) ents.push(...c.map((p, i) => ({ id: `p${i}`, t: "point", x: p[0], y: p[1] })), ...c.map((p, i) => ({ id: `l${i}`, t: "line", a: `p${i}`, b: `p${(i + 1) % 4}` })));
+      window.__sv.modeller.store.change("Build", d => { d.features.push({ id: "s", type: "sketch", name: "Sketch1", plane: { std: "XY" }, ents, rels: [], dims: [] }, { id: "e", type: "extrude", name: "Extrude1", sketch: "s", op: "boss", end: "blind", depth: { v: depth } }); });
+      return window.__sv.modeller.rebuild();
+    }, [name, w, h, x, y, r, depth]);
+    await make("Pin", 0, 0, 0, 0, 6, 30); await idle();
+    await make("Plate", 100, 60, 30, 20, 6, 10); await idle();
+    await ip.click('#mc-tools [data-c="import"]');
+    await ip.click("#mc-menu [data-doc]");
+    await ip.waitForFunction(() => window.__sv.model.mode().draft?.type === "import", null, { timeout: 90000 }); await idle();
+    // A click well inside the first face of the pin or the plate that fits.
+    const click = async (pin, kind) => {
+      const p = await ip.evaluate(([pin, kind]) => {
+        const v = window.__sv.viewer, r = v.renderer.domElement.getBoundingClientRect(), part = v.parts[0], names = window.__sv.model.last().faceNames, id = window.__sv.model.mode().draft.id;
+        v.scene.updateMatrixWorld(true);
+        for (let k = 24; k <= 192; k *= 2) for (let x = 1; x < k; x++) for (let y = 1; y < k; y++) {
+          const h = v.pickMeshes({ x: (x / k) * 2 - 1, y: (y / k) * 2 - 1 });
+          if (!h) continue;
+          const j = part.triFace[h.faceIndex], f = part.data.faces[j];
+          if (names[j].startsWith(`${id}:`) !== pin || (kind === "top" ? !(f.type === "plane" && f.normal[2] > 0.99) : f.type !== "cylinder")) continue;
+          const sx = (x / k) * r.width, sy = (1 - y / k) * r.height, s = window.__sv.snapper.pick(sx, sy, true);
+          if (s?.edge && s.px <= 8) continue;
+          return [r.left + sx, r.top + sy];
+        }
+      }, [pin, kind]);
+      await ip.mouse.click(...p); await idle();
+    };
+    const at = () => ip.evaluate(() => { const l = window.__sv.model.last(), f = window.__sv.modeller.doc.features.concat(window.__sv.model.mode().draft ?? []).findLast(x => x.type === "import"), p = f && l.placed[f.id]; return p && { x: +p.tf[3].toFixed(2), y: +p.tf[7].toFixed(2), z: +p.tf[11].toFixed(2), free: p.free, bodies: l.props.bodies }; });
+    const start = await at();
+    await click(true, "round"); await click(false, "round");
+    await click(true, "top"); await click(false, "top");
+    const seated = await at(), rows = await ip.$$eval("#mc-pm [data-pm]", b => b.length);
+    await ip.click('#mc-pm [data-pmt="distance"]'); await idle();
+    await ip.fill('#mc-pm input[data-num="mates.1.value"]', "8"); await ip.press('#mc-pm input[data-num="mates.1.value"]', "Enter"); await idle();
+    const apart = await at(), undo = await ip.evaluate(() => window.__sv.modeller.store.undoLabel);
+    await ip.evaluate(() => { window.__sv.modeller.store.change("Thicker", d => { d.features[1].depth = { v: 16 }; }); return window.__sv.modeller.rebuild(); }); await idle();
+    const lifted = await at();
+    // The pin made longer in its own tab comes in on the way back.
+    await ip.click('#doc-tabs [data-dt]:has-text("Pin")'); await ip.waitForFunction(() => window.__sv.modeller.doc.name === "Pin"); await idle();
+    await ip.evaluate(() => { window.__sv.modeller.store.change("Longer", d => { d.features[1].depth = { v: 50 }; }); return window.__sv.modeller.rebuild(); }); await idle();
+    await ip.click('#doc-tabs [data-dt]:has-text("Plate")');
+    await ip.waitForFunction(() => window.__sv.modeller.store.undoLabel === "Update inserted parts", null, { timeout: 60000 }).catch(() => {}); await idle();
+    const followed = await ip.evaluate(() => { const l = window.__sv.model.last(); return { v: Math.round(l.props.volume), warn: l.statuses.filter(s => s.warning || !s.ok).length }; });
+    // The pin's top ends level with the plate's (30 long: from -20), then 8 above it; 16 thick: 6 more; 50 long: the same top.
+    const want = Math.round(6000 * 16 - 36 * Math.PI * 16 + 36 * Math.PI * 50);
+    check(start.x > 100 && start.bodies === 2 && seated.x === 30 && seated.y === 20 && seated.z === -20 && seated.free === 1 && rows === 2 && apart.z === -12 && /Pin-1/.test(undo) && lifted.z === -6 && Math.abs(followed.v - want) <= 2 && !followed.warn && !errs.length,
+      `insert part: a pin from another tab concentric with a hole and level with the plate, 8 mm above it, following both parts (${JSON.stringify({ start, seated, rows, apart, undo, lifted, followed, want, errs })})`);
+    await ctx.close();
+  }
   // ---------- insert open documents: a STEP file, a part and an assembly open in other tabs go into an assembly ----------
   if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

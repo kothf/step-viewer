@@ -3819,7 +3819,7 @@ export class ModelController {
     const r = document.querySelector<HTMLElement>('#mc-tools [data-c="import"], #mc-tools [data-fly="bodies"]')?.getBoundingClientRect();
     const back = document.activeElement as HTMLElement | null;
     this.showMenu([
-      ...docRows(open, o => o.part && !o.part.features.length ? "the part is empty" : o.part && holdsPart(o.part, this.doc) ? "it already holds this part" : "",
+      ...docRows(open, o => o.part && !o.part.features.length ? "the part is empty" : "",
         o => void (async () => run(new File([o.part ? (await packPart(o.part, "")) as BlobPart : o.data!], o.name)))()),
       [t("Browse…"), browse],
     ], r?.width ? r.left : innerWidth / 2, r?.width ? r.bottom + 4 : innerHeight / 3, () => back?.focus());
@@ -8124,7 +8124,8 @@ export class ModelController {
       const got = await this.sourceBody(src, config);
       const m = this.mode;
       if (!got || m.kind !== "feature" || m.draft.id !== f.id || m.draft.type !== "import") return;
-      Object.assign(m.draft, { brep: got.brep, names: got.names, src: got.src, file: name });
+      Object.assign(m.draft, { brep: got.brep, names: got.names, file: name });
+      if (got.src) m.draft.src = got.src; else delete m.draft.src;
       this.insertTool.source = { id: f.id, doc: src };
       this.draftChanged();
     };
@@ -8139,14 +8140,16 @@ export class ModelController {
   }
 
   /** A part's body as an inserted part keeps it; null (with the reason said) when it cannot go in. */
-  private async sourceBody(src: PartDoc, config?: string): Promise<{ brep: string; names: string[]; src: NonNullable<ImportFeature["src"]>; solids: number; box: [V3, V3] | null } | null> {
-    if (holdsPart(src, this.doc)) { toast(t("{name} already holds this part, so it cannot go into it.", { name: src.name }), true); return null; }
+  private async sourceBody(src: PartDoc, config?: string): Promise<{ brep: string; names: string[]; src?: NonNullable<ImportFeature["src"]>; solids: number; box: [V3, V3] | null } | null> {
+    // A part that is this one, or already holds it, would feed on itself: it goes in as a copy.
+    const loop = holdsPart(src, this.doc);
     const doc = sourceAs(src, config);
     this.setBusy(1);
     try {
       const r = await this.kernel.partBody(doc);
       if (!r.faces) { toast(t("No faces or solids were found in the file."), true); return null; }
-      return { brep: r.brep, names: r.names, src: { id: src.id, hash: bodyHash(doc), ...(config ? { config } : {}) }, solids: r.solids, box: r.box };
+      if (loop) toast(t("{name} is or holds this part, so it goes in as a copy that does not follow its file.", { name: src.name }), "warn");
+      return { brep: r.brep, names: r.names, ...(loop ? {} : { src: { id: src.id, hash: bodyHash(doc), ...(config ? { config } : {}) } }), solids: r.solids, box: r.box };
     } catch (err) { toast(t("The file could not be read: {msg}", { msg: t((err as Error).message) }), true); return null; }
     finally { this.setBusy(-1); }
   }
@@ -8180,7 +8183,7 @@ export class ModelController {
       if (!got.size || this.store !== store || this.mode.kind !== "none") return;
       const names: string[] = [];
       store.change("Update inserted parts", d => {
-        for (const f of d.features) { const b = f.type === "import" ? got.get(f.id) : null; if (b && f.type === "import") { f.brep = b.brep; f.names = b.names; f.src = b.src; names.push(featureLabel(f.name)); } }
+        for (const f of d.features) { const b = f.type === "import" ? got.get(f.id) : null; if (b && f.type === "import") { f.brep = b.brep; f.names = b.names; if (b.src) f.src = b.src; names.push(featureLabel(f.name)); } }
       });
       this.renderAll();
       void this.rebuild();

@@ -433,6 +433,9 @@ await scenarios(pg, [
     await newPart(pg);
     const fc = pg.waitForEvent("filechooser", { timeout: 30000 }); fc.catch(() => {});
     await cmd(pg, "Insert part");
+    // parts open in other tabs come first in a menu
+    await pg.waitForTimeout(400);
+    if (await pg.isVisible("#mc-menu [data-doc]")) await pg.getByRole("menuitem", { name: "Browse…" }).click();
     await (await fc).setFiles(file);
     await pg.waitForTimeout(1500); await idle(pg);
     if ((await part(pg)).mode === "feature") await ok(pg);

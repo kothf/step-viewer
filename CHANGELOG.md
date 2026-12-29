@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1068.0] - 2026-12-29
+
+### Added
+
+- **Insert part** (it was Insert body) places the inserted part with mates, as in an assembly: click a face, edge or vertex of it, then the one it goes on. Coincident, parallel, perpendicular, tangent, concentric, distance and angle, with Flip alignment, and distances and angles as numbers or expressions. Planes and axes of either part can be picked too. The mates stay with the feature: when the part changes, the inserted part follows its faces.
+- Three arrows drag the inserted part along the directions its mates leave free, and its position and turns can be typed.
+- An inserted part stays linked to its own file: changes made there come in when you return to the part, and faces keep their names, so fillets and sketches on it hold. A part is followed while it is open in a tab or in the open vault, and in the desktop app also in its folder. Open its part, Break link and Update from file are in the feature's menu and panel.
+- The inserted part brings its material and colour.
+
+### Changed
+
+- The feature is named after the inserted file, Cancel leaves nothing behind, and a part that would start inside the other one stands beside it, so its faces can be clicked.
+
 ## [1.1067.0] - 2026-12-29
 
 ### Added
@@ -7976,7 +7989,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1067.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1068.0...HEAD
+[1.1068.0]: https://github.com/kothf/step-viewer/compare/v1.1067.0...v1.1068.0
 [1.1067.0]: https://github.com/kothf/step-viewer/compare/v1.1066.0...v1.1067.0
 [1.1066.0]: https://github.com/kothf/step-viewer/compare/v1.1065.0...v1.1066.0
 [1.1065.0]: https://github.com/kothf/step-viewer/compare/v1.1064.0...v1.1065.0
