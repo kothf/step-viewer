@@ -12,6 +12,7 @@ import type { ExtrudeFeature, Feature, GlobalVar, Num, PartDoc, SketchFeature, S
 import { BLOWER_SIZES, FANS, FAN_SIZES, blowerFrame, fanById, fanFrame } from "../flow/fans";
 import { findMaterial, toRef } from "../tools/materials";
 import { ROD_LENGTHS, ST_LENGTHS, T1587, T315, T562, T7045, T7046, T7049, T7050, T976, T14581, T14583, TINSERT, TMS21042, TMS24693, TMS51957, TNAS1149, TNAS1351, TBRACKET, TBUMPER, TBUMPERD, TFOOT, TFOOTW, TGLAND, TGLANDNUT, THANDLE, TJIS1111, TMS35489, milNumber, utsName } from "./toolboxTables";
+import { PANEL_TABLES, isPanelKind, panelSteps, type E, type PanelKind } from "./panelParts";
 
 export type FastenerKind = "iso4762" | "iso4017" | "iso4014" | "iso7380" | "iso10642" | "iso4026"
   | "iso4032" | "iso4035" | "iso7040" | "iso4161" | "iso7089" | "iso7092" | "iso7093"
@@ -20,6 +21,7 @@ export type FastenerKind = "iso4762" | "iso4017" | "iso4014" | "iso7380" | "iso1
   | "iso7045" | "iso7046" | "iso14583" | "iso14581" | "iso7049" | "iso7050" | "din976" | "din1587" | "din315" | "din562" | "insert"
   | "ms51957" | "ms24693" | "nas1351" | "ms21042" | "nas1149"
   | "jis1111" | "gland" | "glandnut" | "ms35489" | "foot" | "footw" | "bumper" | "bumperd" | "handle" | "bracket"
+  | PanelKind
   /** Axial fans by frame side (mm): `fan40`, `fan120`, … (rows = models, see flow/fans.ts). */
   | `fan${number}`
   /** Radial blowers by body side (mm): `blower51`. */
@@ -56,7 +58,12 @@ export interface Row {
   w?: number; la?: number; lb?: number; xa?: number; xb?: number;
   /** Cable glands: the thinnest cable they hold (not drawn). */
   cl?: number;
+  /** Panel parts and tubes: their own named variables (panelParts.ts). */
+  x?: Record<string, number>;
 }
+
+/** The table columns (all but a panel part's own variables). */
+type RK = Exclude<keyof Row, "x">;
 
 /** ISO 261 coarse pitches by nominal Ø (the thread drawn on screws and nuts). */
 export const COARSE_PITCH: Record<number, number> = { 1.6: 0.35, 2: 0.4, 2.5: 0.45, 3: 0.5, 3.5: 0.6, 4: 0.7, 5: 0.8, 6: 1, 8: 1.25, 10: 1.5, 12: 1.75, 14: 2, 16: 2, 20: 2.5, 24: 3, 30: 3.5, 36: 4, 42: 4.5, 48: 5, 56: 5.5, 64: 6 };
@@ -213,7 +220,7 @@ const T472: Record<string, Row> = Object.fromEntries(([[10, 1, 10.8, 3.2, 1.4, 1
 // ---------- ANSI inch (UNC) ----------
 const IN = 25.4, inMm = (v: number) => Math.round(v * IN * 1000) / 1000;
 /** Inch rows: size ("1/4-20"), major Ø and the other values in inches; stored in mm with the pitch from the tpi. */
-const inchRows = (rows: (readonly [string, number, ...number[]])[], keys: (keyof Row)[]): Record<string, Row> =>
+const inchRows = (rows: (readonly [string, number, ...number[]])[], keys: (RK)[]): Record<string, Row> =>
   Object.fromEntries(rows.map(([n, d, ...vs]) => {
     const r: Row = { d: inMm(d), p: +(IN / +n.split("-")[1]).toFixed(4) };
     keys.forEach((k, i) => { (r as unknown as Record<string, number>)[k] = inMm(vs[i]); });
@@ -238,7 +245,7 @@ const TB1822W = inchRows([["#6-32", 0.138, 0.156, 0.375, 0.049], ["#8-32", 0.164
   ["1/4-20", 0.25, 0.281, 0.625, 0.065], ["5/16-18", 0.3125, 0.344, 0.688, 0.065], ["3/8-16", 0.375, 0.406, 0.812, 0.065], ["7/16-14", 0.4375, 0.469, 0.922, 0.065],
   ["1/2-13", 0.5, 0.531, 1.062, 0.095], ["5/8-11", 0.625, 0.656, 1.312, 0.095], ["3/4-10", 0.75, 0.812, 1.469, 0.134], ["1-8", 1, 1.062, 2, 0.134]], ["d1", "d2", "h"]);
 
-export type ToolboxGroup = "Screws" | "Nuts" | "Inserts" | "Washers" | "Spacers" | "Pins" | "Keys" | "Retaining rings" | "Bearings" | "Cables" | "Hardware" | "Fans";
+export type ToolboxGroup = "Screws" | "Nuts" | "Inserts" | "Washers" | "Spacers" | "Pins" | "Keys" | "Retaining rings" | "Bearings" | "Cables" | "Hardware" | "Panel parts" | "Tubes" | "Fans";
 /** How a part sits on a hole: on its z = 0 face facing -Z ("under" the head, a nut or washer), or flush with its top (+Z on z = 0). */
 export type SeatKind = "under" | "flush";
 export interface FastenerInfo {
@@ -260,6 +267,8 @@ export interface FastenerInfo {
   like?: FastenerKind;
   /** Library material (default steel) and maker, for parts sold by one maker's number. */
   mat?: string; maker?: string;
+  /** Made of several materials: no mass is given. */
+  mixed?: boolean;
   /** Inch sizes: lengths in inches, names "1/4-20 x 1-1/2". */
   inch?: boolean;
 }
@@ -320,14 +329,26 @@ export const FASTENERS: FastenerInfo[] = [
   // Radial blowers: body on z = 0 to its thickness, inlet on top (+Z), outlet on the +X side.
   ...BLOWER_SIZES.map((sz): FastenerInfo => ({ kind: `blower${sz}`, label: `Radial blower, ${sz} mm`, name: `Blower ${sz} mm`, group: "Fans", seat: "under", screw: false, table: blowerTable(sz) })),
   { kind: "gland", label: "Cable gland, metric (EN 62444)", name: "Cable gland", group: "Cables", seat: "under", screw: false, table: TGLAND, fit: "d", mat: "Nylon PA6" },
-  { kind: "glandnut", label: "Cable gland lock nut (EN 60423)", name: "Gland lock nut", group: "Cables", seat: "under", screw: false, table: TGLANDNUT, fit: "d", mat: "Brass CuZn39Pb3 (free cutting)" },
-  { kind: "ms35489", label: "Rubber grommet (MS35489)", name: "Grommet", group: "Cables", seat: "under", screw: false, table: TMS35489, fit: "hole", mat: "Rubber NBR 70 Shore A" },
+  { kind: "glandnut", label: "Cable gland lock nut (EN 60423)", name: "Cable gland lock nut", group: "Cables", seat: "under", screw: false, table: TGLANDNUT, fit: "d", mat: "Brass CuZn39Pb3 (free cutting)" },
+  { kind: "ms35489", label: "Rubber grommet (MS35489)", name: "Rubber grommet", group: "Cables", seat: "under", screw: false, table: TMS35489, fit: "hole", mat: "Rubber NBR 70 Shore A" },
   { kind: "foot", label: "Rubber foot, screwed", name: "Rubber foot", group: "Hardware", seat: "under", screw: false, table: TFOOT, mat: "Rubber EPDM 70 Shore A", maker: "Keystone Electronics" },
   { kind: "footw", label: "Rubber foot, tapered", name: "Rubber foot", group: "Hardware", seat: "under", screw: false, table: TFOOTW, mat: "Rubber EPDM 70 Shore A", maker: "Keystone Electronics", like: "foot" },
   { kind: "bumper", label: "Adhesive bumper, flat", name: "Adhesive bumper", group: "Hardware", seat: "under", screw: false, table: TBUMPER, mat: "TPU 95A", maker: "Keystone Electronics" },
   { kind: "bumperd", label: "Adhesive bumper, domed", name: "Adhesive bumper", group: "Hardware", seat: "under", screw: false, table: TBUMPERD, mat: "TPU 95A", maker: "Keystone Electronics" },
   { kind: "handle", label: "Handle, round rod", name: "Handle", group: "Hardware", seat: "under", screw: false, table: THANDLE, mat: "Aluminium 6061", maker: "Keystone Electronics" },
   { kind: "bracket", label: "Angle bracket, threaded", name: "Angle bracket", group: "Hardware", seat: "under", screw: false, table: TBRACKET, maker: "Keystone Electronics" },
+  { kind: "inlet", label: "Mains inlet C14 (IEC 60320)", name: "Mains inlet", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.inlet, mixed: true, mat: "Nylon PA66-GF30", maker: "Schurter" },
+  { kind: "fuse", label: "Fuse holder 5 x 20 (IEC 60127)", name: "Fuse holder", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.fuse, mixed: true, fit: "hole", mat: "Nylon PA66-GF30", maker: "Schurter" },
+  { kind: "xlr", label: "XLR socket, D size (IEC 61076-2-103)", name: "XLR socket", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.xlr, mixed: true, fit: "hole", maker: "Neutrik" },
+  { kind: "jack63", label: "Jack 6.35 mm", name: "Jack", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.jack63, mixed: true, fit: "hole", mat: "Nylon PA66-GF30", maker: "Neutrik" },
+  { kind: "phono", label: "Phono (RCA) socket", name: "Phono (RCA) socket", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.phono, mixed: true, fit: "hole", mat: "Brass CuZn39Pb3 (free cutting)", maker: "Keystone Electronics" },
+  { kind: "pot", label: "Potentiometer, 17 mm", name: "Potentiometer", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.pot, mixed: true, fit: "hole", maker: "Bourns" },
+  { kind: "toggle", label: "Toggle switch, one pole", name: "Toggle switch", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.toggle, mixed: true, fit: "hole", mat: "Nylon PA66-GF30", maker: "C&K" },
+  { kind: "toggle2", label: "Toggle switch, two poles", name: "Toggle switch", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.toggle2, mixed: true, fit: "hole", mat: "Nylon PA66-GF30", maker: "C&K" },
+  { kind: "tube9", label: "Tube, noval base", name: "Tube", group: "Tubes", seat: "under", screw: false, table: PANEL_TABLES.tube9, mixed: true, mat: "Glass (borosilicate 3.3)" },
+  { kind: "tube8", label: "Tube, octal base", name: "Tube", group: "Tubes", seat: "under", screw: false, table: PANEL_TABLES.tube8, mixed: true, mat: "Glass (borosilicate 3.3)" },
+  { kind: "sock9", label: "Noval tube socket (IEC 60067)", name: "Noval tube socket", group: "Tubes", seat: "under", screw: false, table: PANEL_TABLES.sock9, mixed: true, fit: "hole", mat: "Alumina 99.5 %" },
+  { kind: "sock8", label: "Octal tube socket (IEC 60067)", name: "Octal tube socket", group: "Tubes", seat: "under", screw: false, table: PANEL_TABLES.sock8, mixed: true, fit: "hole", mat: "Alumina 99.5 %" },
 ];
 
 /** The fans of one frame side as toolbox rows, keyed by maker and model. */
@@ -362,10 +383,10 @@ export function fastenerOfId(id: string | undefined): { kind: FastenerKind; size
 }
 
 /** The families of standards the library can be sorted by; "Maker" = parts no standard covers. */
-export type StandardFamily = "ISO" | "MIL / NAS" | "ASME" | "DIN" | "EN" | "JIS" | "Maker";
-export const STANDARD_FAMILIES: StandardFamily[] = ["ISO", "MIL / NAS", "ASME", "DIN", "EN", "JIS", "Maker"];
+export type StandardFamily = "ISO" | "MIL / NAS" | "ASME" | "DIN" | "EN" | "IEC" | "JIS" | "Maker";
+export const STANDARD_FAMILIES: StandardFamily[] = ["ISO", "MIL / NAS", "ASME", "DIN", "EN", "IEC", "JIS", "Maker"];
 export function familyOf(f: FastenerInfo): StandardFamily {
-  const s = /\b(ISO|DIN|ASME|EN|JIS)\b/.exec(f.label)?.[1];
+  const s = /\b(ISO|DIN|ASME|EN|IEC|JIS)\b/.exec(f.label)?.[1];
   return s ? (s as StandardFamily) : /\((MS|NAS)\d/.test(f.label) ? "MIL / NAS" : "Maker";
 }
 
@@ -379,7 +400,7 @@ export function sizeForThread(kind: FastenerKind, d: number): string | null {
   return Object.entries(info.table).find(([, r]) => Math.abs(r.d - d) < 1e-3)?.[0] ?? null;
 }
 
-export const TOOLBOX_GROUPS: ToolboxGroup[] = ["Screws", "Nuts", "Inserts", "Washers", "Spacers", "Pins", "Keys", "Retaining rings", "Bearings", "Cables", "Hardware", "Fans"];
+export const TOOLBOX_GROUPS: ToolboxGroup[] = ["Screws", "Nuts", "Inserts", "Washers", "Spacers", "Pins", "Keys", "Retaining rings", "Bearings", "Cables", "Hardware", "Panel parts", "Tubes", "Fans"];
 
 const LENGTHS = [3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 180, 200, 220, 240, 260, 280, 300];
 /** Inch screw lengths, in inches. */
@@ -570,7 +591,7 @@ export function detailRow(std: FastenerKind, row: Row, L: number): Row {
   return r;
 }
 
-const VAR_NAMES: Record<keyof Row | "L", string> = {
+const VAR_NAMES: Record<RK | "L", string> = {
   ch: "Chamfer", hc: "HeadChamfer", tl: "ThreadL", td: "ThreadDia", si: "ShieldIn", so: "ShieldOut", sd: "ShieldDepth",
   cm: "RecessDia", cb: "RecessW", tx: "TorxA", tb: "TorxB", ct: "HeadRim", hr: "HeadRound", core: "CoreDia", y: "PointL", ht: "TotalH", we: "WingSpan", wg: "WingT", wr: "WingR", wall: "Wall",
   ls: "StudL", bd: "ThreadDepth", g: "Gap", p: "Pitch", ft: "FrameT", fp: "HolePitch", fh: "MountHole", bw: "OutletW", bh: "OutletH", bt: "Wall",
@@ -702,7 +723,38 @@ function split(sk: SketchFeature, v1: string, d1: number, v2: string, d2: number
     { id: "dy", name: `D2@${sk.name}`, t: "vdistance", e: ["r1", "r2"], val: num(g, vg) });
 }
 
-type Key = keyof Row | "L";
+/** A sketch for one solid of a panel part or tube. */
+function stepSketch(sk: SketchFeature, st: ReturnType<typeof panelSteps>[number]) {
+  const D = (id: string, i: number, t: "hdistance" | "vdistance" | "diameter", e: string[], v: E, abs = false) => sk.dims.push({ id, name: `D${i}@${sk.name}`, t, e, val: abs && v.v < 0 ? num(-v.v, `-(${v.e})`) : num(v.v, v.e) });
+  if (st.pins) {
+    st.pins.at.forEach(([x, y], i) => {
+      sk.ents.push({ id: `p${i}`, t: "point", x, y }, { id: `c${i || ""}`, t: "circle", c: `p${i}`, r: st.pins!.d / 2 });
+      sk.rels.push({ id: `f${i}`, t: "fix", e: [`p${i}`] });
+      if (i) sk.rels.push({ id: `e${i}`, t: "equal", e: ["c", `c${i}`] });
+    });
+    D("dc", 1, "diameter", ["c"], { v: st.pins.d, e: `${st.pins.d}` });
+    return;
+  }
+  const [cx, cy] = st.at ?? [{ v: 0, e: "0" }, { v: 0, e: "0" }], off = Math.abs(cx.v) + Math.abs(cy.v) > 1e-9;
+  if (off) {
+    sk.ents.push({ id: "q", t: "point", x: cx.v, y: cy.v });
+    if (Math.abs(cx.v) > 1e-9) D("qx", 8, "hdistance", ["o", "q"], cx, true); else sk.rels.push({ id: "qv", t: "vertical", e: ["oq"] });
+    if (Math.abs(cy.v) > 1e-9) D("qy", 9, "vdistance", ["o", "q"], cy, true); else sk.rels.push({ id: "qh", t: "horizontal", e: ["oq"] });
+    sk.ents.push({ id: "oq", t: "line", a: "o", b: "q", cons: true });
+  }
+  if (st.h) { hexagon(sk, st.h.e, st.h.v); return; }
+  const m = off ? "q" : "o";
+  if (st.c) { sk.ents.push({ id: "c", t: "circle", c: m, r: st.c.v / 2 }); D("dc", 1, "diameter", ["c"], st.c); return; }
+  const [w, h] = st.r!, X = w.v / 2, Y = h.v / 2;
+  [[-X, -Y], [X, -Y], [X, Y], [-X, Y]].forEach(([x, y], i) => sk.ents.push({ id: `r${i}`, t: "point", x: cx.v + x, y: cy.v + y }));
+  for (let i = 0; i < 4; i++) sk.ents.push({ id: `rl${i}`, t: "line", a: `r${i}`, b: `r${(i + 1) % 4}` });
+  sk.ents.push({ id: "rd", t: "line", a: "r0", b: "r2", cons: true });
+  sk.rels.push({ id: "h0", t: "horizontal", e: ["rl0"] }, { id: "v1", t: "vertical", e: ["rl1"] }, { id: "h2", t: "horizontal", e: ["rl2"] }, { id: "v3", t: "vertical", e: ["rl3"] }, { id: "mid", t: "midpoint", e: [m, "rd"] });
+  D("dx", 1, "hdistance", ["r0", "r1"], w);
+  D("dy", 2, "vdistance", ["r1", "r2"], h);
+}
+
+type Key = RK | "L";
 /**
  * Chamfers and cosmetic threads (see `detailRow`) added after the body features; returns the variables they use.
  * Face names are the extrudes' (`<id>:side:c`, `<id>:start|end`); a one-edge chamfer's face is `<id>:chamfer:0`.
@@ -721,7 +773,7 @@ function detailFeatures(std: FastenerKind, row: Row, feats: Feature[], v: (k: Ke
       feats.push(chamfer("c1", "Chamfer1", [["e1:side:c", "e1:start"], ["e1:side:c", "e1:end"]], "ch"), thread(["e1:side:c", "c1:chamfer:0"], false));
       return ["ch", "tl", "td"];
     }
-    const sh = kind === "iso10642" || kind === "iso7046" ? "e2" : "e1", rim: (keyof Row)[] = [];
+    const sh = kind === "iso10642" || kind === "iso7046" ? "e2" : "e1", rim: (RK)[] = [];
     if (kind === "iso7045") {
       feats.push({ id: "r1", type: "fillet", name: "Fillet1", radius: num(val("hr"), v("hr")), edges: [{ faces: ["eh:side:c", "eh:end"] }] });
       rim.push("hr");
@@ -809,15 +861,27 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
   const row = detail ? detailRow(std, info.table[size], L) : info.table[size];
   const pd = newPart(fastenerName(std, size, L));
   const feats: Feature[] = [];
-  const v = (k: keyof Row | "L") => VAR_NAMES[k];
-  const val = (k: keyof Row | "L") => (k === "L" ? L : row[k] ?? 0);
-  const ext = (id: string, name: string, sk: string, k: keyof Row | "L", extra: Partial<ExtrudeFeature> = {}): ExtrudeFeature =>
+  const v = (k: Key) => VAR_NAMES[k];
+  const val = (k: Key) => (k === "L" ? L : row[k] ?? 0);
+  const ext = (id: string, name: string, sk: string, k: RK | "L", extra: Partial<ExtrudeFeature> = {}): ExtrudeFeature =>
     ({ id, type: "extrude", name, sketch: sk, op: "boss", end: "blind", depth: num(val(k), v(k)), ...extra });
-  const used: (keyof Row | "L")[] = [];
+  const used: Key[] = [];
   const cut = (id: string, name: string, sk: string, depth: Num, startOffset?: Num): ExtrudeFeature =>
     ({ id, type: "extrude", name, sketch: sk, op: "cut", end: "blind", depth, ...(startOffset ? { start: "offset" as const, startOffset } : {}) });
-  const sum = (a: keyof Row, b: keyof Row) => num(val(a) + val(b), `${v(a)} + ${v(b)}`);
-  if (kind === "iso4762" || kind === "iso4017" || kind === "iso4014" || kind === "iso7380") {
+  const sum = (a: RK, b: RK) => num(val(a) + val(b), `${v(a)} + ${v(b)}`);
+  if (isPanelKind(kind)) {
+    // One sketch and extrude per solid, up from its z (a cut down from its top), then its rounding, bevel or thread.
+    panelSteps(kind, row.x!).forEach((st, i) => {
+      const id = `e${i + 1}`, sk = sketch(`s${i + 1}`, `Sketch${i + 1}`), e = (x: E) => num(x.v, x.e);
+      stepSketch(sk, st);
+      feats.push(sk, st.neg ? cut(id, st.name, sk.id, e(st.l), num(st.z.v + st.l.v, `${st.z.e} + ${st.l.e}`))
+        : { id, type: "extrude", name: st.name, sketch: sk.id, op: "boss", end: "blind", depth: e(st.l), ...(Math.abs(st.z.v) > 1e-9 ? { start: "offset" as const, startOffset: e(st.z) } : {}) });
+      if (!detail) return;
+      if (st.round) feats.push({ id: `r${i + 1}`, type: "fillet", name: "Fillet", radius: e(st.round), edges: [{ faces: [`${id}:side:c`, `${id}:end`] }] });
+      if (st.bevel) feats.push({ id: `b${i + 1}`, type: "chamfer", name: "Bevel", distance: e(st.bevel), edges: [0, 1, 2, 3].map(j => ({ faces: [`${id}:side:rl${j}`, `${id}:side:rl${(j + 1) % 4}`] as [string, string] })) });
+      if (st.thread) feats.push({ id: `t${i + 1}`, type: "thread", name: "Cosmetic Thread", edge: { faces: [`${id}:side:c`, `${id}:start`] }, size: st.thread.size, diameter: num(st.c!.v - 1.2269 * st.thread.p, `${st.c!.e} - ${+(1.2269 * st.thread.p).toFixed(3)}`), length: e(st.l), pitch: st.thread.p });
+    });
+  } else if (kind === "iso4762" || kind === "iso4017" || kind === "iso4014" || kind === "iso7380") {
     // Shank below z = 0, head above it.
     const s1 = sketch("s1", "Sketch1"); circle(s1, v("d"), row.d);
     feats.push(s1, ext("e1", "Shank", "s1", "L", { flip: true }));
@@ -1121,6 +1185,7 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
   pd.material = other ? toRef(other) : { name: "Steel", density: 7.85, E: 210, nu: 0.3, k: 54, cp: 461, alpha: 12 };
   const vars = (r0: Row, len: number): GlobalVar[] => {
     const r = detail ? detailRow(std, r0, len) : r0;
+    if (r0.x) return Object.entries(r0.x).map(([name, v]) => ({ name, expr: `${v}`, kind: "length" }));
     return used.map(k => ({ name: VAR_NAMES[k], expr: `${+(k === "L" ? len : r[k] ?? 0).toFixed(4)}`, kind: "length" }));
   };
   // Every size as a configuration (its variables), then the asked one made active.

@@ -79,7 +79,7 @@ const place = async (id, k, h, re, z = 1.6) => {
 };
 await place("T2-2", "gland", HOLES[0], /^Cable gland M20/);
 check("T2-2b", /Ø7 to Ø13/.test(await use()), "the panel says which cables fit", await use());
-await place("T2-3", "ms35489", HOLES[1], /^Grommet MS35489-13/);
+await place("T2-3", "ms35489", HOLES[1], /^Rubber grommet MS35489-13/);
 await tab("Hardware");
 check("T2-4", (await kinds()).length === 6, "Case hardware lists feet, bumpers, handle and bracket", await kinds(), await snap(pg, "case-hardware"));
 await place("T2-5", "foot", HOLES[2], /^Rubber foot 12.7 x 6.4 \(720\)/);
@@ -98,7 +98,7 @@ await built(++n);
 c = await comps();
 check("T2-7", /^Angle bracket 9.5 x 8.7 \(612\)/.test(c[n - 1].name), "Insert without a hole adds the bracket", c[n - 1], await snap(pg, "bracket"));
 await pg.click('#asm-pm [data-by="std"]');
-check("T2-8", (await tiles()).length === 7, "seven families of standards", await tiles(), await snap(pg, "families"));
+check("T2-8", (await tiles()).length === 8, "eight families of standards", await tiles(), await snap(pg, "families"));
 const ax = await axeOf(pg, "#asm-pm");
 check("T2-9", !(ax.serious ?? ax).length, "no serious accessibility faults in the panel", ax);
 await finish(browser, pg);
