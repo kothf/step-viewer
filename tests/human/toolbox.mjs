@@ -61,9 +61,9 @@ check("TB-1", (await tiles()).some(x => /^Screws/.test(x)) && (await pg.getAttri
 
 await pg.click('#asm-pm [data-by="std"]');
 const st = await tiles(), iso = await kinds();
-check("TB-2", st.length === 5 && iso.includes("iso7045") && !iso.includes("din976"), "Filter by standard: one tile per standard, ISO shows only ISO parts", { st, n: iso.length }, await snap(pg, "by-standard"));
+check("TB-2", st.length === 7 && iso.includes("iso7045") && !iso.includes("din976"), "Filter by standard: one tile per standard, ISO shows only ISO parts", { st, n: iso.length }, await snap(pg, "by-standard"));
 await pg.getByRole("tab", { name: "MIL / NAS" }).click();
-check("TB-3", JSON.stringify(await kinds()) === JSON.stringify(["nas1351", "ms51957", "ms24693", "ms21042", "nas1149"]) && /^NAS1351/.test(await desig()), "MIL / NAS lists its five parts and picks the first", await desig(), await snap(pg, "mil"));
+check("TB-3", JSON.stringify(await kinds()) === JSON.stringify(["nas1351", "ms51957", "ms24693", "ms21042", "nas1149", "ms35489"]) && /^NAS1351/.test(await desig()), "MIL / NAS lists its six parts and picks the first", await desig(), await snap(pg, "mil"));
 check("TB-4", await pg.evaluate(() => document.activeElement?.dataset.std === "MIL / NAS"), "the keyboard stays on the tile that was clicked");
 
 await pg.click('#asm-pm [data-by="type"]');
