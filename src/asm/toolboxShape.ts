@@ -4,6 +4,8 @@
 import { DOME_BASE, INSERT_BANDS, crossRecess, fastenerInfo, shapeKind, type FastenerKind } from "./fasteners";
 import { isPanelKind, panelSteps } from "./panelParts";
 import { isSocketKind } from "./sockets";
+import { isTransformerKind } from "./transformers";
+import { ON_SCREW_HOLE, isConnectorKind } from "./connectors";
 import { pinDia, roundedProfile } from "./panelSteps";
 
 /** A solid of revolution about Z: the closed profile in (r, z), r ≥ 0. */
@@ -83,7 +85,7 @@ export function fastenerShape(kind: FastenerKind, size: string, L = 0): ToolShap
     }
     // The size across and the heights above and below the panel.
     const at = s.flatMap(q => q.neg ? [] : q.t === "plate" || q.t === "rev" ? q.pts.map(([x, z]) => [q.t === "rev" ? Math.abs(x) : x, z]) : q.t === "hex" ? [[q.s / Math.sqrt(3), q.z0], [0, q.z1]] : []);
-    const zs = at.map(q => q[1]), hi = Math.max(...zs), lo = Math.min(...zs), xm = Math.max(...at.map(q => q[0])), wide = (isSocketKind(kind) ? r.x!.FlangeL ?? r.x!.EarL ?? r.x!.RimDia ?? r.x!.TabL ?? r.x!.FlangeDia ?? r.x!.Side : undefined) ?? r.x!.FlangeW ?? r.x!.PlateW ?? r.x!.Dia ?? r.x!.BodyW ?? r.x!.HeadDia ?? r.x!.BodyDia ?? r.x!.HexFlats, c = kind === "inlet" ? r.x!.HolePitch / 2 : 0;
+    const zs = at.map(q => q[1]), hi = Math.max(...zs), lo = Math.min(...zs), xm = Math.max(...at.map(q => q[0])), wide = (isSocketKind(kind) ? r.x!.FlangeL ?? r.x!.EarL ?? r.x!.RimDia ?? r.x!.TabL ?? r.x!.FlangeDia ?? r.x!.Side : isConnectorKind(kind) ? r.x!.FlangeL ?? r.x!.FlangeDia ?? r.x!.CapDia : undefined) ?? r.x!.FlangeW ?? r.x!.PlateW ?? r.x!.Dia ?? r.x!.BodyW ?? r.x!.HeadDia ?? r.x!.BodyDia ?? r.x!.HexFlats ?? r.x!.Side, c = ON_SCREW_HOLE.includes(kind) || isTransformerKind(kind) ? r.x!.HolePitch / 2 : 0;
     dims.push({ sym: "W", val: wide, axis: "h", a: c - wide / 2, b: c + wide / 2, at: hi });
     if (r.D) dims.push({ sym: "D", val: r.D, axis: "h", a: -r.D / 2, b: r.D / 2, at: lo });
     vd("H", hi, 0, hi, xm * 1.1);
@@ -365,7 +367,7 @@ export function shapeSvg(sh: ToolShape, o: { w: number; h: number; dims?: boolea
   const z0 = Math.min(...all.map(p => p[1])), z1 = Math.max(...all.map(p => p[1]));
   const vdims = o.dims ? sh.dims.filter(d => d.axis === "v") : [], hdims = o.dims ? sh.dims.filter(d => d.axis === "h") : [];
   // Pixel room for the dimensions: texts beside vertical ones, a row above or below for horizontal ones.
-  const left = vdims.some(d => d.at < 0) ? 44 : o.dims ? 10 : 2, right = vdims.some(d => d.at >= 0) ? 52 : o.dims ? 10 : 2;
+  const left = vdims.some(d => d.at < 0) ? 52 : o.dims ? 10 : 2, right = vdims.some(d => d.at >= 0) ? 52 : o.dims ? 10 : 2;
   const below = (d: ShapeDim) => d.at <= (z0 + z1) / 2;
   const top = hdims.some(d => !below(d)) ? 22 : o.dims ? 6 : 2, bottom = hdims.some(below) ? 24 : o.dims ? 6 : 2;
   const sc = Math.min((o.w - left - right) / Math.max(x1 - x0, 1e-6), (o.h - top - bottom) / Math.max(z1 - z0, 1e-6));

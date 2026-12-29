@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1075.0] - 2026-12-29
+
+### Added
+
+- Toolbox: a **Connectors** category with 42 kinds of panel connectors from their makers' drawings, 38 of them new: XLR, speakON, powerCON, USB, HDMI, Ethernet, BNC and phono in the D size; 6.35 mm, DIN, banana and DC power sockets; mains inlets C14 with switch and fuses, C18, C20 and a C13 outlet; SMA, N and UHF; D-sub with 9 to 50 contacts; round MS3102 in 17 shell sizes, M12 and HR10; XT60; and Molex Mini-Fit Jr., Micro-Fit 3.0, Mega-Fit and .093 in with 2 to 24 contacts.
+- Toolbox: a **Transformers** category with 147 Hammond models, each with the sizes of its own drawing: power transformers (369 to 374, 270, 290 and 291 series), heater transformers (166, 266), output transformers (125, 125SE, 1608 to 1650, 1627SEA to 1640SEA, 1750, 1760) and chokes (193, 159, 154, 156), on four slotted feet, on two holes or through the chassis on studs.
+- The panel gives each part's hole or cut-out and its screw holes.
+
+### Changed
+
+- Toolbox: the mains inlet, XLR, 6.35 mm and phono sockets moved from Panel parts to Connectors.
+
 ## [1.1074.0] - 2026-12-29
 
 ### Added
@@ -8065,7 +8077,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1074.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1075.0...HEAD
+[1.1075.0]: https://github.com/kothf/step-viewer/compare/v1.1074.0...v1.1075.0
 [1.1074.0]: https://github.com/kothf/step-viewer/compare/v1.1073.0...v1.1074.0
 [1.1073.0]: https://github.com/kothf/step-viewer/compare/v1.1072.0...v1.1073.0
 [1.1072.0]: https://github.com/kothf/step-viewer/compare/v1.1071.0...v1.1072.0

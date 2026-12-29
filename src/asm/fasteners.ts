@@ -16,6 +16,8 @@ import { PANEL_TABLES, isPanelKind, panelSteps, type E, type PanelKind } from ".
 import { pinDia } from "./panelSteps";
 import type { TubeKind } from "./tubes";
 import { SOCKET_KINDS } from "./sockets";
+import { TRANSFORMER_KINDS } from "./transformers";
+import { CONNECTOR_KINDS, CONNECTOR_TABLES } from "./connectors";
 
 export type FastenerKind = "iso4762" | "iso4017" | "iso4014" | "iso7380" | "iso10642" | "iso4026"
   | "iso4032" | "iso4035" | "iso7040" | "iso4161" | "iso7089" | "iso7092" | "iso7093"
@@ -248,7 +250,7 @@ const TB1822W = inchRows([["#6-32", 0.138, 0.156, 0.375, 0.049], ["#8-32", 0.164
   ["1/4-20", 0.25, 0.281, 0.625, 0.065], ["5/16-18", 0.3125, 0.344, 0.688, 0.065], ["3/8-16", 0.375, 0.406, 0.812, 0.065], ["7/16-14", 0.4375, 0.469, 0.922, 0.065],
   ["1/2-13", 0.5, 0.531, 1.062, 0.095], ["5/8-11", 0.625, 0.656, 1.312, 0.095], ["3/4-10", 0.75, 0.812, 1.469, 0.134], ["1-8", 1, 1.062, 2, 0.134]], ["d1", "d2", "h"]);
 
-export type ToolboxGroup = "Screws" | "Nuts" | "Inserts" | "Washers" | "Spacers" | "Pins" | "Keys" | "Retaining rings" | "Bearings" | "Cables" | "Hardware" | "Panel parts" | "Tubes" | "Tube sockets" | "Fans";
+export type ToolboxGroup = "Screws" | "Nuts" | "Inserts" | "Washers" | "Spacers" | "Pins" | "Keys" | "Retaining rings" | "Bearings" | "Cables" | "Hardware" | "Panel parts" | "Connectors" | "Tubes" | "Tube sockets" | "Transformers" | "Fans";
 /** How a part sits on a hole: on its z = 0 face facing -Z ("under" the head, a nut or washer), or flush with its top (+Z on z = 0). */
 export type SeatKind = "under" | "flush";
 export interface FastenerInfo {
@@ -354,14 +356,16 @@ export const FASTENERS: FastenerInfo[] = [
   { kind: "bumperd", label: "Adhesive bumper, domed", name: "Adhesive bumper", group: "Hardware", seat: "under", screw: false, table: TBUMPERD, mat: "TPU 95A", maker: "Keystone Electronics" },
   { kind: "handle", label: "Handle, round rod", name: "Handle", group: "Hardware", seat: "under", screw: false, table: THANDLE, mat: "Aluminium 6061", maker: "Keystone Electronics" },
   { kind: "bracket", label: "Angle bracket, threaded", name: "Angle bracket", group: "Hardware", seat: "under", screw: false, table: TBRACKET, maker: "Keystone Electronics" },
-  { kind: "inlet", label: "Mains inlet C14 (IEC 60320)", name: "Mains inlet", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.inlet, mixed: true, mat: "Nylon PA66-GF30", maker: "Schurter" },
+  { kind: "inlet", label: "Mains inlet C14 (IEC 60320)", name: "Mains inlet", group: "Connectors", seat: "under", screw: false, table: PANEL_TABLES.inlet, mixed: true, mat: "Nylon PA66-GF30", maker: "Schurter" },
   { kind: "fuse", label: "Fuse holder 5 x 20 (IEC 60127)", name: "Fuse holder", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.fuse, mixed: true, fit: "hole", mat: "Nylon PA66-GF30", maker: "Schurter" },
-  { kind: "xlr", label: "XLR socket, D size (IEC 61076-2-103)", name: "XLR socket", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.xlr, mixed: true, fit: "hole", maker: "Neutrik" },
-  { kind: "jack63", label: "Jack 6.35 mm", name: "Jack", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.jack63, mixed: true, fit: "hole", mat: "Nylon PA66-GF30", maker: "Neutrik" },
-  { kind: "phono", label: "Phono (RCA) socket", name: "Phono (RCA) socket", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.phono, mixed: true, fit: "hole", mat: "Brass CuZn39Pb3 (free cutting)", maker: "Keystone Electronics" },
+  { kind: "xlr", label: "XLR socket, D size (IEC 61076-2-103)", name: "XLR socket", group: "Connectors", seat: "under", screw: false, table: PANEL_TABLES.xlr, mixed: true, fit: "hole", maker: "Neutrik" },
+  { kind: "jack63", label: "Jack 6.35 mm", name: "Jack", group: "Connectors", seat: "under", screw: false, table: PANEL_TABLES.jack63, mixed: true, fit: "hole", mat: "Nylon PA66-GF30", maker: "Neutrik" },
+  { kind: "phono", label: "Phono (RCA) socket", name: "Phono (RCA) socket", group: "Connectors", seat: "under", screw: false, table: PANEL_TABLES.phono, mixed: true, fit: "hole", mat: "Brass CuZn39Pb3 (free cutting)", maker: "Keystone Electronics" },
   { kind: "pot", label: "Potentiometer, 17 mm", name: "Potentiometer", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.pot, mixed: true, fit: "hole", maker: "Bourns" },
   { kind: "toggle", label: "Toggle switch, one pole", name: "Toggle switch", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.toggle, mixed: true, fit: "hole", mat: "Nylon PA66-GF30", maker: "C&K" },
   { kind: "toggle2", label: "Toggle switch, two poles", name: "Toggle switch", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.toggle2, mixed: true, fit: "hole", mat: "Nylon PA66-GF30", maker: "C&K" },
+  ...CONNECTOR_KINDS.map(([kind, label, name, maker, mat, first]): FastenerInfo => ({ kind, label, first, name, maker, mat, group: "Connectors", seat: "under", screw: false, table: PANEL_TABLES[kind], mixed: true, ...(Object.values(CONNECTOR_TABLES[kind])[0].D ? { fit: "hole" as const } : {}) })),
+  ...TRANSFORMER_KINDS.map(([kind, label, name, first]): FastenerInfo => ({ kind, label, first, name, maker: "Hammond", group: "Transformers", seat: "under", screw: false, table: PANEL_TABLES[kind], mixed: true })),
   ...TUBE_KINDS.map(([kind, label, first]): FastenerInfo => ({ kind, label, first, name: "Tube", group: "Tubes", seat: "under", screw: false, table: PANEL_TABLES[kind], mixed: true, ...(kind === "tube8m" ? {} : { mat: "Glass (borosilicate 3.3)" }) })),
   ...SOCKET_KINDS.map(([kind, , , label, first]): FastenerInfo => ({ kind, label, first, name: "Tube socket", group: "Tube sockets", seat: "under", screw: false, table: PANEL_TABLES[kind], mixed: true, fit: "hole", mat: "Alumina 99.5 %" })),
 ];
@@ -415,7 +419,7 @@ export function sizeForThread(kind: FastenerKind, d: number): string | null {
   return Object.entries(info.table).find(([, r]) => Math.abs(r.d - d) < 1e-3)?.[0] ?? null;
 }
 
-export const TOOLBOX_GROUPS: ToolboxGroup[] = ["Screws", "Nuts", "Inserts", "Washers", "Spacers", "Pins", "Keys", "Retaining rings", "Bearings", "Cables", "Hardware", "Panel parts", "Tubes", "Tube sockets", "Fans"];
+export const TOOLBOX_GROUPS: ToolboxGroup[] = ["Screws", "Nuts", "Inserts", "Washers", "Spacers", "Pins", "Keys", "Retaining rings", "Bearings", "Cables", "Hardware", "Panel parts", "Connectors", "Tubes", "Tube sockets", "Transformers", "Fans"];
 
 const LENGTHS = [3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 180, 200, 220, 240, 260, 280, 300];
 /** Inch screw lengths, in inches. */
@@ -425,7 +429,7 @@ const KEY_LENGTHS = [6, 8, 10, 12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40, 45, 5
 export const fastenerInfo = (kind: FastenerKind) => FASTENERS.find(f => f.kind === kind)!;
 export function fastenerSizes(kind: FastenerKind): string[] {
   const f = fastenerInfo(kind), sizes = Object.keys(f.table);
-  return f.group === "Tubes" || f.group === "Tube sockets" ? sizes.sort((a, b) => a.localeCompare(b, "en", { numeric: true })) : sizes;
+  return ["Tubes", "Tube sockets", "Transformers"].includes(f.group) ? sizes.sort((a, b) => a.localeCompare(b, "en", { numeric: true })) : sizes;
 }
 /** The metric standard whose geometry `kind` uses (itself, or the one an inch standard is built like). */
 export const shapeKind = (kind: FastenerKind): FastenerKind => fastenerInfo(kind).like ?? kind;
@@ -936,7 +940,7 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
       if (!detail) return;
       if (st.round) feats.push({ id: `r${i + 1}`, type: "fillet", name: "Fillet", radius: e(st.round), edges: [{ faces: [`${id}:side:c`, `${id}:end`] }] });
       if (st.bevel) feats.push({ id: `b${i + 1}`, type: "chamfer", name: "Bevel", distance: e(st.bevel), edges: [0, 1, 2, 3].map(j => ({ faces: [`${id}:side:rl${j}`, `${id}:side:rl${(j + 1) % 4}`] as [string, string] })) });
-      if (st.thread) feats.push({ id: `t${i + 1}`, type: "thread", name: "Cosmetic Thread", edge: { faces: [`${id}:side:c`, `${id}:start`] }, size: st.thread.size, diameter: num(st.c!.v - 1.2269 * st.thread.p, `${st.c!.e} - ${+(1.2269 * st.thread.p).toFixed(3)}`), length: e(st.l), pitch: st.thread.p });
+      if (st.thread) feats.push({ id: `t${i + 1}`, type: "thread", name: "Cosmetic Thread", edge: { faces: [`${id}:side:c`, st.z.v >= 0 ? `${id}:end` : `${id}:start`] }, size: st.thread.size, diameter: num(st.c!.v - 1.2269 * st.thread.p, `${st.c!.e} - ${+(1.2269 * st.thread.p).toFixed(3)}`), length: e(st.l), pitch: st.thread.p });
     });
   } else if (kind === "iso4762" || kind === "iso4017" || kind === "iso4014" || kind === "iso7380") {
     // Shank below z = 0, head above it.
@@ -1258,7 +1262,7 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
   pd.config = Object.keys(info.table).at(-1);
   activate(pd, size);
   refreshExprs(pd);
-  pd.props = { ...pd.props, partNumber: info.maker ? /\((\w+)\)$/.exec(size)?.[1] ?? size : milNumber(std, size, L) ?? fastenerName(std, size, L), description: info.label, ...(info.maker ? { custom: { Vendor: info.maker } } : {}) };
+  pd.props = { ...pd.props, partNumber: info.maker ? /\(([\w-]+)\)$/.exec(size)?.[1] ?? size : milNumber(std, size, L) ?? fastenerName(std, size, L), description: info.label, ...(info.maker ? { custom: { Vendor: info.maker } } : {}) };
   const own = info.table[size];
   if (own.half) pd.props.custom = { ...pd.props.custom, "Size note": "Cut-out and screw holes from the maker, the body is drawn" };
   if (own.src || own.est) pd.props.custom = { ...pd.props.custom, "Size source": own.est ? info.group === "Tubes" ? "Usual size for this base, no drawing found" : "No drawing found, sizes of a like model" : own.src!, ...(own.also ? { "Other names": own.also } : {}) };
