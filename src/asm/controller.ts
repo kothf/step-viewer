@@ -76,6 +76,7 @@ import { SelDrag } from "../selDrag";
 import { findMaterial, toRef, type MatRef } from "../tools/materials";
 import { FASTENERS, STANDARD_FAMILIES, TOOLBOX_GROUPS, defaultLength, familyOf, fastenerInfo, fastenerOfId, fastenerLengths, fastenerName, fastenerPart, fastenerSizes, lengthFor, lengthLabel, searchFasteners, sizeForHole, sizeForThread, type FastenerKind, type Row, type StandardFamily, type ToolboxGroup } from "./fasteners";
 import { utsName } from "./toolboxTables";
+import { FROM_INSIDE } from "./panelParts";
 import { fastenerShape, shapeSvg, shapeVolume, type ToolShape } from "./toolboxShape";
 import { fanById, fanRatings } from "../flow/fans";
 import { ASM_HOME, planeIdOf, placePlanes, stdKeyOf, STD_PLANES, usersOf, withPlanes, worldRef, type StdPlane } from "./planes";
@@ -1588,6 +1589,8 @@ export class AsmController {
     const size = (f.auto ? (inside ? sizeForThread(f.kind, own.d) : null) ?? sizeForHole(f.kind, 2 * g.r, f.size) : null) ?? f.size;
     const tc = (point[0] - g.p[0]) * g.d[0] + (point[1] - g.p[1]) * g.d[1] + (point[2] - g.p[2]) * g.d[2];
     const ends = Math.abs(tc - hi) <= Math.abs(tc - lo) ? [hi, lo] : [lo, hi];
+    // Potentiometers, switches and jacks: the shaft comes out of the side pointed at, the body goes behind the panel.
+    if (FROM_INSIDE.includes(f.kind)) ends.reverse();
     const tol = Math.max(1e-3, this.size() * 1e-5);
     for (const end of ends) {
       const out: V3 = end === hi ? g.d : [-g.d[0], -g.d[1], -g.d[2]];
@@ -1652,6 +1655,12 @@ export class AsmController {
       case "handle": return t("Two {s} screws, {w} mm apart.", { s: utsName(r.d), w: mm(r.w!) });
       case "bracket": return t("{s} thread in the foot, Ø{d} mm hole in the upright.", { s: utsName(r.d), d: mm(r.d1!) });
       case "bumper": case "bumperd": return t("Sticks on: no hole needed.");
+      case "inlet": return t("Cut-out {w} x {h} mm, two Ø{d} mm holes {p} mm apart.", { w: 28, h: 20, d: r.x!.HoleDia, p: r.x!.HolePitch });
+      case "xlr": return t("Panel hole Ø{d} mm, two Ø{s} mm holes {x} x {y} mm apart.", { d: r.D!, s: r.x!.HoleDia, x: r.x!.HoleX, y: r.x!.HoleY });
+      case "sock9": case "sock8": return t("Panel hole Ø{d} mm, two Ø{s} mm holes {p} mm apart.", { d: r.D!, s: r.x!.HoleDia, p: r.x!.HolePitch });
+      case "fuse": case "phono": return t("Panel hole Ø{d} mm.", { d: r.D! });
+      case "jack63": case "pot": case "toggle": case "toggle2": return t("Panel hole Ø{d} mm. Click the hole from the outside: the body goes behind the panel.", { d: r.D! });
+      case "tube9": case "tube8": return t("Largest size of the tube. Click the hole in the middle of its socket.");
       default: return "";
     }
   }
@@ -1661,7 +1670,7 @@ export class AsmController {
     const f = this.fastening, el = document.querySelector<HTMLElement>("#asm-pm [data-fstatus]");
     if (!f || !el) return;
     el.textContent = text ?? (f.placed ? t("{n} part placed. Click more holes, or ✓ to finish.|{n} parts placed. Click more holes, or ✓ to finish.", { n: f.placed })
-      : fastenerInfo(f.kind).fit || ["foot", "footw", "handle", "bracket"].includes(f.kind) ? t("Click the cylindrical face of a hole near the end the part goes in, or drag a card onto it.") : t("Insert it without a hole, then mate it."));
+      : fastenerInfo(f.kind).fit || ["foot", "footw", "handle", "bracket", "inlet", "tube9", "tube8"].includes(f.kind) ? t("Click the cylindrical face of a hole near the end the part goes in, or drag a card onto it.") : t("Insert it without a hole, then mate it."));
   }
 
   private showGhost(tf: Tf, sh: ToolShape, key: string) {
@@ -1775,7 +1784,7 @@ export class AsmController {
       + (info.screw ? `<label class="pm-field"><span>${esc(t("Length"))}</span><select data-f="length" translate="no">${fastenerLengths(f.kind, f.size).map(x => opt(String(x), lengthLabel(f.kind, x), x === f.length)).join("")}</select></label>` : "")
       + (info.fit ? `<label class="pm-field pm-check"><input type="checkbox" data-a="auto"${f.auto ? " checked" : ""} /> ${esc(t("Size from the hole"))}</label>` : "")
       + `<p class="tb-desig"><span>${esc(t("Designation"))}</span> <b translate="no">${esc(fastenerName(f.kind, f.size, f.length))}</b></p>`
-      + (info.group === "Fans" ? this.fanSpecs(f.size) : `<p class="pm-help muted">${esc(mat ? t("{m}, about {g} g", { m: t(mat.name), g: gText }) : t("Steel, about {g} g", { g: gText }))}</p>`)
+      + (info.group === "Fans" ? this.fanSpecs(f.size) : info.mixed ? "" : `<p class="pm-help muted">${esc(mat ? t("{m}, about {g} g", { m: t(mat.name), g: gText }) : t("Steel, about {g} g", { g: gText }))}</p>`)
       + (use ? `<p class="pm-help" data-v="${brass ? "inserthole" : "tbuse"}">${esc(use)}</p>` : "") + `</fieldset>`
       + `<p class="pm-help" role="status" data-fstatus></p>`
       + `<button class="btn small" data-a="insert">${esc(t("Insert without a hole"))}</button>`;

@@ -10009,7 +10009,7 @@ try {
       q.value = "";
       q.dispatchEvent(new Event("input"));
       window.__sv.asm.setFastener({ kind: "fan120", size: "Noctua NF-A12x25 PWM" });
-      // Filter by standard: seven families; MIL / NAS lists its parts. An insert says which hole to print.
+      // Filter by standard: eight families; MIL / NAS lists its parts. An insert says which hole to print.
       document.querySelector('#asm-pm [data-by="std"]').click();
       document.querySelector('#asm-pm [data-std="MIL / NAS"]').click();
       out.mil = [document.querySelectorAll("#asm-pm [data-std]").length, [...document.querySelectorAll("#asm-pm [data-kind]")].map(b => b.dataset.kind).join(","), document.querySelector("#asm-pm .tb-desig b")?.textContent];
@@ -10024,7 +10024,7 @@ try {
       && JSON.stringify(sp.lm) === '["linear"]' && JSON.stringify(sp.brg) === '[5,"Flanged ball bearing F608","D1 25,d 8,B 7"]'
       && JSON.stringify(sp.unc) === '["b183","b1821","nas1351","ms51957","ms24693","b1822","b1822m","ms21042","b1822w","nas1149"]' && /^ASME B18\.3 1\/4-20 x [\d/-]+$/.test(sp.inch[0] ?? "") && sp.inch[1] === `${sp.inch[0].split(" x ")[1]} in` && sp.inch[2] === 13 && /^ISO 4762 M64 x \d+$/.test(sp.big ?? "")
       && JSON.stringify(sp.fanFound) === '["fan120"]' && sp.fan[0] === "Noctua NF-A12x25 PWM" && sp.fan[1] === "102.1 m³/h|22.9 Pa|2000 rpm|22.6 dB(A)|1.68 W, 12 V"
-      && sp.mil[0] === 7 && sp.mil[1] === "nas1351,ms51957,ms24693,ms21042,nas1149,ms35489" && /^NAS1351 /.test(sp.mil[2] ?? "") && sp.ins[0] === "Heat-set insert M3" && /Ø4 mm and 6\.7 mm deep/.test(sp.ins[1] ?? ""),
+      && sp.mil[0] === 8 && sp.mil[1] === "nas1351,ms51957,ms24693,ms21042,nas1149,ms35489" && /^NAS1351 /.test(sp.mil[2] ?? "") && sp.ins[0] === "Heat-set insert M3" && /Ø4 mm and 6\.7 mm deep/.test(sp.ins[1] ?? ""),
       `asm toolbox 2: Toolbox standoffs, spacers, retaining rings, bearing series, M1.6 to M64, ANSI inch, fans, MIL / NAS and inserts, filter by standard (FR-ASM-028) (${JSON.stringify(sp)})`);
     await tp.evaluate(() => window.__sv.asm.closeTools());
     // McMaster-Carr: a downloaded STEP named "<part number>_<description>.STEP" keeps its part number and a buy link.
@@ -10039,7 +10039,7 @@ try {
       document.querySelector("#asm-bom [data-a=close]").click();
       return { pn: pd.props?.partNumber, desc: pd.props?.description, vendor: pd.props?.custom?.Vendor, href: link?.getAttribute("href"), target: link?.getAttribute("target"), row, csv: a.bomCsvText().split("\r\n").slice(0, 1)[0], csvRow: a.bomCsvText().split("\r\n").find(l => l.includes("91290A115")) };
     });
-    check(panel.title === "Toolbox" && panel.groups === 12 && panel.auto
+    check(panel.title === "Toolbox" && panel.groups === 14 && panel.auto
       && /^Ball bearing 6201<1>$/.test(tb.names[1]) && /^ISO 2338 6 x \d+<1>$/.test(tb.names[2])
       && JSON.stringify(tb.mates) === '[["concentric",""],["coincident","aligned"],["concentric",""],["coincident","aligned"]]'
       && JSON.stringify(tb.brg) === "[20,20,10,1]" && JSON.stringify(tb.pin) === "[48,20,10,1]" && JSON.stringify(tb.dof) === "[1,1]"
