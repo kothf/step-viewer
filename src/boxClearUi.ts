@@ -8,23 +8,38 @@
 import { menuIcon } from "./menuIcons";
 import { t } from "./i18n";
 
-export type MenuItem = [string, () => void, string?] | null;
+/** Label, what it does, its icon, and whether the label is a name (never translated). */
+export type MenuItem = [string, () => void, string?, boolean?] | null;
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-function closeMenu() { const m = document.getElementById("mc-menu"); if (m && !m.hidden) { m.hidden = true; m.innerHTML = ""; m.onkeydown = null; } }
+/** `#mc-menu` lies in the 3D view; a panel beside a drawing or a board gives an id of its own and gets a menu over everything. */
+function menuEl(id: string): HTMLElement {
+  let m = document.getElementById(id);
+  if (!m) {
+    m = document.createElement("div");
+    m.id = id;
+    m.className = "mc-menu own-menu";
+    m.setAttribute("role", "menu");
+    m.hidden = true;
+    document.body.append(m);
+  }
+  return m;
+}
+const used = new Set<string>();
+function closeMenu() { for (const id of used) { const m = document.getElementById(id); if (m && !m.hidden) { m.hidden = true; m.innerHTML = ""; m.onkeydown = null; } } }
 
 let bound = false;
 
-/** A small menu in `#mc-menu` at (x, y); `back` puts the focus back when it is closed with Esc or Tab. */
-export function menuAt(items: MenuItem[], x: number, y: number, back: () => void) {
-  const menu = document.getElementById("mc-menu");
-  if (!menu) return;
+/** A small menu in `#mc-menu` (or a menu of its own, `id`) at (x, y); `back` puts the focus back when it is closed with Esc or Tab. */
+export function menuAt(items: MenuItem[], x: number, y: number, back: () => void, id = "mc-menu") {
+  const menu = menuEl(id);
+  used.add(id);
   if (!bound) {
     bound = true;
-    document.addEventListener("pointerdown", e => { if (!(e.target as HTMLElement).closest?.("#mc-menu")) closeMenu(); }, true);
+    document.addEventListener("pointerdown", e => { if (!(e.target as HTMLElement).closest?.(".mc-menu")) closeMenu(); }, true);
   }
-  menu.innerHTML = items.map((it, k) => (it ? `<button role="menuitem" tabindex="-1" data-k="${k}"><span class="mc-i" aria-hidden="true">${it[2] || menuIcon(it[0])}</span>${esc(it[0])}</button>` : `<hr role="separator" />`)).join("");
+  menu.innerHTML = items.map((it, k) => (it ? `<button role="menuitem" tabindex="-1" data-k="${k}"><span class="mc-i" aria-hidden="true">${it[2] || menuIcon(it[0])}</span>${it[3] ? `<span translate="no">${esc(it[0])}</span>` : esc(it[0])}</button>` : `<hr role="separator" />`)).join("");
   menu.hidden = false;
   const r = menu.getBoundingClientRect();
   menu.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8))}px`;

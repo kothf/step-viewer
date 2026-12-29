@@ -17,6 +17,8 @@ export interface GripOpts {
   apply(px: number | null): void;
   /** The panel's size now, when the default comes from CSS. */
   measure?: () => number;
+  /** Closes the panel: dragged to less than half its least width. It comes back at the width it had. */
+  close?: () => void;
   label: string;
 }
 
@@ -54,15 +56,19 @@ export function makeGrip(o: GripOpts): HTMLDivElement {
     e.stopPropagation();
     g.setPointerCapture(e.pointerId);
     if (o.measure) size = Math.round(o.measure());
-    const start = o.axis === "x" ? e.clientX : e.clientY, s0 = size;
+    const start = o.axis === "x" ? e.clientX : e.clientY, s0 = size, was = read(o.key);
     document.documentElement.classList.add("resizing");
-    const move = (ev: PointerEvent) => set(s0 + o.sign * ((o.axis === "x" ? ev.clientX : ev.clientY) - start), false);
+    const move = (ev: PointerEvent) => {
+      const want = s0 + o.sign * ((o.axis === "x" ? ev.clientX : ev.clientY) - start);
+      if (o.close && want < o.min / 2) { set(was, false); up(); o.close(); return; }
+      set(want, false);
+    };
     const up = () => {
       g.removeEventListener("pointermove", move);
       g.removeEventListener("pointerup", up);
       g.removeEventListener("pointercancel", up);
       document.documentElement.classList.remove("resizing");
-      write(o.key, size);
+      write(o.key, size === o.def && was == null ? null : size);
     };
     g.addEventListener("pointermove", move);
     g.addEventListener("pointerup", up);

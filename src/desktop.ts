@@ -145,14 +145,25 @@ export function revive<T>(h: T): T {
 }
 
 /** The handle a file was read through (files opened by path), or null. */
-const handles = new WeakMap<File, DesktopFile>();
+const handles = new WeakMap<File, DesktopFile | FileSystemFileHandle>();
 export function handleOf(f: File | { name: string } | null | undefined): FileSystemFileHandle | null {
   return f instanceof File ? (handles.get(f) as unknown as FileSystemFileHandle) ?? null : null;
 }
+/** The folder a browser's file handle was reached through (the Files panel): a page cannot ask a handle for it. */
+const parents = new WeakMap<object, FileSystemDirectoryHandle>();
+/** Reads a file from a folder of the Files panel, tied to its handle, so Save writes back and an assembly finds its parts. */
+export async function fileFrom(h: FileSystemFileHandle, dir: FileSystemDirectoryHandle | null): Promise<File> {
+  const f = await h.getFile();
+  if (h instanceof DesktopFile || typeof (h as { createWritable?: unknown }).createWritable !== "function") return f;
+  handles.set(f, h);
+  noteModified(h, f.lastModified);
+  if (dir) parents.set(h, dir);
+  return f;
+}
 
-/** The folder of the file a handle names (desktop handles only). */
+/** The folder of the file a handle names (desktop handles, and files opened from the Files panel). */
 export function folderOf(h: unknown): FileSystemDirectoryHandle | null {
-  return h instanceof DesktopFile ? h.parent() as unknown as FileSystemDirectoryHandle : null;
+  return h instanceof DesktopFile ? h.parent() as unknown as FileSystemDirectoryHandle : h && typeof h === "object" ? parents.get(h) ?? null : null;
 }
 
 interface PickerOpts { types?: PickerType[]; multiple?: boolean; suggestedName?: string; startIn?: unknown; id?: string; excludeAcceptAllOption?: boolean }

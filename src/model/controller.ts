@@ -4542,6 +4542,8 @@ export class ModelController {
     if ((tg.matches?.("input, select, textarea") && !studyList) || tg.closest?.("dialog, .ai-hdl")) return;
     // A menu open over a command handles its own keys (Esc closes it, not the command), and so does a selection box (Delete clears it).
     if ((tg.closest?.("#mc-menu") && this.mode.kind !== "none") || tg.closest?.("#sel-other")) return;
+    // Letters and Esc in the Files panel (and its menu) walk its tree; Ctrl+S and the like still reach the part.
+    if (!mod && tg.closest?.("#files, .own-menu")) return;
     if (tg.matches?.(".pm-box[data-clearable]") && (e.key === "Delete" || e.key === "Backspace" || e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) return;
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (this.tabKey(e)) { stop(); return; }

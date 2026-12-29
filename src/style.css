@@ -167,27 +167,43 @@ h4 { margin: 10px 0 4px; font-size: var(--fs-caption); font-weight: 600; color: 
 #app {
   display: grid;
   --top-h: auto;
-  grid-template: "top top top" var(--top-h) "cm cm cm" auto "left vp right" 1fr "tabs tabs tabs" auto "status status status" 28px / var(--left-w, 270px) 1fr var(--right-w, 300px);
+  --files-col: 0px;
+  grid-template: "top top top top" var(--top-h) "cm cm cm cm" auto "files left vp right" 1fr "tabs tabs tabs tabs" auto "status status status status" 28px / var(--files-col) var(--left-w, 270px) minmax(0, 1fr) var(--right-w, 300px);
   height: 100vh; height: 100dvh;
   transition: grid-template-columns 180ms ease-in-out;
 }
+/* The Files panel (src/files) is a column of its own before the left panel. */
+@media (min-width: 901px) { #app.files-open { --files-col: var(--files-w, 240px); } }
 /* Collapsible side panels (hamburger / Ctrl+[ and Ctrl+]); state kept in localStorage. */
-#app.no-left { grid-template-columns: 0 1fr var(--right-w, 300px); }
-#app.no-right { grid-template-columns: var(--left-w, 270px) 1fr 0; }
-#app.no-left.no-right { grid-template-columns: 0 1fr 0; }
+#app.no-left { grid-template-columns: var(--files-col) 0 1fr var(--right-w, 300px); }
+#app.no-right { grid-template-columns: var(--files-col) var(--left-w, 270px) 1fr 0; }
+#app.no-left.no-right { grid-template-columns: var(--files-col) 0 1fr 0; }
 #app.no-left > .left, #app.no-right > .right { display: none; }
 /* Text that names a colour the two themes draw differently. */
 :root:not([data-theme="dark"]) .on-dark, :root[data-theme="dark"] .on-light { display: none; }
 /* Folded, the 3D view's right panel keeps its page buttons as a strip, so a page stays one click away. */
 @media (min-width: 901px) {
-  #app.no-right:not(.gerber) { grid-template-columns: var(--left-w, 270px) 1fr 40px; }
-  #app.no-left.no-right:not(.gerber) { grid-template-columns: 0 1fr 40px; }
+  #app.no-right:not(.gerber) { grid-template-columns: var(--files-col) var(--left-w, 270px) 1fr 40px; }
+  #app.no-left.no-right:not(.gerber) { grid-template-columns: var(--files-col) 0 1fr 40px; }
   #app.no-right:not(.gerber) .right.step-only { display: block; overflow: hidden; }
-  #app.no-right:not(.gerber) .right.step-only > :not(.rp-tabs) { display: none; }
+  #app.no-right:not(.gerber) .right.step-only > :not(.panel-top) { display: none; }
   #app.no-right:not(.gerber) .right .rp-tabs { flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px; border-bottom: 0; }
   #app.no-right:not(.gerber) .right .rp-tabs button { width: 32px; height: 32px; padding: 0; justify-content: center; border-color: transparent; background: none; }
   #app.no-right:not(.gerber) .right .rp-tabs button:hover { background: var(--accent-soft); }
   #app.no-right:not(.gerber) .right .rp-tabs button .tb-lbl { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+}
+/* A side panel's title row: its tabs and the × that hides it. */
+.panel-top { display: flex; align-items: center; flex: none; border-bottom: 1px solid var(--line); }
+.panel-top > [role="tablist"] { flex: 1; min-width: 0; border-bottom: 0 !important; }
+.right > .panel-top { position: sticky; top: 0; z-index: 2; background: var(--panel); }
+.icon.panel-x { width: 28px; height: 28px; margin-right: 4px; border-color: transparent; background: none; }
+.icon.panel-x:hover { background: var(--panel-2); }
+/* WebKitGTK lays a panel's scroll bar over its last 22 px and takes the clicks there. */
+html.desktop :is(.right, .drw-side) .panel-x { margin-right: 24px; }
+@media (max-width: 767px) { #app.gerber .panel-x:not(.fl-x) { display: none; } }
+@media (min-width: 901px) {
+  #app.no-right:not(.gerber) .right .panel-top { border-bottom: 0; }
+  #app.no-right:not(.gerber) .right .panel-x { display: none; }
 }
 /* Panel grips (FR-UI-002): drag a side panel's inner edge to resize it; double-click for the default. */
 .grip { touch-action: none; z-index: 20; background: transparent; outline-offset: -2px; }
@@ -469,14 +485,14 @@ details > :last-child { margin-bottom: 12px; }
 .empty-card h2 { margin: 0 0 2px; font-size: var(--fs-title); font-weight: 650; }
 .empty-card p { color: var(--muted); margin: 0; }
 .empty-card h3 { margin: 24px 0 10px; font-size: var(--fs-body); font-weight: 650; }
-.empty-start { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.empty-start { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
 #app.home :is(.topbar :is(#display-mode, #projection, #views, #display-btn, .doc, #nav-toggle, #panel-toggle), .status > :is(.snaps, #st-units, #st-hint)) { display: none; }
 #app.home.no-right .right.step-only { display: none !important; }
 #app.home .viewport > canvas { visibility: hidden; }
 @media (min-width: 901px) {
-  #app.home.no-right { grid-template-columns: var(--left-w, 270px) 1fr 0 !important; }
-  #app.home.no-left:not(.no-right) { grid-template-columns: 0 1fr var(--right-w, 300px) !important; }
-  #app.home.no-left.no-right { grid-template-columns: 0 1fr 0 !important; }
+  #app.home.no-right { grid-template-columns: var(--files-col) var(--left-w, 270px) 1fr 0 !important; }
+  #app.home.no-left:not(.no-right) { grid-template-columns: var(--files-col) 0 1fr var(--right-w, 300px) !important; }
+  #app.home.no-left.no-right { grid-template-columns: var(--files-col) 0 1fr 0 !important; }
 }
 .empty-act { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 12px; text-align: left; font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r-l); cursor: pointer; }
 .empty-act:hover { border-color: var(--accent); background: var(--accent-soft); }
@@ -736,6 +752,11 @@ input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 1px 
 
 /* ---------- sheets and bottom navigation (PCB view on phones) ---------- */
 .sheet-head { display: none; }
+@media (min-width: 768px) {
+  #app.gerber #g-right .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 0 4px 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; background: var(--panel); }
+  #g-right .sheet-head .sheet-close { display: none; }
+  #g-right .sheet-head h2 { font-size: var(--fs-body); }
+}
 .bottom-nav { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -744,13 +765,13 @@ input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 1px 
 
 /* Tablet, 768–1279 px: the PCB layer panel floats over the board and collapses; the tool panel stays docked. */
 @media (min-width: 768px) and (max-width: 1279px) {
-  #app.gerber { grid-template: "top top top" 46px "cm cm cm" auto "left vp right" 1fr "tabs tabs tabs" auto "status status status" 28px / 0 1fr var(--right-w, 280px); }
-  #app.gerber.no-right { grid-template-columns: 0 1fr 0; }
+  #app.gerber { grid-template: "top top top top" 46px "cm cm cm cm" auto "files left vp right" 1fr "tabs tabs tabs tabs" auto "status status status status" 28px / var(--files-col) 0 1fr var(--right-w, 280px); }
+  #app.gerber.no-right { grid-template-columns: var(--files-col) 0 1fr 0; }
   #app.gerber .right { border-top: 0; border-left: 1px solid var(--line); }
   #app.gerber .snaps.gerber-only { display: flex; }
   #app.gerber:not(.no-left) #g-left { display: flex; }
   #app.gerber #g-left {
-    grid-area: unset; position: fixed; z-index: 900; top: 131px; bottom: 28px; left: 0; width: 300px; max-width: 85vw;
+    grid-area: unset; position: fixed; z-index: 900; top: 131px; bottom: 28px; left: var(--files-col); width: 300px; max-width: 85vw;
     box-shadow: var(--shadow); animation: slide-in 180ms ease-in-out;
   }
 }

@@ -106,6 +106,7 @@ import { AsmController, TOOLBOX_MIME } from "./asm/controller";
 import { MotionManager } from "./motion/manager";
 import { flattenSubs } from "./asm/patterns";
 import { makeGrip, rememberDialogSizes } from "./resize";
+import { FILES_MIME, FilesPanel } from "./files/panel";
 import { FileMenu, type LiveKind, type PackDoc } from "./fileMenu";
 import { recentAdd, recentThumb, recentFiles, recentItem, recentList } from "./recent";
 import { drawingOf, peekDrawing, uniqueDrawings, type FoundDrawing, type ModelKey } from "./drawing/findDrawing";
@@ -229,6 +230,8 @@ applyThemeToViewer();
 // Part modelling: command bar, Features tab, sketcher; its parts show through showPartModel.
 /** Document tabs at the bottom (FR-DOC-003); set up once the controllers exist. */
 let docs: DocTabs | undefined;
+/** The Files panel: a folder of the computer as a tree. */
+let filesPanel: FilesPanel | undefined;
 /** The parked tab of a part, by its document id. */
 const partTabOf = (id: string) => docs?.tabs.find(x => x.kind === "part" && x.state && (x.state as PartTab).store.doc.id === id);
 /** Remembers the folder an inserted part's file is in (desktop app: a page keeps no folders). */
@@ -280,7 +283,7 @@ const modeller = new ModelController({
     return askParams(got.plugin.name, got.cmd, f.params);
   },
   viewer,
-  saved: (name, bytes) => { shownAs(name); void recentAdd([{ name, data: bytes }]); recentPicture(300); },
+  saved: (name, bytes) => { filesPanel?.saved(); shownAs(name); void recentAdd([{ name, data: bytes }]); recentPicture(300); },
   openAsmIn: async (name, bytes, folder, docId) => {
     await rememberAsmFolder(docId, folder);
     const file = new File([bytes as BlobPart], name);
@@ -353,7 +356,7 @@ const modeller = new ModelController({
     renderSections();
   },
   leaveOthers: () => { docs?.before3d(); asm.close(); },
-  opened: label => docs?.opened("part", label),
+  opened: label => { docState = [label, "ready"]; docs?.opened("part", label); },
   openNames: () => (docs?.tabs ?? []).map(x => x.label.replace(/\s*•$/, "").replace(/\.[^.]+$/, "")),
   // an assembly or drawing on the start screen's list of unsaved work (FR-STO-003)
   recover: async j => {
@@ -367,7 +370,7 @@ const modeller = new ModelController({
 const asm = new AsmController({
   viewer,
   openNames: () => (docs?.tabs ?? []).map(x => x.label.replace(/\s*•$/, "").replace(/\.[^.]+$/, "")),
-  saved: (name, bytes) => { shownAs(name); void recentAdd([{ name, data: bytes }]); recentPicture(300); },
+  saved: (name, bytes) => { filesPanel?.saved(); shownAs(name); void recentAdd([{ name, data: bytes }]); recentPicture(300); },
   partFiles: (files, subs) => { linked.savedWith(subs); tiePartTabs(files); },
   vp: vpEl,
   show: (parts, tree, first) => { autoColors(parts, asm.autoParts(), toneBook(asm.doc?.id ?? "")); showModelled(parts, tree, tree.name, first); },
@@ -421,7 +424,7 @@ const asm = new AsmController({
   picking: on => { if (on && (state.selection || state.live)) handlePick(null); updateHint(); },
   clearMeasure: () => { if (state.livePicks.length) handlePick(null); },
   measured: () => state.livePicks.map(p => ({ idx: viewer.parts.indexOf(p.part), ...(p.kind === "face" && p.face ? { face: p.part.data.faces.indexOf(p.face) } : p.kind === "edge" && p.edge ? { edge: p.part.data.edges.indexOf(p.edge) } : {}), point: [p.point.x, p.point.y, p.point.z] as [number, number, number] })),
-  opened: label => docs?.opened("asm", label),
+  opened: label => { docState = [label, "ready"]; docs?.opened("asm", label); },
   openDocs: () => openDocs(docs?.tabs ?? []),
   // Open part, Edit in context, a new part in place, Open sub-assembly: a tab of its own beside the assembly's.
   openLinked: r => void linked.open(r),
@@ -693,7 +696,7 @@ const tutorial = initTutorial({
 const partListeners: (() => void)[] = [];
 const drawing = new DrawingWorkspace({
   appVersion: __APP_VERSION__,
-  saved: (name, bytes) => { void recentAdd([{ name, data: bytes }]); recentPicture(300); },
+  saved: (name, bytes) => { filesPanel?.saved(); void recentAdd([{ name, data: bytes }]); recentPicture(300); },
   intoVault: async (name, bytes, src): Promise<VaultTie | null> => {
     // the model's vault file: its open document's tie, else the vault file that holds this model
     const id = modelVaultId(src) ?? (src && src.kind !== "file" && src.doc?.id ? await vaultPanel.modelFile(null, src.kind === "part" ? "part" : "assembly", src.doc.id) : null);
@@ -982,6 +985,7 @@ function clearModelView() {
 let tabView: ReturnType<Viewer["getView"]> | null = null;
 const linked = new LinkedTabs(() => docs ?? null, modeller, asm);
 docs = new DocTabs({
+  changed: () => filesPanel?.tabsChanged(),
   handOver: tab => linked.handOver(tab),
   after: tab => linked.after(tab),
   shown: tab => linked.shown(tab),
@@ -1088,6 +1092,7 @@ window.addEventListener("beforeunload", e => {
 }
 
 /** File name and status (idle / loading / ready / error) in the header. */
+/** The name the header shows. A part or assembly names itself as it opens, so its tab never carries the one before. */
 let docState: [string, "idle" | "loading" | "ready" | "error"] = ["", "idle"];
 function setDoc(name: string, st: "idle" | "loading" | "ready" | "error") {
   docState = [name, st];
@@ -1207,7 +1212,7 @@ function pcbStats() {
 const is3dName = (n: string) => /\.(step|stp|p21|iges|igs|brep|stl|obj|3mf|glb|gltf|sldprt|sldasm)$/i.test(n);
 
 /** Opens dropped or chosen files: one 3D model, an SLDASM assembly with its parts, or any number of PCB layers / zips. */
-async function openFiles(files: File[]) {
+async function openFiles(files: File[], main?: File) {
   if (!files.length) return;
   // plugins (FR-SC-071): each asks before it is installed; the rest opens as usual
   {
@@ -1270,7 +1275,7 @@ async function openFiles(files: File[]) {
   const partFile = files.find(f => modeller.isPartName(f.name));
   if (partFile) { if (!(await toOpenTab(partFile, "part"))) await modeller.openFile(partFile, handleOf(partFile)); return; }
   const sw = files.filter(f => isSldName(f.name));
-  if (sw.length) return openSldFiles(sw);
+  if (sw.length) return openSldFiles(sw, main);
   const model = files.find(f => is3dName(f.name));
   if (model && files.length === 1) return openFile(model);
   const pcb = await pcbFilesOf(files);
@@ -1326,8 +1331,9 @@ let loadToken = 0;
  * places an assembly's parts and hands back STEP, which then opens as usual.
  * An assembly needs its part files dropped with it (or its whole folder).
  */
-async function openSldFiles(files: File[]) {
-  const asm = files.filter(f => /\.sldasm$/i.test(f.name)).sort((a, b) => b.size - a.size);
+async function openSldFiles(files: File[], picked?: File) {
+  // the assembly clicked in the Files panel, else the biggest one
+  const asm = files.filter(f => /\.sldasm$/i.test(f.name)).sort((a, b) => Number(b === picked) - Number(a === picked) || b.size - a.size);
   const main = asm[0] ?? files[0];
   const name = main.name;
   if (kernelOff) { toast(t("SLDPRT/SLDASM files need the geometry kernel, which is turned off (?nokernel)."), true); return; }
@@ -2174,6 +2180,7 @@ vpEl.addEventListener("drop", e => {
   const dt = e.dataTransfer;
   if (!dt) return;
   if (dt.types.includes(TOOLBOX_MIME)) { asm.toolboxDrop(e.clientX, e.clientY); return; }
+  if (dt.types.includes(FILES_MIME)) { void filesPanel?.dropped(dt.getData(FILES_MIME)); return; }
   // A dropped folder (an assembly with its parts) is read through its entries.
   const entries = [...dt.items].map(i => i.webkitGetAsEntry?.()).filter((x): x is FileSystemEntry => !!x);
   if (entries.some(x => x.isDirectory)) { filesOf(entries).then(fs => { if (fs.length) openFiles(fs); }); return; }
@@ -2621,8 +2628,8 @@ new ResizeObserver(() => fitToolbar()).observe($(".topbar"));
 {
   const app = $("#app");
   const width = (name: string) => (px: number | null) => { if (px == null) app.style.removeProperty(name); else app.style.setProperty(name, `${px}px`); };
-  const gl = makeGrip({ key: "left", axis: "x", sign: 1, def: 270, min: 200, max: () => Math.min(640, window.innerWidth * 0.4), apply: width("--left-w"), measure: () => document.querySelector<HTMLElement>("#app > .left:not([hidden])")?.offsetWidth || 270, label: "Resize the left panel" });
-  const gr = makeGrip({ key: "right", axis: "x", sign: -1, def: 300, min: 240, max: () => Math.min(760, window.innerWidth * 0.45), apply: width("--right-w"), measure: () => document.querySelector<HTMLElement>("#app > .right:not([hidden])")?.offsetWidth || 300, label: "Resize the right panel" });
+  const gl = makeGrip({ key: "left", axis: "x", sign: 1, def: 270, min: 200, max: () => Math.min(640, window.innerWidth * 0.4), apply: width("--left-w"), measure: () => document.querySelector<HTMLElement>("#app > .left:not([hidden])")?.offsetWidth || 270, close: () => panels.hide("left"), label: "Resize the left panel" });
+  const gr = makeGrip({ key: "right", axis: "x", sign: -1, def: 300, min: 240, max: () => Math.min(760, window.innerWidth * 0.45), apply: width("--right-w"), measure: () => document.querySelector<HTMLElement>("#app > .right:not([hidden])")?.offsetWidth || 300, close: () => panels.hide("right"), label: "Resize the right panel" });
   gl.classList.add("grip-left");
   gr.classList.add("grip-right");
   app.append(gl, gr);
@@ -2683,7 +2690,7 @@ if (isDesktop()) {
   tail.className = "cm-tail";
   foot.prepend(lead);
   foot.append(tail);
-  const moved = ([["#nav-toggle", lead], ["#back-pcb", tail], ["#doc", tail], ["#vault-btn", tail], ["#display-btn", tail], ["#ai-btn", tail], ["#panel-toggle", tail]] as const)
+  const moved = ([["#nav-toggle", lead], ["#files-btn", lead], ["#back-pcb", tail], ["#doc", tail], ["#vault-btn", tail], ["#display-btn", tail], ["#ai-btn", tail], ["#panel-toggle", tail]] as const)
     .map(([sel, to]) => { const el = $(sel), mark = document.createComment(sel); el.before(mark); return { el, mark, to }; });
   /** The Display label folds first, then the tabs close up, then the labels of Undo, Save and the like go, before the tabs have to scroll. */
   const fit = () => {
@@ -2703,6 +2710,12 @@ if (isDesktop()) {
     if (had && had !== document.activeElement && moved.some(m => m.el.contains(had))) had.focus();
     fitSoon();
   };
+  // over a drawing that row is covered: the buttons that show and hide the panels go into the drawing's own
+  const follow = () => {
+    const to = app.classList.contains("drawing") ? document.querySelector(".drw-cfoot") : foot;
+    if (to && lead.parentElement !== to) to.prepend(lead);
+  };
+  new MutationObserver(follow).observe(app, { attributes: true, attributeFilter: ["class"] });
   new MutationObserver(place).observe(app, { attributes: true, attributeFilter: ["class"] });
   place();
   new ResizeObserver(fitSoon).observe(foot);
@@ -4235,6 +4248,7 @@ const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
   },
   context() {
     const app = $("#app").classList;
+    if (document.activeElement?.closest("#files")) return "files";
     if (isPcbMode()) return "pcb";
     if (document.querySelector<HTMLDialogElement>("#plg-dlg")?.open || cmTab() === "macros") return "plugins";
     if (document.querySelector<HTMLDialogElement>("#mac-dlg")?.open) return "macros";
@@ -5292,11 +5306,25 @@ bindPluginBar({
   manage: () => void import("./script/pluginUi").then(m => m.openPlugins()),
   plugins: () => syncCmTabs(),
 });
+filesPanel = new FilesPanel({
+  open: async (fs, main) => { warmKernel(); await openFiles(fs, main); },
+  get insert() { return asm.active && $("#app").classList.contains("asm") && !drawing.open ? (f: File) => void asm.dropFiles([f]) : null; },
+  tabs: () => (docs?.tabs ?? []).map(x => ({ id: x.id, kind: x.kind, name: x.label.replace(/ · .*$/, "").replace(/\s*•$/, ""), on: x === docs!.active })),
+  activate: async id => { await docs?.activate(id); },
+});
+$("#files-btn").addEventListener("click", () => filesPanel?.toggle());
+$("#empty-folder").addEventListener("click", () => void filesPanel?.openFolder());
+window.addEventListener("keydown", e => {
+  if (e.code !== "BracketLeft" || !e.shiftKey || !(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector("dialog[open]")) return;
+  e.preventDefault();
+  filesPanel?.toggle();
+});
 const fileMenu = new FileMenu({
   live: fileMenuLive,
   docCount: () => docs?.tabs.length ?? 0,
   dirtyCount: () => docs?.dirtyTabs().length ?? 0,
   open: () => { warmKernel(); openPicker(); },
+  openFolder: () => void filesPanel?.openFolder(),
   openFiles: fs => void openFiles(fs),
   openRecent: i => void openRecent(i),
   newPart: () => $("#new-part").click(),
@@ -5524,5 +5552,5 @@ refreshMeasurements();
 // Orthographic by default (true dimensions on screen); the last choice is remembered.
 setProjection(storage.get("sv:proj") === "perspective" ? "perspective" : "orthographic");
 
-if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, aiHandles: () => aiPanel?.handleState() ?? null, aiPins: () => aiPanel?.pinState() ?? null, aiDraw: () => aiPanel?.drawState() ?? null, ai: () => ({ enc: aiPanel?.enclosureState() ?? null, explain: aiPanel?.explainState() ?? null, intent: aiPanel?.intentState() ?? null, study: aiPanel?.studyState() ?? null, asmCheck: aiPanel?.asmCheckState() ?? null, cost: aiPanel?.costState() ?? null, light: aiPanel?.lightState() ?? null, costCsv: aiPanel?.costCsv() ?? "", encMarks: (encMark?.userData.aiEnc as number | undefined) ?? 0 }), tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, linkage: async () => (await import("./linkage/ui")).linkageState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
+if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, files: () => filesPanel?.now, aiHandles: () => aiPanel?.handleState() ?? null, aiPins: () => aiPanel?.pinState() ?? null, aiDraw: () => aiPanel?.drawState() ?? null, ai: () => ({ enc: aiPanel?.enclosureState() ?? null, explain: aiPanel?.explainState() ?? null, intent: aiPanel?.intentState() ?? null, study: aiPanel?.studyState() ?? null, asmCheck: aiPanel?.asmCheckState() ?? null, cost: aiPanel?.costState() ?? null, light: aiPanel?.lightState() ?? null, costCsv: aiPanel?.costCsv() ?? "", encMarks: (encMark?.userData.aiEnc as number | undefined) ?? 0 }), tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, linkage: async () => (await import("./linkage/ui")).linkageState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
   tunnelBench: async (o?: unknown) => (await import("./flow/bench")).tunnelBench(o as never), tubeBench: async (o?: unknown) => (await import("./flow/bench")).tubeBench(o as never), simBench: async (o?: unknown) => (await import("./sim/bench")).simBench(o as never) } });

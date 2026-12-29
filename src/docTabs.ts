@@ -42,6 +42,8 @@ export interface DocsHost {
   handOver?(tab: DocTab): boolean;
   /** The tab to show after this one closes; null = its neighbour. */
   after?(tab: DocTab): string | null;
+  /** After any change of tabs, names or the tab shown. */
+  changed?(): void;
   /** The live 3D document after any change of tabs. */
   shown?(tab: DocTab | null): void;
   /** The assembly a tab was opened from, for its tooltip (two assemblies may each have a part of one name). */
@@ -270,6 +272,7 @@ export class DocTabs {
     if (on && on !== this.inSight) this.el.querySelector(`[data-dt="${CSS.escape(on)}"]`)?.closest(".dt")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     this.inSight = on;
     this.host.shown?.(this.live3d);
+    this.host.changed?.();
   }
   private inSight = "";
 }
