@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1072.0] - 2026-12-29
+
+### Fixed
+
+- Opening a saved part brings in the changes made to its inserted parts since. They came in only when you returned to a part that was already open.
+- Linux app: a part inserted from an open tab is still followed in its own folder after its tab is closed and after a restart.
+- Linux app: another part of the same name beside yours no longer stops an inserted part from being followed.
+
 ## [1.1071.0] - 2026-12-29
 
 ### Added
@@ -8031,7 +8039,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1071.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1072.0...HEAD
+[1.1072.0]: https://github.com/kothf/step-viewer/compare/v1.1071.0...v1.1072.0
 [1.1071.0]: https://github.com/kothf/step-viewer/compare/v1.1070.0...v1.1071.0
 [1.1070.0]: https://github.com/kothf/step-viewer/compare/v1.1069.0...v1.1070.0
 [1.1069.0]: https://github.com/kothf/step-viewer/compare/v1.1068.0...v1.1069.0

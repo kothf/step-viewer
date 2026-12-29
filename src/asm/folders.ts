@@ -12,8 +12,8 @@ type PermHandle = FileSystemDirectoryHandle & {
 const DB = "mc-asm-folders", STORE = "folders", MAX = 200;
 interface Stored { id: string; at: number; handle: FileSystemDirectoryHandle }
 
-/** Tests (headless Chromium crashes on private file system handles in IndexedDB) keep them in memory. */
-const mem: Map<string, Stored> | null = typeof navigator !== "undefined" && navigator.webdriver ? new Map() : null;
+/** Tests (headless Chromium crashes on private file system handles in IndexedDB) keep them in memory; the desktop app's are plain paths. */
+const mem: Map<string, Stored> | null = typeof navigator !== "undefined" && navigator.webdriver && !(typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) ? new Map() : null;
 
 function open(): Promise<IDBDatabase> {
   return new Promise((res, rej) => {

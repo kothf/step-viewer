@@ -9,7 +9,7 @@ import { canJoin } from "./joined";
 import { chev, icon, iconSet, same } from "../icons";
 import { menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
-import { tApp } from "../desktop";
+import { handleOf, tApp } from "../desktop";
 import { docRowHtml, docRows, type DocRow, type OpenDoc } from "../openDocs";
 import { askFile } from "../pickFile";
 import { commandFor, comboOf, loadShortcuts } from "../shortcuts";
@@ -162,7 +162,7 @@ export interface ModelHost {
   /** Shows that part in a tab of its own; false when it cannot be found. */
   openPartSource?(id: string, file: string): Promise<boolean>;
   /** A part file was picked for Insert part: its folder is read again for later changes (desktop app). */
-  keepPartSource?(id: string, file: File): void;
+  keepPartSource?(id: string, handle: unknown): void;
   /** Opens an assembly or a drawing kept by the autosave journal (the start screen's recovery list); false = not opened. */
   recover?(j: JournalEntry): Promise<boolean>;
   /** Runs a custom feature's plugin command again (SC11): its new output, or why not. */
@@ -1700,6 +1700,7 @@ export class ModelController {
     this.handle = handle;
     this.selected = null;
     this.shownOnce = false;
+    this.sourcesDue = true;
     this.previewShown = false;
     this.filePreview = null;
     this.fullData = null;
@@ -1930,7 +1931,7 @@ export class ModelController {
       if (fr) { const ws = this.pendingHole; this.pendingHole = []; for (const w of ws) this.placeHole(hm.draft, this.holeSnap(w.at, fr) ?? w.p, fr); }
     } else this.pendingHole = [];
     if (this.joinTry && gen === this.rebuildGen) void this.joinOlder(r);
-    if (first) void this.checkSources();
+    if (this.sourcesDue && gen === this.rebuildGen) { this.sourcesDue = false; this.sourcesAt = 0; void this.checkSources(); }
   }
 
   /** An older part just opened: its flush faces are still to be joined (`joinOlder`). */
@@ -3774,7 +3775,7 @@ export class ModelController {
    */
   importBodyFile(file?: File) {
     if (!this.store) return;
-    const run = async (f: File) => {
+    const run = async (f: File, handle?: unknown) => {
       if (f.size > 100 * 1024 * 1024) { toast(t("The file is too large to import (over 100 MB)."), true); return; }
       if (this.mode.kind !== "none") this.exitMode(false);
       const store = this.store, id = uid("f_");
@@ -3785,7 +3786,7 @@ export class ModelController {
         try { src = await unpackPart(await f.arrayBuffer()); } catch (err) { toast(t("The file could not be read: {msg}", { msg: t((err as Error).message) }), true); return; }
         const got = await this.sourceBody(src);
         if (!got) return;
-        this.host.keepPartSource?.(src.id, f);
+        this.host.keepPartSource?.(src.id, handle ?? handleOf(f));
         const { solids, box, ...keep } = got, tf = box && besideTf(box, this.last?.props?.box ?? null);
         feat = { id, type: "import", name: this.insertName(f.name), file: f.name, ...keep, tol: { v: 0.1 }, ...(solids ? {} : { heal: true }), ...(tf ? { tf } : {}) };
         this.insertLook = { id, solids, look: { ...(src.material ? { material: src.material } : {}), ...(src.color ? { color: src.color } : {}) } };
@@ -3820,7 +3821,7 @@ export class ModelController {
     const back = document.activeElement as HTMLElement | null;
     this.showMenu([
       ...docRows(open, o => o.part && !o.part.features.length ? "the part is empty" : "",
-        o => void (async () => run(new File([o.part ? (await packPart(o.part, "")) as BlobPart : o.data!], o.name)))()),
+        o => void (async () => run(new File([o.part ? (await packPart(o.part, "")) as BlobPart : o.data!], o.name), o.handle))()),
       [t("Browse…"), browse],
     ], r?.width ? r.left : innerWidth / 2, r?.width ? r.bottom + 4 : innerHeight / 3, () => back?.focus());
   }
@@ -8134,7 +8135,7 @@ export class ModelController {
     return {
       ok: () => this.ok(),
       update: () => askFile(PART_EXT, file => void (async () => {
-        try { const src = await unpackPart(await file.arrayBuffer()); this.host.keepPartSource?.(src.id, file); await take(src, file.name); }
+        try { const src = await unpackPart(await file.arrayBuffer()); this.host.keepPartSource?.(src.id, handleOf(file)); await take(src, file.name); }
         catch (err) { toast(t("The file could not be read: {msg}", { msg: t((err as Error).message) }), true); }
       })()),
       config: (name: string) => { const s = this.insertTool.source; if (s?.id === f.id) void take(s.doc, f.file, name); },
@@ -8157,6 +8158,8 @@ export class ModelController {
   }
 
   private sourcesBusy = false;
+  /** A part just opened or came back: its sources are looked at after its first build (the file's kept picture is not one). */
+  private sourcesDue = false;
   private sourcesAt = 0;
   /** Versions of a source taken over once: undoing the update keeps it undone. */
   private sourcesTaken = new Set<string>();
