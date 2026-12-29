@@ -16,7 +16,7 @@ test("FR-ASM-028: sizes, lengths and names", () => {
   assert.ok(fastenerLengths("iso4762", "M6").includes(20) && !fastenerLengths("iso4762", "M6").includes(100));
   assert.equal(fastenerName("iso4762", "M6", 20), "ISO 4762 M6 x 20");
   assert.equal(fastenerName("iso4032", "M8"), "ISO 4032 M8");
-  assert.equal(FASTENERS.length, 43);
+  assert.equal(FASTENERS.length, 59);
   assert.equal(fastenerName("din6885", "8x7", 32), "DIN 6885 B 8x7 x 32");
   assert.equal(fastenerName("bearing", "6201"), "Ball bearing 6201");
   assert.deepEqual(fastenerLengths("din6885", "6x6"), [14, 16, 18, 20, 22, 25, 28, 32, 36, 40, 45, 50, 56, 63, 70]);
@@ -144,10 +144,10 @@ test("FR-ASM-028: library pictures, mass estimate, search and lengths", () => {
     assert.ok(svg.startsWith("<svg") && svg.includes("tb-line") && !svg.includes("NaN"), f.kind);
   }
   assert.ok(shapeSvg(fastenerShape("iso4762", "M6", 20), { w: 200, h: 120, dims: true }).includes(">L 20<"));
-  assert.deepEqual(searchFasteners("m6 nut").map(f => f.kind), ["iso4032", "iso4035", "iso7040", "iso4161"]);
+  assert.deepEqual(searchFasteners("m6 nut").map(f => f.kind), ["iso4032", "iso4035", "iso7040", "iso4161", "din1587", "din315", "din562"]);
   assert.deepEqual(searchFasteners("4762").map(f => f.kind), ["iso4762"]);
   assert.deepEqual(searchFasteners("6201").map(f => f.kind), ["bearing"]);
-  assert.deepEqual(searchFasteners("washers").map(f => f.kind), ["iso7089", "iso7092", "iso7093", "b1822w", "din127"]);
+  assert.deepEqual(searchFasteners("washers").map(f => f.kind), ["iso7089", "iso7092", "iso7093", "b1822w", "nas1149", "din127"]);
   assert.equal(searchFasteners("").length, FASTENERS.length);
   assert.equal(lengthFor("iso4762", "M3", 33), 30);
 });
@@ -214,7 +214,7 @@ test("FR-ASM-028: bearing series: flanged, needle, linear and thrust", async () 
 });
 
 test("FR-ASM-028: ANSI inch screws, nuts and washers", async () => {
-  assert.deepEqual(searchFasteners("unc").map(f => f.kind), ["b183", "b1821", "b1822", "b1822m", "b1822w"]);
+  assert.deepEqual(searchFasteners("unc").map(f => f.kind), ["b183", "b1821", "nas1351", "ms51957", "ms24693", "b1822", "b1822m", "ms21042", "b1822w", "nas1149"]);
   assert.deepEqual(searchFasteners("1/4-20 nut").map(f => f.kind), ["b1822"]);
   assert.equal(fastenerName("b183", "1/4-20"), "ASME B18.3 1/4-20 x 3/4");
   assert.equal(fastenerName("b1821", "1/2-13", 38.1), "ASME B18.2.1 1/2-13 x 1-1/2");

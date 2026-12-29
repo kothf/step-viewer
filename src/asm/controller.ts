@@ -74,7 +74,7 @@ import { isLongPress } from "../longPress";
 import { lassoMode, mergeSel, rectRegion, regionProbe, type Rect, type Region as SelArea } from "../boxSelect";
 import { SelDrag } from "../selDrag";
 import { findMaterial, toRef, type MatRef } from "../tools/materials";
-import { FASTENERS, TOOLBOX_GROUPS, defaultLength, fastenerInfo, fastenerOfId, fastenerLengths, fastenerName, fastenerPart, fastenerSizes, lengthFor, lengthLabel, searchFasteners, sizeForHole, type FastenerKind, type ToolboxGroup } from "./fasteners";
+import { FASTENERS, STANDARD_FAMILIES, TOOLBOX_GROUPS, defaultLength, familyOf, fastenerInfo, fastenerOfId, fastenerLengths, fastenerName, fastenerPart, fastenerSizes, lengthFor, lengthLabel, searchFasteners, sizeForHole, sizeForThread, type FastenerKind, type StandardFamily, type ToolboxGroup } from "./fasteners";
 import { fastenerShape, shapeSvg, shapeVolume, type ToolShape } from "./toolboxShape";
 import { fanById, fanRatings } from "../flow/fans";
 import { ASM_HOME, planeIdOf, placePlanes, stdKeyOf, STD_PLANES, usersOf, withPlanes, worldRef, type StdPlane } from "./planes";
@@ -353,7 +353,7 @@ export class AsmController {
   /** The last Select Other pick in the Mate panel: where, which face, and the draft before it. */
   private mateOther: { x: number; y: number; i: number; before: MateDraft; draft: MateDraft } | null = null;
   /** Toolbox panel (FR-ASM-028): the standard part a click on a hole inserts; `auto` = its size follows the hole. */
-  fastening: { kind: FastenerKind; size: string; length: number; placed: number; auto: boolean; cat: ToolboxGroup; q: string } | null = null;
+  fastening: { kind: FastenerKind; size: string; length: number; placed: number; auto: boolean; by: "type" | "std"; cat: ToolboxGroup; std: StandardFamily; q: string } | null = null;
   /** The see-through part shown on the hole under the pointer (or a dragged card) while the Toolbox is open. */
   private toolGhost = new THREE.Group();
   private ghostKey = "";
@@ -1453,7 +1453,7 @@ export class AsmController {
   startFasteners() {
     if (!this.doc) return;
     this.closeTools();
-    this.fastening = { kind: "iso4762", size: "M6", length: defaultLength("iso4762", "M6"), placed: 0, auto: this.fastenAuto, cat: "Screws", q: "" };
+    this.fastening = { kind: "iso4762", size: "M6", length: defaultLength("iso4762", "M6"), placed: 0, auto: this.fastenAuto, by: localStorage.getItem("mc:toolboxBy") === "std" ? "std" : "type", cat: "Screws", std: "ISO", q: "" };
     this.renderAll();
     // the panel takes the focus (the bar's button is redrawn), so Tab goes through the library and Esc closes it
     requestAnimationFrame(() => { const pm = document.querySelector<HTMLElement>("#asm-pm"); if (pm && !pm.hidden && !pm.contains(document.activeElement)) { focusPanel(pm); } });
@@ -1562,7 +1562,9 @@ export class AsmController {
       if (s > hi) hi = s;
     }
     // The size follows the hole (or a bearing's bore), when the panel says so and one fits.
-    const size = (f.auto ? sizeForHole(f.kind, 2 * g.r, f.size) : null) ?? f.size;
+    // The threaded bore of a toolbox nut, insert or standoff takes the screw of that thread.
+    const own = fastenerOfId(this.doc?.parts[c.part]?.doc?.id), inside = own && ["Nuts", "Inserts", "Spacers"].includes(fastenerInfo(own.kind).group) && Math.abs(2 * g.r - own.d) < 1e-3;
+    const size = (f.auto ? (inside ? sizeForThread(f.kind, own.d) : null) ?? sizeForHole(f.kind, 2 * g.r, f.size) : null) ?? f.size;
     const tc = (point[0] - g.p[0]) * g.d[0] + (point[1] - g.p[1]) * g.d[1] + (point[2] - g.p[2]) * g.d[2];
     const ends = Math.abs(tc - hi) <= Math.abs(tc - lo) ? [hi, lo] : [lo, hi];
     const tol = Math.max(1e-3, this.size() * 1e-5);
@@ -1645,6 +1647,10 @@ export class AsmController {
           if (s.ri) { const h = new THREE.Path(); h.absarc(0, 0, s.ri, 0, 2 * Math.PI, true); shp.holes.push(h); }
           geo = new THREE.ExtrudeGeometry(shp, { depth: s.z1 - s.z0, bevelEnabled: false, curveSegments: 32 });
           geo.translate(0, 0, s.z0);
+        } else if (s.t === "plate") {
+          geo = new THREE.ExtrudeGeometry(new THREE.Shape(s.pts.map(([x, z]) => new THREE.Vector2(x, z))), { depth: s.y, bevelEnabled: false });
+          geo.rotateX(Math.PI / 2);
+          geo.translate(0, s.y / 2, 0);
         } else { geo = new THREE.BoxGeometry(s.x, s.y, s.z1 - s.z0); geo.translate(0, 0, (s.z0 + s.z1) / 2); }
         geo.computeVertexNormals();
         const m = new THREE.Mesh(geo, mat), x = new THREE.Mesh(geo, xray);
@@ -1705,20 +1711,27 @@ export class AsmController {
    */
   private renderFastenerPanel() {
     const pm = $("#asm-pm"), f = this.fastening!;
+    const cardsAt = pm.querySelector(".tb-cards")?.scrollTop ?? 0;
     pm.hidden = false;
     pm.dataset.id = "fastener";
     const info = fastenerInfo(f.kind);
     const opt = (v: string, label: string, on: boolean) => `<option value="${esc(v)}"${on ? " selected" : ""}>${esc(label)}</option>`;
-    const cats = TOOLBOX_GROUPS.map(gr => {
-      const ks = FASTENERS.filter(x => x.group === gr), k0 = ks[0], sz = fastenerSizes(k0.kind), mid = sz[Math.floor(sz.length / 2)];
-      const on = !f.q && f.cat === gr;
-      return `<button class="tb-cat${on ? " on" : ""}" data-cat="${gr}" title="${esc(t(gr))}" role="tab" aria-selected="${on}">${shapeSvg(fastenerShape(k0.kind, mid, defaultLength(k0.kind, mid)), { w: 30, h: 24, cls: "tb-ico" })}<span>${esc(t(gr))}</span><span class="tb-n">${ks.length}</span></button>`;
-    }).join("");
+    const tile = (attr: string, id: string, label: string, n: number, on: boolean, ico = "") =>
+      `<button class="tb-cat${on ? " on" : ""}" data-${attr}="${id}" title="${esc(label)}" role="tab" aria-selected="${on}">${ico}<span>${esc(label)}</span><span class="tb-n">${n}</span></button>`;
+    const cats = f.by === "std"
+      ? STANDARD_FAMILIES.map(st => tile("std", st, st === "Maker" ? t("Makers' own") : st, FASTENERS.filter(x => familyOf(x) === st).length, !f.q && f.std === st)).join("")
+      : TOOLBOX_GROUPS.map(gr => {
+        const ks = FASTENERS.filter(x => x.group === gr), k0 = ks[0], sz = fastenerSizes(k0.kind), mid = sz[Math.floor(sz.length / 2)];
+        return tile("cat", gr, t(gr), ks.length, !f.q && f.cat === gr, shapeSvg(fastenerShape(k0.kind, mid, defaultLength(k0.kind, mid)), { w: 30, h: 24, cls: "tb-ico" }));
+      }).join("");
+    const by = (v: "type" | "std", label: string) => `<button data-by="${v}" class="${f.by === v ? "on" : ""}" aria-pressed="${f.by === v}">${esc(label)}</button>`;
     const L = info.screw ? f.length : 0, shape = fastenerShape(f.kind, f.size, L);
-    const grams = shapeVolume(shape) * 7.85e-3;
+    const brass = info.group === "Inserts", grams = shapeVolume(shape) * (brass ? 8.47e-3 : 7.85e-3), gText = grams < 10 ? +grams.toFixed(2) : +grams.toFixed(1);
+    const row = info.table[f.size];
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Toolbox"))}</h3><span class="pm-okc"><button class="pm-ok" data-a="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button></span></div>`
-      + `<input type="search" class="tb-q" data-f="q" value="${esc(f.q)}" placeholder="${esc(t("Search: M6 nut, 4762, 6201…"))}" aria-label="${esc(t("Search the library"))}" />`
-      + `<div class="tb-cats" role="tablist" aria-label="${esc(t("Categories"))}">${cats}</div>`
+      + `<input type="search" class="tb-q" data-f="q" value="${esc(f.q)}" placeholder="${esc(t("Search: M6 nut, 4762, Torx…"))}" aria-label="${esc(t("Search the library"))}" />`
+      + `<div class="tb-by" role="group" aria-labelledby="tb-by-l"><span id="tb-by-l">${esc(t("Filter by"))}</span>${by("type", t("Type"))}${by("std", t("Standard"))}</div>`
+      + `<div class="tb-cats" role="tablist" aria-label="${esc(f.by === "std" ? t("Standards") : t("Categories"))}">${cats}</div>`
       + `<div class="tb-cards" data-cards>${this.fastenerCards()}</div>`
       + `<fieldset class="pm-group tb-pick"><legend>${esc(t(info.label))}</legend>`
       + `<div class="tb-view">${shapeSvg(shape, { w: 248, h: 150, dims: true, cls: "tb-svg", label: esc(fastenerName(f.kind, f.size, f.length)) })}</div>`
@@ -1726,7 +1739,8 @@ export class AsmController {
       + (info.screw ? `<label class="pm-field"><span>${esc(t("Length"))}</span><select data-f="length" translate="no">${fastenerLengths(f.kind, f.size).map(x => opt(String(x), lengthLabel(f.kind, x), x === f.length)).join("")}</select></label>` : "")
       + (info.fit ? `<label class="pm-field pm-check"><input type="checkbox" data-a="auto"${f.auto ? " checked" : ""} /> ${esc(t("Size from the hole"))}</label>` : "")
       + `<p class="tb-desig"><span>${esc(t("Designation"))}</span> <b translate="no">${esc(fastenerName(f.kind, f.size, f.length))}</b></p>`
-      + (info.group === "Fans" ? this.fanSpecs(f.size) : `<p class="pm-help muted">${esc(t("Steel, about {g} g", { g: grams < 10 ? +grams.toFixed(2) : +grams.toFixed(1) }))}</p>`) + `</fieldset>`
+      + (info.group === "Fans" ? this.fanSpecs(f.size) : `<p class="pm-help muted">${esc(brass ? t("Brass, about {g} g", { g: gText }) : t("Steel, about {g} g", { g: gText }))}</p>`)
+      + (brass ? `<p class="pm-help" data-v="inserthole">${esc(t("Print the hole Ø{d} mm and {h} mm deep, with at least {w} mm of wall around it.", { d: row.D!, h: +(row.B! + 1).toFixed(1), w: row.wall! }))}</p>` : "") + `</fieldset>`
       + `<p class="pm-help" role="status" data-fstatus></p>`
       + `<button class="btn small" data-a="insert">${esc(t("Insert without a hole"))}</button>`;
     this.fastenStatus();
@@ -1738,20 +1752,38 @@ export class AsmController {
     });
     pm.querySelectorAll<HTMLSelectElement>("select[data-f]").forEach(sel => sel.addEventListener("change", () => this.setFastener({ [sel.dataset.f!]: sel.dataset.f === "length" ? Number(sel.value) : sel.value })));
     pm.querySelectorAll<HTMLButtonElement>("[data-size]").forEach(b => b.addEventListener("click", () => this.setFastener({ size: b.dataset.size })));
-    pm.querySelectorAll<HTMLButtonElement>("[data-cat]").forEach(b => b.addEventListener("click", () => {
-      f.cat = b.dataset.cat as ToolboxGroup;
+    // Leaving a search, a tile or the other way to sort shows a group; its first part is picked unless the picked one is in it.
+    const showGroup = () => {
       f.q = "";
-      const first = FASTENERS.find(x => x.group === f.cat)!;
-      if (fastenerInfo(f.kind).group !== f.cat) this.setFastener({ kind: first.kind }); else this.renderPanel();
+      const list = FASTENERS.filter(x => (f.by === "std" ? familyOf(x) === f.std : x.group === f.cat));
+      if (list.some(x => x.kind === f.kind)) this.renderPanel(); else this.setFastener({ kind: list[0].kind });
+    };
+    const again = (sel: string) => pm.querySelector<HTMLElement>(sel)?.focus();
+    pm.querySelectorAll<HTMLButtonElement>("[data-cat]").forEach(b => b.addEventListener("click", () => { f.cat = b.dataset.cat as ToolboxGroup; showGroup(); again(".tb-cat.on"); }));
+    pm.querySelectorAll<HTMLButtonElement>("[data-std]").forEach(b => b.addEventListener("click", () => { f.std = b.dataset.std as StandardFamily; showGroup(); again(".tb-cat.on"); }));
+    pm.querySelectorAll<HTMLButtonElement>("[data-by]").forEach(b => b.addEventListener("click", () => {
+      f.by = b.dataset.by as "type" | "std";
+      localStorage.setItem("mc:toolboxBy", f.by);
+      f.cat = info.group;
+      f.std = familyOf(info);
+      showGroup();
+      again("[data-by].on");
     }));
     const q = pm.querySelector<HTMLInputElement>("[data-f=q]")!;
     q.addEventListener("input", () => {
       f.q = q.value;
-      pm.querySelectorAll(".tb-cat").forEach(b => { const on = !f.q && (b as HTMLElement).dataset.cat === f.cat; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
+      pm.querySelectorAll(".tb-cat").forEach(b => { const d = (b as HTMLElement).dataset, on = !f.q && (d.std ? d.std === f.std : d.cat === f.cat); b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
       pm.querySelector("[data-cards]")!.innerHTML = this.fastenerCards();
       this.bindCards();
     });
     this.bindCards();
+    // The cards stay where they were scrolled to, with the picked one in sight.
+    const box = pm.querySelector<HTMLElement>(".tb-cards")!, on = box.querySelector<HTMLElement>(".tb-card.on");
+    box.scrollTop = cardsAt;
+    if (on) {
+      const a = box.getBoundingClientRect(), b = on.getBoundingClientRect();
+      if (b.top < a.top) box.scrollTop -= a.top - b.top + 4; else if (b.bottom > a.bottom) box.scrollTop += b.bottom - a.bottom + 4;
+    }
   }
 
   /** A fan's published ratings under its picture, and where a flow study uses them. */
@@ -1769,14 +1801,14 @@ export class AsmController {
   /** The cards of the panel's category, or of the search matches. */
   private fastenerCards(): string {
     const f = this.fastening!;
-    const list = f.q.trim() ? searchFasteners(f.q, t) : FASTENERS.filter(x => x.group === f.cat);
+    const list = f.q.trim() ? searchFasteners(f.q, t) : FASTENERS.filter(x => (f.by === "std" ? familyOf(x) === f.std : x.group === f.cat));
     if (!list.length) return `<p class="pm-help muted">${esc(t("Nothing in the library matches that."))}</p>`;
     return list.map(x => {
       const sz = fastenerSizes(x.kind), size = sz.includes(f.size) ? f.size : sz[Math.floor(sz.length / 2)];
       const label = t(x.label).replace(/\s*\([^)]*\)\s*$/, "");
       return `<button class="tb-card${x.kind === f.kind ? " on" : ""}" data-kind="${x.kind}" draggable="true" aria-pressed="${x.kind === f.kind}" title="${esc(t(x.label))}">`
         + `${shapeSvg(fastenerShape(x.kind, size, defaultLength(x.kind, size)), { w: 44, h: 34, cls: "tb-pic" })}`
-        + `<span class="tb-cn" translate="no">${esc(x.name.replace(/^(ISO|DIN) /, ""))}</span><span class="tb-cl">${esc(label)}</span></button>`;
+        + (x.label.startsWith(x.name) ? "" : `<span class="tb-cn" translate="no">${esc(x.name.replace(/^(ISO|DIN) /, ""))}</span>`) + `<span class="tb-cl">${esc(label)}</span></button>`;
     }).join("");
   }
 
@@ -1799,8 +1831,9 @@ export class AsmController {
     if (!f) return;
     if (v.kind) {
       f.kind = v.kind as FastenerKind;
-      if (!f.q) f.cat = fastenerInfo(f.kind).group;
-      if (!fastenerSizes(f.kind).includes(f.size)) f.size = fastenerSizes(f.kind).includes("M6") ? "M6" : fastenerInfo(f.kind).group === "Fans" ? fastenerSizes(f.kind).at(-1)! : fastenerSizes(f.kind)[0];
+      if (!f.q) { f.cat = fastenerInfo(f.kind).group; f.std = familyOf(fastenerInfo(f.kind)); }
+      if (!fastenerSizes(f.kind).includes(f.size)) f.size = fastenerSizes(f.kind).includes("M6") ? (f.kind === "insert" ? "M3" : "M6") : fastenerInfo(f.kind).group === "Fans" ? fastenerSizes(f.kind).at(-1)! : fastenerSizes(f.kind).find(x => x === "ST4.2" || x === "#10-32" || x === "#10-24") ?? fastenerSizes(f.kind)[0];
+      if (fastenerInfo(f.kind).usual) f.length = fastenerInfo(f.kind).usual!;
     }
     if (v.size) f.size = v.size;
     if (v.length) f.length = v.length;
@@ -6374,7 +6407,7 @@ export class AsmController {
     // Assembly tab of the command bar (FR-UI-010): components, mates and moves, patterns and cuts, explode and motion, checks.
     $("#asm-tools").innerHTML = g(t("Components"), b("insert", t("Insert component"), t("Insert component: a part, STEP, IGES or BREP model"))
         + b("newpart", t("New part"), t("Insert part in place: a new part made in the assembly, sketched on a face of another component"), false, !!this.placing)
-        + b("fastener", t("Toolbox"), t("Toolbox: standard screws, nuts, washers, pins, keys, bearings and fans, placed on a hole"), false, !!this.fastening)
+        + b("fastener", t("Toolbox"), t("Toolbox: standard screws, nuts, inserts, washers, pins, keys, bearings and fans, placed on a hole"), false, !!this.fastening)
         + b("mcmaster", t("McMaster-Carr"), t("Open the McMaster-Carr catalogue. Download a part's 3-D STEP file there and drop it on the assembly: it comes in with its part number and a link to buy it."))) + sep
       + g(t("Mate"), b("mate", t("Mate"), t("Mate: pick two faces to position components relative to each other"), n0 < 2, !!this.mating)
         + b("move", t("Move component"), t("Move or rotate the selected component (or drag it in the view)"), !sel || !!sel.fixed)

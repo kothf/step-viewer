@@ -110,15 +110,15 @@ export interface InsertSize {
   wall: number;
 }
 
-/** Common sizes for brass heat-set inserts in 3D-printed parts (makers' recommended holes). */
+/** Brass heat-set inserts for 3D-printed parts (ruthex RX-M series, the sizes of the Toolbox inserts). */
 export const HEAT_INSERTS: InsertSize[] = [
   { size: "M2", hole: 3.2, length: 4, wall: 1.3 },
-  { size: "M2.5", hole: 3.6, length: 5.7, wall: 1.5 },
+  { size: "M2.5", hole: 4, length: 5.7, wall: 1.6 },
   { size: "M3", hole: 4, length: 5.7, wall: 1.6 },
   { size: "M4", hole: 5.6, length: 8.1, wall: 2.1 },
   { size: "M5", hole: 6.4, length: 9.5, wall: 2.6 },
-  { size: "M6", hole: 8, length: 12.7, wall: 3 },
-  { size: "M8", hole: 9.6, length: 12.7, wall: 3.5 },
+  { size: "M6", hole: 8, length: 12.7, wall: 3.3 },
+  { size: "M8", hole: 9.6, length: 12.7, wall: 4.5 },
 ];
 
 export const insertSize = (s: string | undefined) => HEAT_INSERTS.find(h => h.size === s);
