@@ -11,7 +11,7 @@ import { refreshExprs } from "../model/params";
 import type { ExtrudeFeature, Feature, GlobalVar, Num, PartDoc, SketchFeature, SkDim, SkEnt, SkRel } from "../model/types";
 import { BLOWER_SIZES, FANS, FAN_SIZES, blowerFrame, fanById, fanFrame } from "../flow/fans";
 import { findMaterial, toRef } from "../tools/materials";
-import { ROD_LENGTHS, ST_LENGTHS, T1587, T315, T562, T7045, T7046, T7049, T7050, T976, T14581, T14583, TINSERT, TMS21042, TMS24693, TMS51957, TNAS1149, TNAS1351, milNumber } from "./toolboxTables";
+import { ROD_LENGTHS, ST_LENGTHS, T1587, T315, T562, T7045, T7046, T7049, T7050, T976, T14581, T14583, TINSERT, TMS21042, TMS24693, TMS51957, TNAS1149, TNAS1351, TBRACKET, TBUMPER, TBUMPERD, TFOOT, TFOOTW, TGLAND, TGLANDNUT, THANDLE, TJIS1111, TMS35489, milNumber, utsName } from "./toolboxTables";
 
 export type FastenerKind = "iso4762" | "iso4017" | "iso4014" | "iso7380" | "iso10642" | "iso4026"
   | "iso4032" | "iso4035" | "iso7040" | "iso4161" | "iso7089" | "iso7092" | "iso7093"
@@ -19,6 +19,7 @@ export type FastenerKind = "iso4762" | "iso4017" | "iso4014" | "iso7380" | "iso1
   | "b183" | "b1821" | "b1822" | "b1822m" | "b1822w"
   | "iso7045" | "iso7046" | "iso14583" | "iso14581" | "iso7049" | "iso7050" | "din976" | "din1587" | "din315" | "din562" | "insert"
   | "ms51957" | "ms24693" | "nas1351" | "ms21042" | "nas1149"
+  | "jis1111" | "gland" | "glandnut" | "ms35489" | "foot" | "footw" | "bumper" | "bumperd" | "handle" | "bracket"
   /** Axial fans by frame side (mm): `fan40`, `fan120`, … (rows = models, see flow/fans.ts). */
   | `fan${number}`
   /** Radial blowers by body side (mm): `blower51`. */
@@ -51,6 +52,10 @@ export interface Row {
   ht?: number; we?: number; wg?: number; wr?: number;
   /** Heat-set inserts: least wall round the hole (not drawn). */
   wall?: number;
+  /** Handles: hole centres; brackets: width, leg lengths (foot, upright) and hole distances from the outside corner. */
+  w?: number; la?: number; lb?: number; xa?: number; xb?: number;
+  /** Cable glands: the thinnest cable they hold (not drawn). */
+  cl?: number;
 }
 
 /** ISO 261 coarse pitches by nominal Ø (the thread drawn on screws and nuts). */
@@ -233,7 +238,7 @@ const TB1822W = inchRows([["#6-32", 0.138, 0.156, 0.375, 0.049], ["#8-32", 0.164
   ["1/4-20", 0.25, 0.281, 0.625, 0.065], ["5/16-18", 0.3125, 0.344, 0.688, 0.065], ["3/8-16", 0.375, 0.406, 0.812, 0.065], ["7/16-14", 0.4375, 0.469, 0.922, 0.065],
   ["1/2-13", 0.5, 0.531, 1.062, 0.095], ["5/8-11", 0.625, 0.656, 1.312, 0.095], ["3/4-10", 0.75, 0.812, 1.469, 0.134], ["1-8", 1, 1.062, 2, 0.134]], ["d1", "d2", "h"]);
 
-export type ToolboxGroup = "Screws" | "Nuts" | "Inserts" | "Washers" | "Spacers" | "Pins" | "Keys" | "Retaining rings" | "Bearings" | "Fans";
+export type ToolboxGroup = "Screws" | "Nuts" | "Inserts" | "Washers" | "Spacers" | "Pins" | "Keys" | "Retaining rings" | "Bearings" | "Cables" | "Hardware" | "Fans";
 /** How a part sits on a hole: on its z = 0 face facing -Z ("under" the head, a nut or washer), or flush with its top (+Z on z = 0). */
 export type SeatKind = "under" | "flush";
 export interface FastenerInfo {
@@ -253,6 +258,8 @@ export interface FastenerInfo {
   loose?: boolean;
   /** Built like this metric standard (the inch ones). */
   like?: FastenerKind;
+  /** Library material (default steel) and maker, for parts sold by one maker's number. */
+  mat?: string; maker?: string;
   /** Inch sizes: lengths in inches, names "1/4-20 x 1-1/2". */
   inch?: boolean;
 }
@@ -271,6 +278,7 @@ export const FASTENERS: FastenerInfo[] = [
   { kind: "iso14581", label: "Countersunk screw, Torx (ISO 14581)", name: "ISO 14581", group: "Screws", seat: "flush", screw: true, table: T14581, len: [2, 10], fit: "clear", like: "iso7046" },
   { kind: "iso7049", label: "Self-tapping screw, pan head (ISO 7049)", name: "ISO 7049", group: "Screws", seat: "under", screw: true, table: T7049, lengths: ST_LENGTHS, fit: "clear", like: "iso7045", loose: true },
   { kind: "iso7050", label: "Self-tapping screw, countersunk (ISO 7050)", name: "ISO 7050", group: "Screws", seat: "flush", screw: true, table: T7050, lengths: ST_LENGTHS, fit: "clear", like: "iso7046", loose: true },
+  { kind: "jis1111", label: "Pan head screw, Phillips (JIS B 1111)", name: "JIS B 1111", group: "Screws", seat: "under", screw: true, table: TJIS1111, fit: "clear", like: "iso7045" },
   { kind: "din976", label: "Threaded rod (DIN 976)", name: "DIN 976", group: "Screws", seat: "flush", screw: true, table: T976, lengths: ROD_LENGTHS, usual: 100, fit: "clear", loose: true },
   { kind: "b183", label: "Socket head cap screw, inch (ASME B18.3)", name: "ASME B18.3", group: "Screws", seat: "under", screw: true, table: TB183, fit: "clear", like: "iso4762", inch: true },
   { kind: "b1821", label: "Hex cap screw, inch (ASME B18.2.1)", name: "ASME B18.2.1", group: "Screws", seat: "under", screw: true, table: TB1821, len: [2, 12], fit: "clear", like: "iso4014", inch: true },
@@ -287,7 +295,7 @@ export const FASTENERS: FastenerInfo[] = [
   { kind: "din315", label: "Wing nut (DIN 315)", name: "DIN 315", group: "Nuts", seat: "under", screw: false, table: T315, fit: "clear" },
   { kind: "din562", label: "Thin square nut (DIN 562)", name: "DIN 562", group: "Nuts", seat: "under", screw: false, table: T562, fit: "clear" },
   { kind: "ms21042", label: "Self-locking nut, reduced, inch (MS21042)", name: "MS21042", group: "Nuts", seat: "under", screw: false, table: TMS21042, fit: "clear", like: "iso4161", inch: true },
-  { kind: "insert", label: "Heat-set insert", name: "Heat-set insert", group: "Inserts", seat: "flush", screw: false, table: TINSERT, fit: "hole" },
+  { kind: "insert", label: "Heat-set insert", name: "Heat-set insert", group: "Inserts", seat: "flush", screw: false, table: TINSERT, fit: "hole", mat: "Brass CuZn39Pb3 (free cutting)" },
   { kind: "iso7089", label: "Plain washer (ISO 7089)", name: "ISO 7089", group: "Washers", seat: "under", screw: false, table: T7089, fit: "clear" },
   { kind: "iso7092", label: "Small washer (ISO 7092)", name: "ISO 7092", group: "Washers", seat: "under", screw: false, table: T7092, fit: "clear" },
   { kind: "iso7093", label: "Large washer (ISO 7093)", name: "ISO 7093", group: "Washers", seat: "under", screw: false, table: T7093, fit: "clear" },
@@ -311,6 +319,15 @@ export const FASTENERS: FastenerInfo[] = [
   ...FAN_SIZES.map((sz): FastenerInfo => ({ kind: `fan${sz}`, label: `Axial fan, ${sz} mm frame`, name: `Fan ${sz} mm`, group: "Fans", seat: "under", screw: false, table: fanTable(sz) })),
   // Radial blowers: body on z = 0 to its thickness, inlet on top (+Z), outlet on the +X side.
   ...BLOWER_SIZES.map((sz): FastenerInfo => ({ kind: `blower${sz}`, label: `Radial blower, ${sz} mm`, name: `Blower ${sz} mm`, group: "Fans", seat: "under", screw: false, table: blowerTable(sz) })),
+  { kind: "gland", label: "Cable gland, metric (EN 62444)", name: "Cable gland", group: "Cables", seat: "under", screw: false, table: TGLAND, fit: "d", mat: "Nylon PA6" },
+  { kind: "glandnut", label: "Cable gland lock nut (EN 60423)", name: "Gland lock nut", group: "Cables", seat: "under", screw: false, table: TGLANDNUT, fit: "d", mat: "Brass CuZn39Pb3 (free cutting)" },
+  { kind: "ms35489", label: "Rubber grommet (MS35489)", name: "Grommet", group: "Cables", seat: "under", screw: false, table: TMS35489, fit: "hole", mat: "Rubber NBR 70 Shore A" },
+  { kind: "foot", label: "Rubber foot, screwed", name: "Rubber foot", group: "Hardware", seat: "under", screw: false, table: TFOOT, mat: "Rubber EPDM 70 Shore A", maker: "Keystone Electronics" },
+  { kind: "footw", label: "Rubber foot, tapered", name: "Rubber foot", group: "Hardware", seat: "under", screw: false, table: TFOOTW, mat: "Rubber EPDM 70 Shore A", maker: "Keystone Electronics", like: "foot" },
+  { kind: "bumper", label: "Adhesive bumper, flat", name: "Adhesive bumper", group: "Hardware", seat: "under", screw: false, table: TBUMPER, mat: "TPU 95A", maker: "Keystone Electronics" },
+  { kind: "bumperd", label: "Adhesive bumper, domed", name: "Adhesive bumper", group: "Hardware", seat: "under", screw: false, table: TBUMPERD, mat: "TPU 95A", maker: "Keystone Electronics" },
+  { kind: "handle", label: "Handle, round rod", name: "Handle", group: "Hardware", seat: "under", screw: false, table: THANDLE, mat: "Aluminium 6061", maker: "Keystone Electronics" },
+  { kind: "bracket", label: "Angle bracket, threaded", name: "Angle bracket", group: "Hardware", seat: "under", screw: false, table: TBRACKET, maker: "Keystone Electronics" },
 ];
 
 /** The fans of one frame side as toolbox rows, keyed by maker and model. */
@@ -345,11 +362,11 @@ export function fastenerOfId(id: string | undefined): { kind: FastenerKind; size
 }
 
 /** The families of standards the library can be sorted by; "Maker" = parts no standard covers. */
-export type StandardFamily = "ISO" | "MIL / NAS" | "ASME" | "DIN" | "Maker";
-export const STANDARD_FAMILIES: StandardFamily[] = ["ISO", "MIL / NAS", "ASME", "DIN", "Maker"];
+export type StandardFamily = "ISO" | "MIL / NAS" | "ASME" | "DIN" | "EN" | "JIS" | "Maker";
+export const STANDARD_FAMILIES: StandardFamily[] = ["ISO", "MIL / NAS", "ASME", "DIN", "EN", "JIS", "Maker"];
 export function familyOf(f: FastenerInfo): StandardFamily {
-  const s = /\b(ISO|DIN|ASME)\b/.exec(f.label)?.[1];
-  return s ? (s as StandardFamily) : /^(MS|NAS)\d/.test(f.name) ? "MIL / NAS" : "Maker";
+  const s = /\b(ISO|DIN|ASME|EN|JIS)\b/.exec(f.label)?.[1];
+  return s ? (s as StandardFamily) : /\((MS|NAS)\d/.test(f.label) ? "MIL / NAS" : "Maker";
 }
 
 /**
@@ -362,7 +379,7 @@ export function sizeForThread(kind: FastenerKind, d: number): string | null {
   return Object.entries(info.table).find(([, r]) => Math.abs(r.d - d) < 1e-3)?.[0] ?? null;
 }
 
-export const TOOLBOX_GROUPS: ToolboxGroup[] = ["Screws", "Nuts", "Inserts", "Washers", "Spacers", "Pins", "Keys", "Retaining rings", "Bearings", "Fans"];
+export const TOOLBOX_GROUPS: ToolboxGroup[] = ["Screws", "Nuts", "Inserts", "Washers", "Spacers", "Pins", "Keys", "Retaining rings", "Bearings", "Cables", "Hardware", "Fans"];
 
 const LENGTHS = [3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 180, 200, 220, 240, 260, 280, 300];
 /** Inch screw lengths, in inches. */
@@ -510,7 +527,19 @@ export function detailRow(std: FastenerKind, row: Row, L: number): Row {
     r.tl = r2(kind === "din1587" ? row.bd! - r.ch : h - 2 * r.ch);
     r.td = row.d;
     if (kind === "din315") r.wr = r2(0.42 * Math.min((row.we! - row.dc!) / 2, row.ht! - row.m!));
-  } else if (kind === "insert") {
+  } else if (kind === "gland") {
+    r.ch = r2(0.7 * P);
+    r.tl = r2(row.B! - r.ch);
+    r.td = r2(row.d - 1.2269 * P);
+  } else if (kind === "glandnut") {
+    r.ch = r2(0.35 * P);
+    r.tl = r2(row.m! - 2 * r.ch);
+    r.td = row.d;
+  } else if (kind === "ms35489") r.hr = r2(0.45 * row.c!);
+  else if (kind === "foot") r.hr = r2(Math.min(0.2 * row.B!, 0.25 * (row.D! - row.dk!)) * (std === "footw" ? 0.5 : 1));
+  else if (kind === "bumper") r.hr = r2(0.2 * row.B!);
+  else if (kind === "bracket") r.hr = r2(2 * row.h!);
+  else if (kind === "insert") {
     r.ch = r2(Math.max(0.1, 0.08 * row.d));
     r.tl = r2(row.B! - 2 * r.ch);
     r.td = row.d;
@@ -546,7 +575,7 @@ const VAR_NAMES: Record<keyof Row | "L", string> = {
   cm: "RecessDia", cb: "RecessW", tx: "TorxA", tb: "TorxB", ct: "HeadRim", hr: "HeadRound", core: "CoreDia", y: "PointL", ht: "TotalH", we: "WingSpan", wg: "WingT", wr: "WingR", wall: "Wall",
   ls: "StudL", bd: "ThreadDepth", g: "Gap", p: "Pitch", ft: "FrameT", fp: "HolePitch", fh: "MountHole", bw: "OutletW", bh: "OutletH", bt: "Wall",
   d: "Dia", dk: "HeadDia", k: "HeadH", s: "Key", t: "KeyDepth", m: "NutH", d1: "HoleDia", d2: "OuterDia", h: "WasherH", L: "Length",
-  dc: "CollarDia", c: "CollarH", b: "KeyW", hk: "KeyH", D: "OutsideDia", B: "Width", lmin: "MinLength", lmax: "MaxLength",
+  dc: "CollarDia", c: "CollarH", b: "KeyW", hk: "KeyH", w: "PartWidth", la: "FootL", lb: "UprightL", xa: "FootHole", xb: "UprightHole", cl: "MinCable", D: "OutsideDia", B: "Width", lmin: "MinLength", lmax: "MaxLength",
 };
 
 /** A sketch on Top (XY) with the origin fixed. */
@@ -610,6 +639,19 @@ export const crossRecess = (cm: number) => ({ w: 0.28 * cm, t: 0.35 * cm });
 /** An insert's two knurled bands as shares of its length: from the top, and lower down. */
 export const INSERT_BANDS: [number, number][] = [[0, 0.35], [0.5, 0.8]];
 
+/** A domed bumper's straight base as a share of its height. */
+export const DOME_BASE = 0.2;
+/** A rectangle from x = `x0` to `x1` (given as distances from the origin), `w` wide and centred on the X axis. */
+function sideRect(sk: SketchFeature, v0: string, x0: number, v1: string, x1: number, vw: string, w: number) {
+  [[x0, -w / 2], [x1, -w / 2], [x1, w / 2], [x0, w / 2]].forEach(([x, y], i) => sk.ents.push({ id: `r${i}`, t: "point", x, y }));
+  for (let i = 0; i < 4; i++) sk.ents.push({ id: `rl${i}`, t: "line", a: `r${i}`, b: `r${(i + 1) % 4}` });
+  sk.ents.push({ id: "m", t: "point", x: x0, y: 0 }, { id: "om", t: "line", a: "o", b: "m", cons: true });
+  sk.rels.push({ id: "h0", t: "horizontal", e: ["rl0"] }, { id: "v1", t: "vertical", e: ["rl1"] }, { id: "h2", t: "horizontal", e: ["rl2"] }, { id: "v3", t: "vertical", e: ["rl3"] },
+    { id: "mm", t: "midpoint", e: ["m", "rl3"] }, { id: "hm", t: "horizontal", e: ["om"] });
+  sk.dims.push({ id: "d0", name: `D1@${sk.name}`, t: "hdistance", e: ["o", "r0"], val: num(Math.abs(x0), v0) }, { id: "d1", name: `D2@${sk.name}`, t: "hdistance", e: ["o", "r1"], val: num(Math.abs(x1), v1) },
+    { id: "dw", name: `D3@${sk.name}`, t: "vdistance", e: ["r1", "r2"], val: num(w, vw) });
+}
+
 /** A blower's outlet seen from above: from the body's middle out past its +X side (`side` / 2 + 1), `w` wide, centred on Y. */
 function outletRect(sk: SketchFeature, side: number, w: number) {
   const c = [[0, -w / 2], [side / 2 + 1, -w / 2], [side / 2 + 1, w / 2], [0, w / 2]];
@@ -669,7 +711,7 @@ function detailFeatures(std: FastenerKind, row: Row, feats: Feature[], v: (k: Ke
   const kind = shapeKind(std), info = fastenerInfo(kind), P = row.p ?? COARSE_PITCH[row.d] ?? 0.15 * row.d;
   // The thread's size as the Hole command writes it: "M6", "1/4-20 UNC".
   const own = fastenerInfo(std), oname = Object.keys(own.table).find(k => Math.abs(own.table[k].d - row.d) < 1e-6) ?? "";
-  const tsize = row.core ? `ST${row.d}` : own.inch ? `${oname} ${/^(#10-32|1\/4-28|5\/16-24|3\/8-24)$/.test(oname) ? "UNF" : "UNC"}` : `M${row.d}`;
+  const tsize = info.maker ? `${utsName(row.d)} UNC` : row.p && kind === "gland" || kind === "glandnut" ? `M${row.d}x1.5` : row.core ? `ST${row.d}` : own.inch ? `${oname} ${/^(#10-32|1\/4-28|5\/16-24|3\/8-24)$/.test(oname) ? "UNF" : "UNC"}` : `M${row.d}`;
   const chamfer = (id: string, name: string, edges: [string, string][], k: Key): Feature =>
     ({ id, type: "chamfer", name, distance: num(val(k), v(k)), edges: edges.map(faces => ({ faces })) });
   const thread = (faces: [string, string], internal: boolean): Feature =>
@@ -694,6 +736,29 @@ function detailFeatures(std: FastenerKind, row: Row, feats: Feature[], v: (k: Ke
   if (kind === "din1587") {
     feats.push(chamfer("c1", "Chamfer1", [["e3:side:c", "e1:start"]], "ch"), thread(["e3:side:c", "c1:chamfer:0"], true));
     return ["ch", "tl", "td"];
+  }
+  if (kind === "gland") {
+    feats.push(chamfer("c1", "Chamfer1", [["e1:side:c", "e1:end"]], "ch"), thread(["e1:side:c", "c1:chamfer:0"], false));
+    return ["ch", "tl", "td"];
+  }
+  if (kind === "glandnut") {
+    feats.push(chamfer("c1", "Chamfer1", [["e2:side:c", "e1:start"], ["e2:side:c", "e1:end"]], "ch"), thread(["e2:side:c", "c1:chamfer:0"], true));
+    return ["ch", "tl", "td"];
+  }
+  const round = (...edges: [string, string][]): Feature => ({ id: "r1", type: "fillet", name: "Fillet1", radius: num(val("hr"), v("hr")), edges: edges.map(faces => ({ faces })) });
+  if (kind === "ms35489") { feats.push(round(["e2:side:c", "e2:start"], ["e2:side:c", "e2:end"], ["e3:side:c", "e3:start"], ["e3:side:c", "e3:end"])); return ["hr"]; }
+  if (kind === "foot" || kind === "bumper") { feats.push(round(["e1:side:c", "e1:end"])); return ["hr"]; }
+  if (kind === "handle") {
+    const leg = (id: string, c: string, end: string): Feature => ({ id, type: "thread", name: "Cosmetic Thread", edge: { faces: [`e2:side:${c}`, `e1:${end}`] }, size: tsize, diameter: num(row.d, v("d")), length: num(row.bd!, v("bd")), pitch: P, internal: true });
+    feats.push(leg("t1", "c", "start"), leg("t2", "c2", "end"));
+    return [];
+  }
+  if (kind === "bracket") {
+    // The bend: 2 h outside, h inside.
+    feats.push(round(["e1:start", "e1:side:rl3"]),
+      { id: "r2", type: "fillet", name: "Fillet2", radius: num(row.h!, v("h")), edges: [{ faces: ["e1:end", "e2:side:rl1"] }] },
+      { id: "t1", type: "thread", name: "Cosmetic Thread", edge: { faces: ["e3:side:c", "e1:start"] }, size: tsize, diameter: num(row.d, v("d")), length: num(row.h!, v("h")), pitch: P, internal: true });
+    return ["hr"];
   }
   if (kind === "insert") {
     feats.push(chamfer("c1", "Chamfer1", [["e4:side:c", "e1:start"], ["e4:side:c", "e1:end"]], "ch"), thread(["e4:side:c", "c1:chamfer:0"], true));
@@ -830,6 +895,76 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
     const s2 = sketch("s2", "Sketch2"); circle(s2, v("d"), row.d);
     feats.push(s1, ext("e1", "Nut", "s1", "m"), s2, cut("e2", "Bore", "s2", num(row.m!, v("m")), num(row.m!, v("m"))));
     used.push("s", "m", "d");
+  } else if (kind === "gland") {
+    // Thread below the panel (z = 0), above it the body's hexagon, a neck, the clamping nut and its tapered top; the
+    // cable's way through is as wide as the thickest cable. Shares of the height above the panel are drawn, not tabled.
+    const H = (x: number) => num(x * row.ht!, `${v("ht")} * ${x}`);
+    const s1 = sketch("s1", "Sketch1"); circle(s1, v("d"), row.d);
+    const s2 = sketch("s2", "Sketch2"); hexagon(s2, v("s"), row.s!);
+    const s3 = sketch("s3", "Sketch3"); circle(s3, `${v("s")} * 0.9`, 0.9 * row.s!);
+    const s4 = sketch("s4", "Sketch4"); circle(s4, v("d1"), row.d1!);
+    const up = (id: string, name: string, sk: string, a: number, b: number, extra: Partial<ExtrudeFeature> = {}) => ext(id, name, sk, "ht", { depth: H(b), ...(a ? { start: "offset" as const, startOffset: H(a) } : {}), ...extra });
+    feats.push(s1, ext("e1", "Thread", "s1", "B", { flip: true }), s2, up("e2", "Body", "s2", 0, 0.35), s3, up("e3", "Neck", "s3", 0.35, 0.05), up("e4", "Nut", "s2", 0.4, 0.4),
+      up("e5", "Top", "s3", 0.8, 0.2, { draft: { angle: { v: (25 * Math.PI) / 180 } } }), s4, cut("e6", "Cable", "s4", sum("ht", "B"), num(row.ht!, v("ht"))));
+    used.push("d", "B", "s", "ht", "d1");
+  } else if (kind === "glandnut") {
+    const s1 = sketch("s1", "Sketch1"); hexagon(s1, v("s"), row.s!);
+    const s2 = sketch("s2", "Sketch2"); circle(s2, v("d"), row.d);
+    feats.push(s1, ext("e1", "Nut", "s1", "m"), s2, cut("e2", "Bore", "s2", num(row.m!, v("m")), num(row.m!, v("m"))));
+    used.push("s", "m", "d");
+  } else if (kind === "ms35489") {
+    // The panel lies in the groove just below z = 0: one flange on top of it, the other under it.
+    const s1 = sketch("s1", "Sketch1"); circle(s1, v("D"), row.D!);
+    const s2 = sketch("s2", "Sketch2"); circle(s2, v("dc"), row.dc!);
+    const s3 = sketch("s3", "Sketch3"); circle(s3, v("d"), row.d);
+    feats.push(s1, ext("e1", "Groove", "s1", "B", { flip: true }), s2, ext("e2", "Flange", "s2", "c"), ext("e3", "Flange", "s2", "c", { flip: true, start: "offset", startOffset: num(-row.B!, `-${v("B")}`) }),
+      s3, cut("e4", "Bore", "s3", num(row.B! + 2 * row.c!, `${v("B")} + 2 * ${v("c")}`), num(row.c!, v("c"))));
+    used.push("D", "B", "dc", "c", "d");
+  } else if (kind === "foot") {
+    // Base on z = 0 against the case, the recess for the screw head from the far side. Tapered ones lean 10°.
+    const s1 = sketch("s1", "Sketch1"); circle(s1, v("D"), row.D!);
+    const s2 = sketch("s2", "Sketch2"); circle(s2, v("dk"), row.dk!);
+    const s3 = sketch("s3", "Sketch3"); circle(s3, v("d1"), row.d1!);
+    feats.push(s1, ext("e1", "Foot", "s1", "B", std === "footw" ? { draft: { angle: { v: (10 * Math.PI) / 180 } } } : {}),
+      s2, cut("e2", "Recess", "s2", num(row.t!, v("t")), num(row.B!, v("B"))), s3, cut("e3", "Hole", "s3", num(row.B!, v("B")), num(row.B!, v("B"))));
+    used.push("D", "B", "dk", "t", "d1");
+  } else if (kind === "bumper" || kind === "bumperd") {
+    const s1 = sketch("s1", "Sketch1"); circle(s1, v("D"), row.D!);
+    if (kind === "bumper") feats.push(s1, ext("e1", "Bumper", "s1", "B"));
+    else feats.push(s1, ext("e1", "Base", "s1", "B", { depth: num(DOME_BASE * row.B!, `${v("B")} * ${DOME_BASE}`) }),
+      { id: "dm", type: "dome", name: "Dome", faces: [{ name: "e1:end" }], distance: num((1 - DOME_BASE) * row.B!, `${v("B")} * ${1 - DOME_BASE}`) });
+    used.push("D", "B");
+  } else if (kind === "handle") {
+    // One leg on the axis, the other `w` along +X; the rod's centreline bends at 2 D (drawn, not given), its outside at ht.
+    const s1 = sketch("s1", "Sketch1"), W = row.w!, R = 2 * row.D!, top = row.ht! - row.D! / 2, z = top - R;
+    s1.plane = { std: "XZ" };
+    const P = (id: string, x: number, y: number) => s1.ents.push({ id, t: "point", x, y });
+    P("p1", 0, z); P("k1", R, z); P("p2", R, top); P("p3", W - R, top); P("k2", W - R, z); P("p4", W, z); P("p5", W, 0);
+    s1.ents.push({ id: "l1", t: "line", a: "o", b: "p1" }, { id: "a1", t: "arc", c: "k1", a: "p2", b: "p1" }, { id: "l2", t: "line", a: "p2", b: "p3" }, { id: "a2", t: "arc", c: "k2", a: "p4", b: "p3" }, { id: "l3", t: "line", a: "p4", b: "p5" },
+      { id: "l0", t: "line", a: "o", b: "p5", cons: true });
+    s1.rels.push({ id: "v1", t: "vertical", e: ["l1"] }, { id: "h2", t: "horizontal", e: ["l2"] }, { id: "v3", t: "vertical", e: ["l3"] }, { id: "h0", t: "horizontal", e: ["l0"] },
+      { id: "t1", t: "tangent", e: ["l1", "a1"] }, { id: "t2", t: "tangent", e: ["a1", "l2"] }, { id: "t3", t: "tangent", e: ["l2", "a2"] }, { id: "t4", t: "tangent", e: ["a2", "l3"] }, { id: "e1", t: "equal", e: ["a1", "a2"] });
+    s1.dims.push({ id: "dw", name: "D1@Sketch1", t: "hdistance", e: ["o", "p5"], val: num(W, v("w")) }, { id: "dv", name: "D2@Sketch1", t: "vdistance", e: ["o", "p2"], val: num(top, `${v("ht")} - ${v("D")} / 2`) },
+      { id: "dr", name: "D3@Sketch1", t: "radius", e: ["a1"], val: num(R, `${v("D")} * 2`) });
+    const s2 = sketch("s2", "Sketch2"); circle(s2, v("d"), row.d);
+    s2.ents.push({ id: "q", t: "point", x: W, y: 0 }, { id: "c2", t: "circle", c: "q", r: row.d / 2 }, { id: "oq", t: "line", a: "o", b: "q", cons: true });
+    s2.rels.push({ id: "hq", t: "horizontal", e: ["oq"] }, { id: "eq", t: "equal", e: ["c", "c2"] });
+    s2.dims.push({ id: "dw", name: "D2@Sketch2", t: "hdistance", e: ["o", "q"], val: num(W, v("w")) });
+    feats.push(s1, { id: "e1", type: "sweep", name: "Rod", op: "boss", circular: num(row.D!, v("D")), path: { sketch: "s1" } }, s2, { ...cut("e2", "Threads", "s2", num(row.bd!, v("bd"))), flip: true });
+    used.push("w", "ht", "D", "d", "bd");
+  } else if (kind === "bracket") {
+    // The threaded hole of the foot on the axis, the foot's underside on z = 0, the upright at its back (-X).
+    const back = row.xa!, t0 = row.h!;
+    const s1 = sketch("s1", "Sketch1"); sideRect(s1, v("xa"), -back, `${v("la")} - ${v("xa")}`, row.la! - back, v("w"), row.w!);
+    const s2 = sketch("s2", "Sketch2"); sideRect(s2, v("xa"), -back, `${v("xa")} - ${v("h")}`, t0 - back, v("w"), row.w!);
+    const s3 = sketch("s3", "Sketch3"); circle(s3, v("d"), row.d);
+    const s4 = sketch("s4", "Sketch4");
+    s4.plane = { std: "YZ" };
+    s4.ents.push({ id: "q", t: "point", x: 0, y: row.xb! }, { id: "c", t: "circle", c: "q", r: row.d1! / 2 }, { id: "oq", t: "line", a: "o", b: "q", cons: true });
+    s4.rels.push({ id: "vq", t: "vertical", e: ["oq"] });
+    s4.dims.push({ id: "dc", name: "D1@Sketch4", t: "diameter", e: ["c"], val: num(row.d1!, v("d1")) }, { id: "dz", name: "D2@Sketch4", t: "vdistance", e: ["o", "q"], val: num(row.xb!, v("xb")) });
+    feats.push(s1, ext("e1", "Foot", "s1", "h"), s2, ext("e2", "Upright", "s2", "lb"), s3, cut("e3", "Thread", "s3", num(t0, v("h")), num(t0, v("h"))), s4, cut("e4", "Hole", "s4", num(back, v("xa"))));
+    used.push("xa", "la", "w", "h", "lb", "d", "d1", "xb");
   } else if (kind === "insert") {
     // Body down from z = 0 (flush with the print), two knurled bands on it, the threaded bore through.
     const s1 = sketch("s1", "Sketch1"); circle(s1, v("d2"), row.d2!);
@@ -982,7 +1117,7 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
   }
   if (detail) used.push(...detailFeatures(std, row, feats, v, val));
   pd.features = feats;
-  const other = info.group === "Fans" ? findMaterial("Nylon PA66-GF30") : info.group === "Inserts" ? findMaterial("Brass CuZn39Pb3 (free cutting)") : undefined;
+  const other = info.group === "Fans" ? findMaterial("Nylon PA66-GF30") : info.mat ? findMaterial(info.mat) : undefined;
   pd.material = other ? toRef(other) : { name: "Steel", density: 7.85, E: 210, nu: 0.3, k: 54, cp: 461, alpha: 12 };
   const vars = (r0: Row, len: number): GlobalVar[] => {
     const r = detail ? detailRow(std, r0, len) : r0;
@@ -998,7 +1133,7 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
   pd.config = Object.keys(info.table).at(-1);
   activate(pd, size);
   refreshExprs(pd);
-  pd.props = { ...pd.props, partNumber: milNumber(std, size, L) ?? fastenerName(std, size, L), description: info.label };
+  pd.props = { ...pd.props, partNumber: info.maker ? /\((\w+)\)$/.exec(size)?.[1] ?? size : milNumber(std, size, L) ?? fastenerName(std, size, L), description: info.label, ...(info.maker ? { custom: { Vendor: info.maker } } : {}) };
   const fan = info.group === "Fans" ? fanById(size) : undefined;
   if (fan) pd.props = { ...pd.props, description: `${info.label}, ${fan.volt} V`, custom: { ...pd.props?.custom, ...fanProps(fan) } };
   return pd;

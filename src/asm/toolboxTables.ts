@@ -67,6 +67,7 @@ export function milNumber(kind: string, size: string, length = 0): string | null
   const n = size.split("-")[0], num = /^#(\d+)$/.exec(n)?.[1];
   // #4 to #8 are 04 to 08; from #10 (3/16) up sixteenths of an inch
   const f = /^(\d+)\/(\d+)$/.exec(n), dash = num === "10" ? "3" : num ? num.padStart(2, "0") : f ? String((16 * +f[1]) / +f[2]) : null;
+  if (kind === "ms35489") return size;
   if (!dash) return null;
   if (kind === "nas1351") return `NAS1351-${dash}-${Math.round((length / 25.4) * 16)}`;
   if (kind === "ms21042") return `MS21042-${dash}`;
@@ -93,3 +94,48 @@ export const ROD_LENGTHS = [20, 25, 30, 40, 50, 60, 70, 80, 100, 120, 150, 200, 
  */
 export const TINSERT: Rows = Object.fromEntries(([["M2", 2, 3.2, 3.6, 3.1, 4, 1.3], ["M2.5", 2.5, 4, 4.6, 3.9, 5.7, 1.6], ["M3", 3, 4, 4.6, 3.9, 5.7, 1.6], ["M4", 4, 5.6, 6.3, 5.5, 8.1, 2.1], ["M5", 5, 6.4, 7.1, 6.3, 9.5, 2.6],
   ["M6", 6, 8, 8.7, 7.9, 12.7, 3.3], ["M8", 8, 9.6, 10.1, 9.5, 12.7, 4.5]] as const).map(([n, d, D, dk, d2, B, wall]) => [n, { d, D, dk, d2, B, wall }]));
+
+// ---------- cable entries ----------
+/**
+ * Polyamide cable glands with a metric thread (EN 60423 × 1.5, EN 62444): LAPP SKINTOP ST-M, LAPP main catalogue 2018-19 p. 684.
+ * Wrench size s, height above the panel ht (overall length less the thread), thread length B, thinnest and thickest cable cl and d1.
+ */
+export const TGLAND: Rows = Object.fromEntries(([[12, 15, 30, 8, 3.5, 7], [16, 19, 34, 8, 4.5, 10], [20, 25, 37, 9, 7, 13], [25, 30, 40, 10, 8, 17], [32, 36, 47, 10, 11, 21], [40, 46, 52, 10, 16, 28], [50, 55, 62, 12, 27, 35], [63, 66, 71, 12, 34, 45]] as const)
+  .map(([d, s, l, B, cl, d1]) => [`M${d}`, { d, p: 1.5, s, ht: l - B, B, cl, d1 }]));
+/** Lock nuts for them, nickel-plated brass: LAPP SKINDICHT SM-PE-M data sheet (wrenching flats and thickness, given in inches). */
+export const TGLANDNUT: Rows = Object.fromEntries(([[12, 15, 3.5], [16, 19, 3.5], [20, 24, 3.7], [25, 30, 4.2], [32, 36, 4.7], [40, 46, 5.5], [50, 60, 5.5], [63, 70, 7]] as const)
+  .map(([d, s, m]) => [`M${d}`, { d, p: 1.5, s, m }]));
+const inch = (v: number) => Math.round(v * 25400) / 1000;
+/** MS35489 rubber grommets (DLA dimensions, military-fasteners.com): bore d, groove Ø = panel hole D, flange Ø dc, groove width g, overall height h. */
+export const TMS35489: Rows = Object.fromEntries(([[4, 0.188, 0.312, 0.438, 0.062, 0.188], [6, 0.25, 0.438, 0.625, 0.062, 0.188], [11, 0.375, 0.625, 0.875, 0.062, 0.312], [12, 0.375, 1, 1.25, 0.062, 0.25], [13, 0.437, 0.688, 0.938, 0.062, 0.312],
+  [19, 0.688, 1, 1.312, 0.062, 0.375], [21, 0.75, 1.438, 1.812, 0.062, 0.375], [23, 1, 1.375, 1.75, 0.125, 0.5], [27, 1.5, 1.75, 2.125, 0.062, 0.438]] as const)
+  .map(([n, d, D, dc, g, h]) => [`MS35489-${n}`, { d: inch(d), D: inch(D), dc: inch(dc), B: inch(g), c: Math.round(((h - g) / 2) * 25400) / 1000 }]));
+
+// ---------- case hardware (Keystone Electronics catalogue M75; no ISO or MIL standard covers these) ----------
+/** Unified threads by number: major Ø and pitch, mm. */
+const UTS = { 4: [2.845, 25.4 / 40], 6: [3.505, 25.4 / 32], 8: [4.166, 25.4 / 32], 10: [4.826, 25.4 / 32] } as const;
+/** The thread or screw a case part takes, by its major Ø ("#8-32"). */
+export const utsName = (d: number) => ({ 2845: "#4-40", 3505: "#6-32", 4166: "#8-32", 4826: "#10-32" } as Record<number, string>)[Math.round(d * 1000)] ?? "";
+/** A case part's size as listed: two dimensions in mm and the maker's number, "50.8 x 25.4 (7171)" (a bare number would also sort by itself). */
+const sized = (a: number, b: number, n: number | string) => `${Math.round(inch(a) * 10 + 1e-6) / 10} x ${Math.round(inch(b) * 10 + 1e-6) / 10} (${n})`;
+/** Rubber feet with a screw recess, p. 138 fig. 1: Ø A, height B, recess Ø C and depth D, hole E, screw. */
+export const TFOOT: Rows = Object.fromEntries(([[720, 0.5, 0.25, 0.25, 0.187, 0.125, 4], [721, 0.625, 0.312, 0.25, 0.187, 0.125, 4], [722, 0.718, 0.437, 0.25, 0.218, 0.125, 4]] as const)
+  .map(([n, A, B, C, D, E, u]) => [sized(A, B, n), { d: UTS[u][0], D: inch(A), B: inch(B), dk: inch(C), t: inch(D), d1: inch(E) }]));
+/** Tapered feet with a moulded-in washer, p. 138 fig. 3: there D is the thickness left under the screw head. */
+export const TFOOTW: Rows = Object.fromEntries(([[724, 0.687, 0.25, 0.343, 0.125, 0.155, 6], [725, 0.875, 0.312, 0.406, 0.187, 0.187, 8], [726, 1.062, 0.437, 0.468, 0.234, 0.2, 10], [727, 0.562, 0.375, 0.218, 0.187, 0.115, 4],
+  [728, 0.75, 0.437, 0.265, 0.25, 0.148, 6], [729, 0.937, 0.625, 0.359, 0.328, 0.174, 8]] as const)
+  .map(([n, A, B, C, D, E, u]) => [sized(A, B, n), { d: UTS[u][0], D: inch(A), B: inch(B), dk: inch(C), t: inch(B - D), d1: inch(E) }]));
+/** Self-adhesive bumpers, p. 138: Ø and height; the 780 series is flat, the 783 series domed. */
+export const TBUMPER: Rows = Object.fromEntries(([["780", 0.375, 0.125], ["781", 0.5, 0.06], ["782", 0.5, 0.14]] as const).map(([n, D, B]) => [sized(D, B, n), { d: inch(D), D: inch(D), B: inch(B) }]));
+export const TBUMPERD: Rows = Object.fromEntries(([["783", 0.25, 0.062], ["784", 0.335, 0.085], ["785", 0.44, 0.2]] as const).map(([n, D, B]) => [sized(D, B, n), { d: inch(D), D: inch(D), B: inch(B) }]));
+/** Round instrument handles, aluminium, p. 101: centres w, height ht, rod Ø D, thread in the legs (its depth, 2 d, is drawn, not given). */
+export const THANDLE: Rows = Object.fromEntries(([[7170, 1.25, 1, 0.156, 4], [9117, 1.5, 1, 0.187, 6], [7171, 2, 1, 0.156, 4], [9118, 2, 1, 0.187, 6], [7172, 3, 1, 0.156, 4], [9119, 3, 1, 0.187, 6], [7173, 3, 1.5, 0.25, 8], [510, 3.5, 1.5, 0.25, 8], [7174, 4, 1.5, 0.25, 8],
+  [7176, 4, 1.5, 0.312, 10], [511, 4.5, 1.5, 0.25, 8], [512, 5, 1.5, 0.25, 8], [521, 5, 1.5, 0.312, 10], [514, 6, 1.5, 0.25, 8], [7178, 6, 1.5, 0.312, 10]] as const)
+  .map(([n, w, ht, D, u]) => [sized(w, ht, n), { d: UTS[u][0], p: UTS[u][1], w: inch(w), ht: inch(ht), D: inch(D), bd: Math.round(2 * UTS[u][0] * 100) / 100 }]));
+/** Threaded angle brackets, p. 128: thickness h, width w, foot length la with its threaded hole xa from the back, upright lb with a plain hole d1 xb up. */
+export const TBRACKET: Rows = Object.fromEntries(([[612, 0.062, 0.25, 0.375, 0.25, 0.343, 0.203, 0.13, 4], [616, 0.047, 0.25, 0.312, 0.187, 0.453, 0.265, 0.136, 4], [634, 0.032, 0.281, 0.375, 0.218, 0.375, 0.218, 0.14, 6]] as const)
+  .map(([n, h, w, la, xa, lb, xb, d1, u]) => [sized(la, lb, n), { d: UTS[u][0], p: UTS[u][1], h: inch(h), w: inch(w), la: inch(la), xa: inch(xa), lb: inch(lb), xb: inch(xb), d1: inch(d1) }]));
+
+/** JIS B 1111 cross recessed pan head screws (globalfastener.com standards page): dk and k max, recess m. */
+export const TJIS1111: Rows = Object.fromEntries(([["M2", 2, 3.5, 1.3, 2.1], ["M2.5", 2.5, 4.5, 1.7, 2.5], ["M3", 3, 5.5, 2, 3.5], ["M4", 4, 7, 2.6, 4.1], ["M5", 5, 9, 3.4, 4.8], ["M6", 6, 10.5, 4, 6.2], ["M8", 8, 14, 5.4, 7.7]] as const)
+  .map(([n, d, dk, k, cm]) => [n, { d, dk, k, cm }]));

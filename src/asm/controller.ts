@@ -74,7 +74,8 @@ import { isLongPress } from "../longPress";
 import { lassoMode, mergeSel, rectRegion, regionProbe, type Rect, type Region as SelArea } from "../boxSelect";
 import { SelDrag } from "../selDrag";
 import { findMaterial, toRef, type MatRef } from "../tools/materials";
-import { FASTENERS, STANDARD_FAMILIES, TOOLBOX_GROUPS, defaultLength, familyOf, fastenerInfo, fastenerOfId, fastenerLengths, fastenerName, fastenerPart, fastenerSizes, lengthFor, lengthLabel, searchFasteners, sizeForHole, sizeForThread, type FastenerKind, type StandardFamily, type ToolboxGroup } from "./fasteners";
+import { FASTENERS, STANDARD_FAMILIES, TOOLBOX_GROUPS, defaultLength, familyOf, fastenerInfo, fastenerOfId, fastenerLengths, fastenerName, fastenerPart, fastenerSizes, lengthFor, lengthLabel, searchFasteners, sizeForHole, sizeForThread, type FastenerKind, type Row, type StandardFamily, type ToolboxGroup } from "./fasteners";
+import { utsName } from "./toolboxTables";
 import { fastenerShape, shapeSvg, shapeVolume, type ToolShape } from "./toolboxShape";
 import { fanById, fanRatings } from "../flow/fans";
 import { ASM_HOME, planeIdOf, placePlanes, stdKeyOf, STD_PLANES, usersOf, withPlanes, worldRef, type StdPlane } from "./planes";
@@ -1506,11 +1507,12 @@ export class AsmController {
   private holeNear(x: number, y: number): { idx: number; face: number; point: V3 } | null {
     const ok = (h: { idx: number; face: number; point: V3 } | null) => !!h && this.host.viewer.parts[h.idx]?.data.faces[h.face]?.type === "cylinder" && !("err" in this.holeSpot(h.idx, h.face, h.point));
     const h0 = this.host.partAt(x, y);
-    if (ok(h0)) return h0;
+    if (ok(h0)) return this.seenEnd(h0!);
     let flat = h0;
     for (const r of [3, 6, 8]) for (let k = 0; k < 8; k++) {
       const a = (k * Math.PI) / 4, h = this.host.partAt(x + r * Math.cos(a), y + r * Math.sin(a));
-      if (ok(h)) return h;
+      // Beside the hole, the face pointed at says which end is meant.
+      if (ok(h)) return h0 && h0.idx === h!.idx ? { ...h!, point: h0.point } : this.seenEnd(h!);
       flat ??= h;
     }
     // Seen straight along a hole no ray meets its wall: a click on the face beside the rim takes the hole there.
@@ -1527,6 +1529,25 @@ export class AsmController {
       if (best) return best;
     }
     return null;
+  }
+
+  /**
+   * A hit on a hole's wall, moved to the end that faces the view when the hole is shorter than it is wide: in a
+   * thin panel only the far half of the wall can be seen, and the part went onto the side turned away.
+   */
+  private seenEnd(h: { idx: number; face: number; point: V3 }) {
+    const v = this.host.viewer, part = v.parts[h.idx], d = part.data, f = d.faces[h.face];
+    if (!f.axis || !f.radius) return h;
+    const [cx, cy, cz] = f.center, [ax, ay, az] = f.axis;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = f.triStart * 3; i < (f.triStart + f.triCount) * 3; i++) {
+      const q = d.index[i] * 3, s = (d.positions[q] - cx) * ax + (d.positions[q + 1] - cy) * ay + (d.positions[q + 2] - cz) * az;
+      if (s < lo) lo = s;
+      if (s > hi) hi = s;
+    }
+    if (hi - lo >= 2 * f.radius) return h;
+    const s = v.dirToWorld(part, new THREE.Vector3(ax, ay, az)).dot(v.camera.getWorldDirection(new THREE.Vector3())) < 0 ? hi : lo;
+    return { ...h, point: v.toWorld(part, new THREE.Vector3(cx + ax * s, cy + ay * s, cz + az * s)).toArray() as V3 };
   }
 
   /** Inserts the panel's fastener on the hole whose cylinder is face `face` of shown part `idx`; `point` picks the end. */
@@ -1620,12 +1641,27 @@ export class AsmController {
     return true;
   }
 
+  /** What a part needs around it (the hole to print, the panel, its screws), or "". */
+  private fastenerUse(kind: FastenerKind, r: Row): string {
+    const mm = (v: number) => +v.toFixed(2);
+    switch (kind) {
+      case "insert": return t("Print the hole Ø{d} mm and {h} mm deep, with at least {w} mm of wall around it.", { d: r.D!, h: +(r.B! + 1).toFixed(1), w: r.wall! });
+      case "gland": return t("For cables Ø{a} to Ø{b} mm.", { a: r.cl!, b: r.d1! });
+      case "ms35489": return t("For a Ø{d} mm hole in a panel about {g} mm thick.", { d: mm(r.D!), g: mm(r.B!) });
+      case "foot": case "footw": return t("Takes a {s} screw.", { s: utsName(r.d) });
+      case "handle": return t("Two {s} screws, {w} mm apart.", { s: utsName(r.d), w: mm(r.w!) });
+      case "bracket": return t("{s} thread in the foot, Ø{d} mm hole in the upright.", { s: utsName(r.d), d: mm(r.d1!) });
+      case "bumper": case "bumperd": return t("Sticks on: no hole needed.");
+      default: return "";
+    }
+  }
+
   /** The status line of the Toolbox panel: `text`, else what to do next. */
   private fastenStatus(text?: string) {
     const f = this.fastening, el = document.querySelector<HTMLElement>("#asm-pm [data-fstatus]");
     if (!f || !el) return;
     el.textContent = text ?? (f.placed ? t("{n} part placed. Click more holes, or ✓ to finish.|{n} parts placed. Click more holes, or ✓ to finish.", { n: f.placed })
-      : fastenerInfo(f.kind).fit ? t("Click the cylindrical face of a hole near the end the part goes in, or drag a card onto it.") : t("Insert it without a hole, then mate it."));
+      : fastenerInfo(f.kind).fit || ["foot", "footw", "handle", "bracket"].includes(f.kind) ? t("Click the cylindrical face of a hole near the end the part goes in, or drag a card onto it.") : t("Insert it without a hole, then mate it."));
   }
 
   private showGhost(tf: Tf, sh: ToolShape, key: string) {
@@ -1726,8 +1762,8 @@ export class AsmController {
       }).join("");
     const by = (v: "type" | "std", label: string) => `<button data-by="${v}" class="${f.by === v ? "on" : ""}" aria-pressed="${f.by === v}">${esc(label)}</button>`;
     const L = info.screw ? f.length : 0, shape = fastenerShape(f.kind, f.size, L);
-    const brass = info.group === "Inserts", grams = shapeVolume(shape) * (brass ? 8.47e-3 : 7.85e-3), gText = grams < 10 ? +grams.toFixed(2) : +grams.toFixed(1);
-    const row = info.table[f.size];
+    const brass = info.group === "Inserts", mat = info.mat ? findMaterial(info.mat) : undefined, grams = shapeVolume(shape) * (mat?.density ?? 7.85) * 1e-3, gText = grams < 10 ? +grams.toFixed(2) : +grams.toFixed(1);
+    const row = info.table[f.size], use = this.fastenerUse(f.kind, row);
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Toolbox"))}</h3><span class="pm-okc"><button class="pm-ok" data-a="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button></span></div>`
       + `<input type="search" class="tb-q" data-f="q" value="${esc(f.q)}" placeholder="${esc(t("Search: M6 nut, 4762, Torx…"))}" aria-label="${esc(t("Search the library"))}" />`
       + `<div class="tb-by" role="group" aria-labelledby="tb-by-l"><span id="tb-by-l">${esc(t("Filter by"))}</span>${by("type", t("Type"))}${by("std", t("Standard"))}</div>`
@@ -1739,8 +1775,8 @@ export class AsmController {
       + (info.screw ? `<label class="pm-field"><span>${esc(t("Length"))}</span><select data-f="length" translate="no">${fastenerLengths(f.kind, f.size).map(x => opt(String(x), lengthLabel(f.kind, x), x === f.length)).join("")}</select></label>` : "")
       + (info.fit ? `<label class="pm-field pm-check"><input type="checkbox" data-a="auto"${f.auto ? " checked" : ""} /> ${esc(t("Size from the hole"))}</label>` : "")
       + `<p class="tb-desig"><span>${esc(t("Designation"))}</span> <b translate="no">${esc(fastenerName(f.kind, f.size, f.length))}</b></p>`
-      + (info.group === "Fans" ? this.fanSpecs(f.size) : `<p class="pm-help muted">${esc(brass ? t("Brass, about {g} g", { g: gText }) : t("Steel, about {g} g", { g: gText }))}</p>`)
-      + (brass ? `<p class="pm-help" data-v="inserthole">${esc(t("Print the hole Ø{d} mm and {h} mm deep, with at least {w} mm of wall around it.", { d: row.D!, h: +(row.B! + 1).toFixed(1), w: row.wall! }))}</p>` : "") + `</fieldset>`
+      + (info.group === "Fans" ? this.fanSpecs(f.size) : `<p class="pm-help muted">${esc(mat ? t("{m}, about {g} g", { m: t(mat.name), g: gText }) : t("Steel, about {g} g", { g: gText }))}</p>`)
+      + (use ? `<p class="pm-help" data-v="${brass ? "inserthole" : "tbuse"}">${esc(use)}</p>` : "") + `</fieldset>`
       + `<p class="pm-help" role="status" data-fstatus></p>`
       + `<button class="btn small" data-a="insert">${esc(t("Insert without a hole"))}</button>`;
     this.fastenStatus();
