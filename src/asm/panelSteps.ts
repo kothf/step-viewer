@@ -15,6 +15,10 @@ export interface Step {
   c?: E; h?: E; r?: [E, E]; pins?: { at: [number, number][]; d: number | E };
   /** Turned about the axis: the profile (radius, height) from the axis round to it again, and the rounding of each corner. */
   rev?: [E, E][]; radii?: (E | null)[];
+  /** A flange along X: overall length, width across the middle circle, radius of the two ends. */
+  oval?: [E, E, E];
+  /** Not in this size (its features are suppressed, so all sizes of a kind have the same ones). */
+  off?: boolean;
   /** Centre, when not on the axis. */
   at?: [E, E];
   /** Rounding of a circle's upper rim; bevel of a rectangle's upright edges. */
@@ -23,8 +27,8 @@ export interface Step {
   thread?: { size: string; p: number };
 }
 /** One size: `d` its nominal size, `D` its round panel hole, `x` the part's own named variables; its other names, where the
- * sizes come from, and `est` when they are the usual ones and not from that part's drawing. */
-export interface PRow { d: number; D?: number; x: Record<string, number>; also?: string; src?: string; est?: true }
+ * sizes come from, `est` when they are the usual ones and not from that part's drawing, `half` when only the holes are the maker's. */
+export interface PRow { d: number; D?: number; x: Record<string, number>; also?: string; src?: string; est?: true; half?: true }
 /** The variable `name` of a part. */
 export const k = (x: Record<string, number>, name: string): E => ({ v: x[name], e: name });
 /** Down from z = 0 by `l`. */

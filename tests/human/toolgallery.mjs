@@ -23,6 +23,8 @@ for (const p of list) {
       return s.toDataURL("image/png");
     }, v));
   }
+  // parts that go in from behind the panel are built with their front down
+  if (p.flip) pics.reverse();
   cells.push({ ...p, pics });
   console.log(p.kind);
 }

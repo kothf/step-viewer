@@ -15,6 +15,7 @@ import { ROD_LENGTHS, ST_LENGTHS, T1587, T315, T562, T7045, T7046, T7049, T7050,
 import { PANEL_TABLES, isPanelKind, panelSteps, type E, type PanelKind } from "./panelParts";
 import { pinDia } from "./panelSteps";
 import type { TubeKind } from "./tubes";
+import { SOCKET_KINDS } from "./sockets";
 
 export type FastenerKind = "iso4762" | "iso4017" | "iso4014" | "iso7380" | "iso10642" | "iso4026"
   | "iso4032" | "iso4035" | "iso7040" | "iso4161" | "iso7089" | "iso7092" | "iso7093"
@@ -61,11 +62,11 @@ export interface Row {
   /** Cable glands: the thinnest cable they hold (not drawn). */
   cl?: number;
   /** Panel parts and tubes: their own named variables (panelParts.ts), other names of the size, where its sizes come from, and whether they are only the usual ones. */
-  x?: Record<string, number>; also?: string; src?: string; est?: true;
+  x?: Record<string, number>; also?: string; src?: string; est?: true; half?: true;
 }
 
 /** The table columns (all but a panel part's own variables). */
-type RK = Exclude<keyof Row, "x" | "also" | "src" | "est">;
+type RK = Exclude<keyof Row, "x" | "also" | "src" | "est" | "half">;
 
 /** ISO 261 coarse pitches by nominal Ø (the thread drawn on screws and nuts). */
 export const COARSE_PITCH: Record<number, number> = { 1.6: 0.35, 2: 0.4, 2.5: 0.45, 3: 0.5, 3.5: 0.6, 4: 0.7, 5: 0.8, 6: 1, 8: 1.25, 10: 1.5, 12: 1.75, 14: 2, 16: 2, 20: 2.5, 24: 3, 30: 3.5, 36: 4, 42: 4.5, 48: 5, 56: 5.5, 64: 6 };
@@ -362,8 +363,7 @@ export const FASTENERS: FastenerInfo[] = [
   { kind: "toggle", label: "Toggle switch, one pole", name: "Toggle switch", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.toggle, mixed: true, fit: "hole", mat: "Nylon PA66-GF30", maker: "C&K" },
   { kind: "toggle2", label: "Toggle switch, two poles", name: "Toggle switch", group: "Panel parts", seat: "under", screw: false, table: PANEL_TABLES.toggle2, mixed: true, fit: "hole", mat: "Nylon PA66-GF30", maker: "C&K" },
   ...TUBE_KINDS.map(([kind, label, first]): FastenerInfo => ({ kind, label, first, name: "Tube", group: "Tubes", seat: "under", screw: false, table: PANEL_TABLES[kind], mixed: true, ...(kind === "tube8m" ? {} : { mat: "Glass (borosilicate 3.3)" }) })),
-  { kind: "sock9", label: "Noval tube socket (IEC 60067)", name: "Noval tube socket", group: "Tube sockets", seat: "under", screw: false, table: PANEL_TABLES.sock9, mixed: true, fit: "hole", mat: "Alumina 99.5 %" },
-  { kind: "sock8", label: "Octal tube socket (IEC 60067)", name: "Octal tube socket", group: "Tube sockets", seat: "under", screw: false, table: PANEL_TABLES.sock8, mixed: true, fit: "hole", mat: "Alumina 99.5 %" },
+  ...SOCKET_KINDS.map(([kind, , , label, first]): FastenerInfo => ({ kind, label, first, name: "Tube socket", group: "Tube sockets", seat: "under", screw: false, table: PANEL_TABLES[kind], mixed: true, fit: "hole", mat: "Alumina 99.5 %" })),
 ];
 
 /** The fans of one frame side as toolbox rows, keyed by maker and model. */
@@ -425,7 +425,7 @@ const KEY_LENGTHS = [6, 8, 10, 12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40, 45, 5
 export const fastenerInfo = (kind: FastenerKind) => FASTENERS.find(f => f.kind === kind)!;
 export function fastenerSizes(kind: FastenerKind): string[] {
   const f = fastenerInfo(kind), sizes = Object.keys(f.table);
-  return f.group === "Tubes" ? sizes.sort((a, b) => a.localeCompare(b, "en", { numeric: true })) : sizes;
+  return f.group === "Tubes" || f.group === "Tube sockets" ? sizes.sort((a, b) => a.localeCompare(b, "en", { numeric: true })) : sizes;
 }
 /** The metric standard whose geometry `kind` uses (itself, or the one an inch standard is built like). */
 export const shapeKind = (kind: FastenerKind): FastenerKind => fastenerInfo(kind).like ?? kind;
@@ -783,6 +783,18 @@ function stepSketch(sk: SketchFeature, st: ReturnType<typeof panelSteps>[number]
     sk.ents.push({ id: "oq", t: "line", a: "o", b: "q", cons: true });
   }
   if (st.h) { hexagon(sk, st.h.e, st.h.v); return; }
+  if (st.oval) {
+    // A middle arc above and below, an arc round each end, joined by tangent lines.
+    const [l, w, r] = st.oval, W = w.v / 2, R = r.v, c = l.v / 2 - R, sn = (W - R) / c, cs = Math.sqrt(1 - sn * sn), P = (id: string, x: number, y: number) => sk.ents.push({ id, t: "point", x, y });
+    P("qa", c, 0); P("qb", -c, 0);
+    P("p0", c + R * sn, -R * cs); P("p1", c + R * sn, R * cs); P("p2", W * sn, W * cs); P("p3", -W * sn, W * cs); P("p4", -c - R * sn, R * cs); P("p5", -c - R * sn, -R * cs); P("p6", -W * sn, -W * cs); P("p7", W * sn, -W * cs);
+    sk.ents.push({ id: "a0", t: "arc", c: "qa", a: "p0", b: "p1" }, { id: "l1", t: "line", a: "p1", b: "p2" }, { id: "a2", t: "arc", c: "o", a: "p2", b: "p3" }, { id: "l3", t: "line", a: "p3", b: "p4" }, { id: "a4", t: "arc", c: "qb", a: "p4", b: "p5" }, { id: "l5", t: "line", a: "p5", b: "p6" },
+      { id: "a6", t: "arc", c: "o", a: "p6", b: "p7" }, { id: "l7", t: "line", a: "p7", b: "p0" }, { id: "oa", t: "line", a: "o", b: "qa", cons: true }, { id: "ob", t: "line", a: "o", b: "qb", cons: true });
+    sk.rels.push({ id: "ha", t: "horizontal", e: ["oa"] }, { id: "hb", t: "horizontal", e: ["ob"] }, { id: "ec", t: "equal", e: ["oa", "ob"] }, { id: "er", t: "equal", e: ["a0", "a4"] }, { id: "ew", t: "equal", e: ["a2", "a6"] },
+      ...["a0 l1", "l1 a2", "a2 l3", "l3 a4", "a4 l5", "l5 a6", "a6 l7", "l7 a0"].map((t, i) => ({ id: `t${i}`, t: "tangent" as const, e: t.split(" ") })));
+    sk.dims.push({ id: "dl", name: `D1@${sk.name}`, t: "hdistance", e: ["o", "qa"], val: num(c, `(${l.e}) / 2 - (${r.e})`) }, { id: "dw", name: `D2@${sk.name}`, t: "radius", e: ["a2"], val: num(W, `(${w.e}) / 2`) }, { id: "dr", name: `D3@${sk.name}`, t: "radius", e: ["a0"], val: num(R, r.e) });
+    return;
+  }
   const m = off ? "q" : "o";
   if (st.c) { sk.ents.push({ id: "c", t: "circle", c: m, r: st.c.v / 2 }); D("dc", 1, "diameter", ["c"], st.c); return; }
   const [w, h] = st.r!, X = w.v / 2, Y = h.v / 2;
@@ -1235,7 +1247,10 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
   };
   // Every size as a configuration (its variables), then the asked one made active.
   pd.configs = [];
+  /** Features of the steps a size does not have are suppressed in its configuration. */
+  const steps = (r: Row) => { if (isPanelKind(kind)) panelSteps(kind, r.x!).forEach((st, i) => { for (const f of feats) if (new RegExp(`^[serbt]${i + 1}(_|$)`).test(f.id)) { if (st.off) f.suppressed = true; else delete f.suppressed; } }); };
   for (const [name, r] of Object.entries(info.table)) {
+    steps(r);
     pd.vars = vars(r, name === size ? L : defaultLength(std, name));
     refreshExprs(pd);
     pd.configs.push({ name, state: captureState(pd) });
@@ -1245,7 +1260,8 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
   refreshExprs(pd);
   pd.props = { ...pd.props, partNumber: info.maker ? /\((\w+)\)$/.exec(size)?.[1] ?? size : milNumber(std, size, L) ?? fastenerName(std, size, L), description: info.label, ...(info.maker ? { custom: { Vendor: info.maker } } : {}) };
   const own = info.table[size];
-  if (own.src || own.est) pd.props.custom = { ...pd.props.custom, "Size source": own.est ? "Usual size for this base, no drawing found" : own.src!, ...(own.also ? { "Other names": own.also } : {}) };
+  if (own.half) pd.props.custom = { ...pd.props.custom, "Size note": "Cut-out and screw holes from the maker, the body is drawn" };
+  if (own.src || own.est) pd.props.custom = { ...pd.props.custom, "Size source": own.est ? info.group === "Tubes" ? "Usual size for this base, no drawing found" : "No drawing found, sizes of a like model" : own.src!, ...(own.also ? { "Other names": own.also } : {}) };
   const fan = info.group === "Fans" ? fanById(size) : undefined;
   if (fan) pd.props = { ...pd.props, description: `${info.label}, ${fan.volt} V`, custom: { ...pd.props?.custom, ...fanProps(fan) } };
   return pd;

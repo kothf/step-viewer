@@ -1,19 +1,16 @@
-// Toolbox round 3: panel parts (mains inlet, fuse holder, XLR, jacks, potentiometer, toggle switches) and tube sockets;
-// the tubes are in tubes.ts. Each is a list of solids (`panelSteps`) from which `fastenerPart` makes sketches and extrudes and
+// Toolbox round 3: panel parts (mains inlet, fuse holder, XLR, jacks, potentiometer, toggle switches);
+// tubes are in tubes.ts, their sockets in sockets.ts. Each is a list of solids (`panelSteps`) from which `fastenerPart` makes sketches and extrudes and
 // `fastenerShape` its side view, so both always agree. Lengths a maker's drawing gives are in the tables; the ones
 // marked "drawn" are only there to make the part look right. Pure.
 
 import { TUBE_TABLES, isTubeKind, tubeSteps, type TubeKind } from "./tubes";
+import { SOCKET_TABLES, isSocketKind, socketSteps, type SocketKind, SOCKETS_BELOW } from "./sockets";
 import { add, k as K, down, mul, n, neg, sub, type E, type PRow, type Step } from "./panelSteps";
 export type { E, Step } from "./panelSteps";
 
-export type PanelKind = "inlet" | "fuse" | "xlr" | "jack63" | "phono" | "pot" | "toggle" | "toggle2" | "sock9" | "sock8" | TubeKind;
+export type PanelKind = "inlet" | "fuse" | "xlr" | "jack63" | "phono" | "pot" | "toggle" | "toggle2" | SocketKind | TubeKind;
 type X = Record<string, number>;
 const Z = n(0);
-const ring = (count: number, dia: number, a0 = 0, all = count): [number, number][] =>
-  Array.from({ length: count }, (_, i) => { const a = ((a0 + (360 / all) * i) * Math.PI) / 180; return [+((dia / 2) * Math.cos(a)).toFixed(4), +((dia / 2) * Math.sin(a)).toFixed(4)]; });
-/** Pin places seen from above: noval = 9 of 10 places on Ø11.89, octal = 8 on Ø17.45 round the key. */
-const NOVAL = ring(9, 11.89, -54, 10), OCTAL = ring(8, 17.45, 22.5);
 
 /** `D` = the round panel hole; the variables' names are the part's own. */
 export const PANEL_TABLES: Record<PanelKind, Record<string, PRow>> = {
@@ -32,17 +29,16 @@ export const PANEL_TABLES: Record<PanelKind, Record<string, PRow>> = {
   // C&K 7000 series data sheet p. F-4 and F-8.
   toggle: { "7101": { d: 6.35, D: 6.35, x: { BodyW: 12.7, BodyH: 6.86, BodyD: 8.89, BushDia: 6.35, BushL: 8.89, LeverDia: 2.92, LeverL: 10.67, TermL: 3.94, TermPitch: 4.7 } } },
   toggle2: { "7201": { d: 6.35, D: 6.35, x: { BodyW: 12.7, BodyH: 11.43, BodyD: 8.89, BushDia: 6.35, BushL: 8.89, LeverDia: 2.92, LeverL: 10.67, TermL: 3.94, TermPitch: 4.7, RowPitch: 4.83 } } },
-  // Ceramic chassis sockets: hole and screw centres from btb-elektronik.de (noval) and tubesandmore.com (octal, body Ø26.5 × 14.5); plate and lugs drawn.
-  sock9: { B9A: { d: 22, D: 22, x: { PlateW: 36, PlateH: 24, PlateT: 3, BodyDia: 21, BodyD: 8, HolePitch: 28, HoleDia: 3.2, LugL: 6 } } },
-  sock8: { K8A: { d: 27, D: 27, x: { PlateW: 43, PlateH: 30, PlateT: 3, BodyDia: 26.5, BodyD: 11.5, HolePitch: 35, HoleDia: 3.2, LugL: 8 } } },
+  ...SOCKET_TABLES,
   ...TUBE_TABLES,
 };
 export const isPanelKind = (k: string): k is PanelKind => k in PANEL_TABLES;
 /** Parts whose body lies inside the case: their bush goes out through the hole. */
-export const FROM_INSIDE: string[] = ["jack63", "pot", "toggle", "toggle2"];
+export const FROM_INSIDE: string[] = ["jack63", "pot", "toggle", "toggle2", ...SOCKETS_BELOW];
 
 export function panelSteps(kind: PanelKind, x: X): Step[] {
   if (isTubeKind(kind)) return tubeSteps(kind, x);
+  if (isSocketKind(kind)) return socketSteps(kind, x);
   const k = (name: string) => K(x, name);
   switch (kind) {
     case "inlet": {
@@ -72,12 +68,6 @@ export function panelSteps(kind: PanelKind, x: X): Step[] {
       const rows = kind === "toggle" ? [Z] : [mul(k("RowPitch"), -0.5), mul(k("RowPitch"), 0.5)];
       return [{ name: "Body", z: Z, l: k("BodyD"), r: [k("BodyW"), k("BodyH")] }, { name: "Lever", ...down(add(k("BushL"), k("LeverL"))), c: k("LeverDia") }, { name: "Bush", ...down(k("BushL")), c: k("BushDia"), thread: { size: "1/4-40 UNS", p: 25.4 / 40 } },
         ...rows.flatMap(y => [neg(k("TermPitch")), Z, k("TermPitch")].map((dx): Step => ({ name: "Terminal", z: k("BodyD"), l: k("TermL"), r: [n(0.76), n(2.03)], at: [dx, y] })))];
-    }
-    case "sock9": case "sock8": {
-      const at = kind === "sock9" ? NOVAL : OCTAL, d = kind === "sock9" ? 1.4 : 2.8, h = mul(k("HolePitch"), 0.5), through = add(k("PlateT"), k("BodyD"));
-      return [{ name: "Plate", z: Z, l: k("PlateT"), r: [k("PlateW"), k("PlateH")], bevel: n(6) }, { name: "Body", ...down(k("BodyD")), c: k("BodyDia") }, { name: "Lugs", z: neg(add(k("BodyD"), k("LugL"))), l: add(k("LugL"), n(1)), pins: { at, d } },
-        { name: "Contacts", neg: true, z: sub(k("PlateT"), n(8)), l: n(8), pins: { at, d } }, { name: "Centre", neg: true, z: neg(k("BodyD")), l: through, c: n(kind === "sock9" ? 3 : 8.4) },
-        { name: "Screw hole", neg: true, z: Z, l: k("PlateT"), c: k("HoleDia"), at: [neg(h), Z] }, { name: "Screw hole", neg: true, z: Z, l: k("PlateT"), c: k("HoleDia"), at: [h, Z] }];
     }
   }
 }
