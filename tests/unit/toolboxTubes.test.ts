@@ -67,7 +67,8 @@ test("toolbox: a tube is found by any of its names, and the search picks its siz
   assert.deepEqual(find("12AX7"), [["tube9", "ECC83"]]);
   assert.deepEqual(find("6н2п"), [["tube9", "6N2P"]]);
   assert.deepEqual(find("6П45С"), [["tubem", "6P45S"]]);
-  assert.deepEqual(find("300b"), [["tube4", "300B"]]);
+  // The tube first, then the 300B's bayonet socket.
+  assert.deepEqual(find("300b"), [["tube4", "300B"], ["sk4g", "300B-DG"]]);
   assert.deepEqual(find("EL509"), [["tubem", "6P45S"]]);
   assert.equal(sizeInSearch("iso4032", "m6 nut"), "M6");
   assert.equal(sizeInSearch("iso4032", "nut"), null);
