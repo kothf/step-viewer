@@ -5,6 +5,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1067.0] - 2026-12-29
+
+### Added
+
+- Toolbox: sixteen more kinds of parts, for enclosures and 3D prints. Pan and countersunk screws with Phillips (ISO 7045, 7046) and Torx (ISO 14583, 14581) recesses, self-tapping screws (ISO 7049, 7050), threaded rod (DIN 976), domed cap, wing and thin square nuts (DIN 1587, 315, 562), and brass heat-set inserts M2 to M8.
+- Toolbox: MIL and NAS hardware in inch sizes: NAS1351 socket screws, MS51957 pan and MS24693 100° countersunk screws, MS21042 self-locking nuts and NAS1149 washers. Where the standard builds its part number from the size, the BOM shows it (NAS1351-3-12).
+- Toolbox: Filter by Type (screws, nuts, washers…) or by Standard (ISO, MIL / NAS, ASME, DIN).
+
+### Changed
+
+- A screw put into the threaded bore of a Toolbox insert, nut or standoff takes the size of that thread. Before, an M3 bore got an M2.5 screw.
+- The Hole command's Heat-set insert type follows the inserts of the Toolbox: M2.5 has a Ø4 hole (it was 3.6), and M2.5, M6 and M8 ask for a thicker wall.
+
+### Fixed
+
+- The Toolbox cards jumped back to the top when one further down was picked.
+
 ## [1.1066.0] - 2026-12-29
 
 ### Fixed
@@ -7959,7 +7976,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1065.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1067.0...HEAD
+[1.1067.0]: https://github.com/kothf/step-viewer/compare/v1.1066.0...v1.1067.0
 [1.1066.0]: https://github.com/kothf/step-viewer/compare/v1.1065.0...v1.1066.0
 [1.1065.0]: https://github.com/kothf/step-viewer/compare/v1.1064.0...v1.1065.0
 [1.1064.0]: https://github.com/kothf/step-viewer/compare/v1.1063.0...v1.1064.0
