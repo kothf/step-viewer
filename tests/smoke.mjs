@@ -269,12 +269,24 @@ const limitClose = (x, what) => {
   };
   for (const k of TRACED) if (typeof x[k] === "function") { const f = x[k].bind(x); x[k] = (...a) => { lastCall = `${what}.${k}(${String(a[0] ?? "").slice(0, 160)})`; return f(...a); }; }
 };
+// The page's "load" event does not wait for the app's script (src/start.ts): a page of the app is there once it says so.
+const waitStart = x => {
+  if (typeof x.goto !== "function") return;
+  for (const k of ["goto", "reload"]) {
+    const f = x[k].bind(x);
+    x[k] = async (...a) => {
+      const r = await f(...a);
+      if (new URL(x.url()).pathname.endsWith("/index.html")) await x.waitForFunction(() => "started" in document.documentElement.dataset, null, { timeout: 30_000 });
+      return r;
+    };
+  }
+};
 setInterval(() => {
   if (Date.now() - lastCheck < STALL_MS) return;
   console.error(`STALLED: no check for ${STALL_MS / 60_000} min; block #${blockTimes.at(-1)?.n}, last call ${lastCall}`);
   process.exit(1);
 }, 5000).unref();
-{ const make = browser.newContext.bind(browser); browser.newContext = async o => { const c = await make(o); await c.addInitScript(() => { try { if (localStorage.getItem("mc:simFold") === null) localStorage.setItem("mc:simFold", "[]"); } catch { /* no storage */ } }); limitClose(c, "context"); c.on("page", p => limitClose(p, "page")); return c; }; }
+{ const make = browser.newContext.bind(browser); browser.newContext = async o => { const c = await make(o); await c.addInitScript(() => { try { if (localStorage.getItem("mc:simFold") === null) localStorage.setItem("mc:simFold", "[]"); } catch { /* no storage */ } }); limitClose(c, "context"); c.on("page", p => { limitClose(p, "page"); waitStart(p); }); return c; }; }
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 const errors = [];
 page.on("pageerror", e => errors.push(e.message));

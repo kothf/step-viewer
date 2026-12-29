@@ -6,4 +6,5 @@ import "./keyLayout";
 import "./userConfig";
 import { langReady } from "./i18n";
 
-void langReady().then(() => import("./main"));
+// The page's "load" event can come before the app's script has run; `data-started` on <html> says that it has.
+void langReady().then(() => import("./main")).then(() => { document.documentElement.dataset.started = ""; });
