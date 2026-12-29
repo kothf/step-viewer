@@ -16,6 +16,7 @@
 <div id="app" class="no-right">
   <header class="topbar">
     <button class="icon nav-toggle" id="nav-toggle" aria-label="Toggle side panel (Ctrl+[)" title="Toggle side panel (Ctrl+[)" aria-expanded="true" aria-controls="g-left tree-panel"><i3 n="menu" s="18"></i3></button>
+    <button class="icon" id="files-btn" aria-label="Files: a folder of your computer as a tree (Ctrl+Shift+[)" title="Files: a folder of your computer as a tree (Ctrl+Shift+[)" aria-expanded="false" aria-controls="files"><i3 n="folder" s="18"></i3></button>
     <div class="brand"><img class="brand-logo" src="icons/logo-mark.png" width="28" height="28" alt="" /><span class="brand-txt">MöbiusCAD<small id="app-version"></small></span></div>
     <input id="file-input" type="file" multiple accept=".mcadprt,.mcadasm,.mcaddrw,.mcadres,.mcadplugin,.step,.stp,.STEP,.STP,.iges,.igs,.IGS,.IGES,.brep,.sldprt,.SLDPRT,.sldasm,.SLDASM,.stl,.STL,.obj,.OBJ,.3mf,.3MF,.glb,.GLB,.gltf,.GLTF,.zip,.vtu,.json,.csv,.gbr,.ger,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gml,.drl,.xln,.exc,.txt,.cmp,.sol,.stc,.sts,.plc,.pls,.art,.pho" hidden aria-hidden="true" tabindex="-1" />
     <div class="open-grp"><button class="btn primary file-btn" id="file-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="file-menu" title="File: new, open, save, Pack and Go, export, print, recent documents"><span class="file-lbl">File</span><svg viewBox="0 0 8 16" width="8" height="16" aria-hidden="true"><path d="M1.5 7l2.5 2.5L6.5 7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -130,6 +131,7 @@
 
 
   <aside class="left panel step-only" id="tree-panel" aria-label="Model tree and measurements">
+    <div class="panel-top">
     <div class="tabs side-tabs" id="left-tabs" role="tablist" aria-label="Left panel">
       <button data-tab="features" role="tab" id="t-features" aria-selected="false" aria-controls="tab-features" tabindex="-1" title="Features" hidden><i3 n="tree" s="18"></i3><span class="tb-lbl">Features</span></button>
       <button data-tab="sim" role="tab" id="t-sim" aria-selected="false" aria-controls="tab-sim" tabindex="-1" title="Study" hidden><i3 n="study" s="18"></i3><span class="tb-lbl">Study</span></button>
@@ -139,6 +141,7 @@
       <button data-tab="measures" role="tab" id="t-measures" aria-selected="false" aria-controls="tab-measures" tabindex="-1" title="Measurements"><i3 n="measure" s="18"></i3><span class="tb-lbl">Measures</span><span id="m-count" class="pill">0</span></button>
       <button data-tab="vault" role="tab" id="t-vault" aria-selected="false" aria-controls="tab-vault" tabindex="-1" title="Vault: versions, check-out and check-in"><i3 n="vault" s="18"></i3><span class="tb-lbl">Vault</span></button>
     </div>
+    <button class="icon panel-x" type="button" data-panel-x="left" aria-label="Hide this panel (Ctrl+[)" title="Hide this panel (Ctrl+[)"><i3 n="close" s="16"></i3></button></div>
     <section id="tab-features" class="tab" role="tabpanel" aria-labelledby="t-features">
       <div id="mc-pm" class="pm" hidden></div>
       <p id="mc-errors" class="pm-err pad" role="status" hidden></p>
@@ -174,10 +177,12 @@
 
   <aside class="left panel gerber-only sheet" id="g-left" aria-label="Layers and measurements">
     <div class="sheet-head"><h2 id="g-left-title">Layers</h2><button class="icon sheet-close" aria-label="Close panel" title="Close (Esc)">✕</button></div>
+    <div class="panel-top">
     <div class="g-tabs side-tabs" role="tablist" aria-label="Left panel">
       <button data-tab="layers" class="on" role="tab" id="gt-layers" aria-selected="true" aria-controls="g-tab-layers" title="Layers"><i3 n="layers" s="18"></i3><span class="tb-lbl">Layers</span></button>
       <button data-tab="measures" role="tab" id="gt-measures" aria-selected="false" aria-controls="g-tab-measures" tabindex="-1" title="Measurements"><i3 n="measure" s="18"></i3><span class="tb-lbl">Measures</span><span id="g-m-count" class="pill">0</span></button>
     </div>
+    <button class="icon panel-x" type="button" data-panel-x="left" aria-label="Hide this panel (Ctrl+[)" title="Hide this panel (Ctrl+[)"><i3 n="close" s="16"></i3></button></div>
     <section id="g-tab-layers" class="g-tab on" role="tabpanel" aria-labelledby="gt-layers">
       <div class="skel-group" aria-hidden="true"><i class="skel row"></i><i class="skel row"></i><i class="skel row"></i><i class="skel row"></i></div>
       <div id="g-layers" class="g-layers" role="list" aria-label="Layers"></div>
@@ -237,6 +242,7 @@
             <button class="empty-act primary" id="empty-new"><i3 n="part" s="30"></i3><span><b>New part</b><small>Sketch and model a solid</small></span></button>
             <button class="empty-act" id="empty-asm"><i3 n="assembly" s="30"></i3><span><b>New assembly</b><small>Fit components together with mates</small></span></button>
             <button class="empty-act" data-open><i3 n="open" s="30"></i3><span><b>Open…</b><small>Documents, CAD models, meshes, PCB layers</small></span></button>
+            <button class="empty-act" id="empty-folder"><i3 n="folder" s="30"></i3><span><b>Open folder…</b><small>See its files as a tree</small></span></button>
             <button class="empty-act" id="empty-tut" title="A guided first part: the panel on the right ticks each step as you do it"><i3 n="tutorial" s="30"></i3><span><b>Tutorial</b><small>A bracket in 10 steps</small></span></button>
           </section>
           <section class="empty-side" aria-labelledby="empty-recent-h">
@@ -264,13 +270,14 @@
   </main>
 
   <aside class="right panel gerber-only sheet" id="g-right" aria-label="Board properties">
-    <div class="sheet-head"><h2>Properties</h2><button class="icon sheet-close" aria-label="Close panel" title="Close (Esc)">✕</button></div>
+    <div class="sheet-head"><h2>Properties</h2><button class="icon sheet-close" aria-label="Close panel" title="Close (Esc)">✕</button><button class="icon panel-x" type="button" data-panel-x="right" aria-label="Hide this panel (Ctrl+])" title="Hide this panel (Ctrl+])"><i3 n="close" s="16"></i3></button></div>
     <details open><summary>Board</summary><div class="skel-group" aria-hidden="true"><i class="skel"></i><i class="skel s2"></i><i class="skel"></i></div><div id="g-stats" class="kv"></div>
       <div class="units-row"><span class="fld"><label for="g-thick">Thickness (3D)</label> <input type="number" id="g-thick" min="0.2" max="10" step="0.1" value="1.6" style="width:70px" /> mm</span></div></details>
   </aside>
 
   <aside class="right panel step-only" id="right" aria-label="Properties and tools">
     <section id="tutorial" class="tut" aria-label="Tutorial" hidden></section>
+    <div class="panel-top">
     <div class="tb-group rp-tabs" id="rp-tabs" role="tablist" aria-label="Right panel">
         <button data-tab="props" role="tab" id="rt-props" class="on" aria-selected="true" aria-controls="rp-props" title="Properties of the model or the selected part, face or edge"><i3 n="info" s="18"></i3><span class="tb-lbl">Properties</span></button>
         <button data-tab="section" role="tab" id="rt-section" aria-selected="false" tabindex="-1" aria-controls="rp-section" title="Section planes, caps and cut profiles"><i3 n="section" s="18"></i3><span class="tb-lbl">Section</span></button>
@@ -279,6 +286,7 @@
         <button data-tab="export" role="tab" id="rt-export" aria-selected="false" tabindex="-1" aria-controls="rp-export" title="PNG, STEP, STL, OBJ, glTF and PDF report"><i3 n="export" s="18"></i3><span class="tb-lbl">Export</span></button>
         <button data-tab="ai" role="tab" id="rt-ai" aria-selected="false" tabindex="-1" aria-controls="rp-ai" title="Assistant: describe a part and a model you choose writes it (Ctrl+I)"><i3 n="ai" s="18"></i3><span class="tb-lbl">Assistant</span></button>
     </div>
+    <button class="icon panel-x" type="button" data-panel-x="right" aria-label="Hide this panel (Ctrl+])" title="Hide this panel (Ctrl+])"><i3 n="close" s="16"></i3></button></div>
     <section class="rp on" id="rp-props" role="tabpanel" aria-labelledby="rt-props">
       <div id="props" class="props"><p class="muted">Open a model to begin.</p></div>
     </section>

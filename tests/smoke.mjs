@@ -15,7 +15,7 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import { holeBlock, holeBlockVolume, ballRod, ballRodVolume } from "./fixtures/mesh/holeBlock.mjs";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 import { extname, join, resolve, sep } from "node:path";
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { chromium } from "playwright";
 import { createRequire } from "node:module";
 // A Simulation bar command, through its group's ▾ menu when it sits there.
@@ -25198,6 +25198,15 @@ return res.maxDisplacement;`);
     const want = Math.round(6000 * 16 - 36 * Math.PI * 16 + 36 * Math.PI * 50);
     check(start.x > 100 && start.bodies === 2 && seated.x === 30 && seated.y === 20 && seated.z === -20 && seated.free === 1 && rows === 2 && apart.z === -12 && /Pin-1/.test(undo) && lifted.z === -6 && Math.abs(followed.v - want) <= 2 && !followed.warn && !errs.length,
       `insert part: a pin from another tab concentric with a hole and level with the plate, 8 mm above it, following both parts (${JSON.stringify({ start, seated, rows, apart, undo, lifted, followed, want, errs })})`);
+    // A plate opened from its file shows the picture kept in it first; the pin changed meanwhile still comes in.
+    const file = [...await ip.evaluate(async () => [...await window.__sv.modeller.partBytes()])];
+    await ip.click('#doc-tabs [data-dt]:has-text("Pin")'); await ip.waitForFunction(() => window.__sv.modeller.doc.name === "Pin"); await idle();
+    await ip.evaluate(() => { window.__sv.modeller.store.change("Longer", d => { d.features[1].depth = { v: 60 }; }); return window.__sv.modeller.rebuild(); }); await idle();
+    await ip.evaluate(b => window.__sv.modeller.openFile(new File([new Uint8Array(b)], "Saved.mcadprt")), file);
+    const longer = want + Math.round(36 * Math.PI * 10);
+    await ip.waitForFunction(v => Math.abs((window.__sv.model.last()?.props?.volume ?? 0) - v) <= 3, longer, { timeout: 60000 }).catch(() => {});
+    const reopened = await ip.evaluate(() => Math.round(window.__sv.model.last()?.props?.volume ?? 0));
+    check(Math.abs(reopened - longer) <= 3 && !errs.length, `insert part 1.1072: a part opened from its file takes over what changed in the inserted part (${JSON.stringify({ reopened, longer, errs })})`);
     await ctx.close();
   }
   // ---------- insert open documents: a STEP file, a part and an assembly open in other tabs go into an assembly ----------
@@ -25449,6 +25458,52 @@ return res.maxDisplacement;`);
     await np.click("#mc-pm .pm-ok"); await np.waitForFunction(() => window.__sv.model.mode().kind === "none", null, { timeout: 90000 }); await quiet();
     const done = await np.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, bad: l.statuses.filter(s => !s.ok).length, n: window.__sv.model.store.doc.features.length }; });
     check(quick.copies === 2 && quick.v > full.v && !off.copies && Math.abs(done.v - full.v) < 1e-6 && done.n === 7 && !done.bad && !errs.length, `command preview: outlines, off, and ✓ builds the same part as the full preview (${JSON.stringify({ quick, off: off.v, done, errs })})`);
+    await ctx.close();
+  }
+  // ---------- Files panel 1.1071: Open folder, the tree, files opened from it, panels closed and resized ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const fp = await ctx.newPage(), errs = [];
+    fp.on("pageerror", e => errs.push(e.message));
+    await fp.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle("Project"); });
+    await fp.goto(`${origin}/index.html?debug&lang=en`);
+    const b64 = p => readFileSync(resolve(p)).toString("base64");
+    await fp.evaluate(async files => {
+      const root = await (await navigator.storage.getDirectory()).getDirectoryHandle("Project", { create: true });
+      for (const [p, data] of Object.entries(files)) {
+        const parts = p.split("/"), name = parts.pop();
+        let d = root;
+        for (const x of parts) d = await d.getDirectoryHandle(x, { create: true });
+        const w = await (await d.getFileHandle(name, { create: true })).createWritable();
+        await w.write(Uint8Array.from(atob(data), c => c.charCodeAt(0))); await w.close();
+      }
+    }, { "sub/disc.mcadprt": b64("tests/fixtures/patterns/tapped-disc.mcadprt"), "cube.stp": b64("node_modules/occt-import-js/test/testfiles/simple-basic-cube/cube.stp"), "notes.docx": "eA==" });
+    await fp.click("#empty-folder");
+    await fp.waitForFunction(() => window.__sv.files().state === "ready");
+    const st = () => fp.evaluate(() => ({ ...window.__sv.files(), foot: document.querySelector(".fl-foot").textContent, w: document.querySelector("#files").offsetWidth, tabs: window.__sv.docs().tabs.map(x => x.label) }));
+    const first = await st();
+    await fp.click('.fl-row[data-path="sub"]');
+    await fp.waitForSelector('.fl-row[data-path="sub/disc.mcadprt"]');
+    await fp.dblclick('.fl-row[data-path="sub/disc.mcadprt"] .fl-n');
+    await fp.waitForFunction(() => window.__sv.files().open.length === 1, null, { timeout: 60000 });
+    await fp.waitForFunction(() => window.__sv?.model?.last()?.props, null, { timeout: 90000 });
+    const opened = await st();
+    check(first.rows.join() === "sub,cube.stp" && /1 other file hidden/.test(first.foot) && opened.tabs.join() === "disc.mcadprt", `files panel: a folder as a tree, a double-click opens a file (${JSON.stringify({ first, opened })})`);
+    await fp.fill(".fl-q", "cub"); await fp.waitForFunction(() => window.__sv.files().filter === "cub" && !window.__sv.files().searching);
+    const found = await st();
+    await fp.press(".fl-q", "Escape");
+    await fp.addScriptTag({ path: createRequire(import.meta.url).resolve("axe-core/axe.min.js") });
+    const bad = await fp.evaluate(async () => (await window.axe.run(document.querySelector("#files"), { runOnly: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] })).violations.map(v => v.id));
+    check(!bad.length, `files panel: axe finds nothing (${bad.join()})`);
+    const g = await fp.locator(".grip-files").boundingBox();
+    await fp.mouse.move(g.x + 3, 500); await fp.mouse.down(); await fp.mouse.move(g.x + 63, 500, { steps: 4 }); await fp.mouse.up();
+    const wide = (await st()).w;
+    await fp.click(".fl-x"); const shut = await fp.isHidden("#files");
+    await fp.keyboard.press("Control+Shift+BracketLeft"); const back = (await st()).w;
+    await fp.click("#tree-panel .panel-x"); await fp.waitForTimeout(300);
+    const left = await fp.isHidden("#tree-panel"); await fp.keyboard.press("Control+BracketLeft");
+    check(found.rows.join() === "cube.stp" && first.w === 240 && wide === 300 && shut && back === 300 && left && await fp.isVisible("#tree-panel") && !errs.length,
+      `files panel: filter, resize, close and back; the left panel's × (${JSON.stringify({ rows: found.rows, wide, shut, back, left, errs })})`);
     await ctx.close();
   }
 } catch (err) {

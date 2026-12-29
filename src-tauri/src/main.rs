@@ -333,7 +333,8 @@ async fn pick_save(app: tauri::AppHandle, window: tauri::WebviewWindow, name: St
 #[tauri::command]
 async fn pick_folder(app: tauri::AppHandle, window: tauri::WebviewWindow, dir: Option<String>) -> Option<String> {
     let mut d = app.dialog().file().set_parent(&window);
-    if let Some(dir) = dir { d = d.set_directory(dir); }
+    // with no folder to start from GTK lists recent files: nothing to pick there, and Open is off for a typed path
+    if let Some(dir) = dir.map(PathBuf::from).or_else(|| app.path().home_dir().ok()) { d = d.set_directory(dir); }
     d.blocking_pick_folder().and_then(path_of)
 }
 

@@ -221,6 +221,9 @@ Each row: done by clicks/keys, picture of the result, number checked where there
 - **I24** · Pick the open STEP model in the list → it is inserted.
 - **I25** · In a new assembly, pick the open assembly → it goes in as a sub-assembly.
 - **I26** · After I20 to I25 → no error message.
+- **I27** · Insert part, then the inserted part's file changes while it is not open: back to the window, after a restart,
+  in another folder, inserted from an open tab that was closed, with another part of the same name beside → the change
+  comes in each time (IL-1 to IL-7).
 
 ## J. Long session (short form; the long form is point 7 of the round)
 
@@ -243,7 +246,7 @@ Each row: done by clicks/keys, picture of the result, number checked where there
 | F | `tests/desktop/storage.mjs`, and with no network `tests/desktop/offline.sh` |
 | G | `tests/desktop/storage.mjs` |
 | B11, H1–H3 | `mobiuscad --self-test out.json` + `scripts/self-test-check.mjs` |
-| I | `tests/desktop/areas.mjs`; I15 to I19 `tests/desktop/colour.mjs`; I20 to I26 `tests/desktop/insert.mjs` |
+| I | `tests/desktop/areas.mjs`; I15 to I19 `tests/desktop/colour.mjs`; I20 to I26 `tests/desktop/insert.mjs`; I27 `tests/desktop/insertlink.mjs` |
 | J1 | `tests/desktop/long.mjs` |
 
 All runners need `bash tests/desktop/rig.sh` first (Xvfb :99, openbox, D-Bus session, tauri-driver on :4444) and

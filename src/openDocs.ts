@@ -12,6 +12,8 @@ export interface OpenDoc {
   asm?: AsmDoc;
   /** A model file (STEP, IGES, BREP, a mesh, SLDPRT) as it was read. */
   data?: ArrayBuffer;
+  /** A part's own file, once it has one: its folder is where an inserted part is looked for later. */
+  handle?: unknown;
 }
 
 /** The parked parts, assemblies and model files; drawings and the document on screen are left out. */
@@ -20,8 +22,8 @@ export function openDocs(tabs: DocTab[]): OpenDoc[] {
   for (const { kind, state } of tabs) {
     if (!state) continue;
     if (kind === "part") {
-      const s = state as { store: { doc: PartDoc }; fileName: string }, doc = s.store.doc;
-      out.push({ name: s.fileName || `${doc.name}.mcadprt`, part: doc });
+      const s = state as { store: { doc: PartDoc }; fileName: string; handle?: unknown }, doc = s.store.doc;
+      out.push({ name: s.fileName || `${doc.name}.mcadprt`, part: doc, ...(s.handle ? { handle: s.handle } : {}) });
     } else if (kind === "asm") {
       const s = state as { doc: AsmDoc; fileName: string };
       out.push({ name: s.fileName || `${s.doc.name}.mcadasm`, asm: s.doc });
