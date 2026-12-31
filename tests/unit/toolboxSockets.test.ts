@@ -27,7 +27,7 @@ const DRAWN: Record<string, [number, number, number]> = {
   "GZC9-F": [35, 27, 17], "GZC9-C": [34, 24, 17.5], "PCP9-F": [33.8, 24, 16], "PLK9-F": [35, 27, 18], "GZC9-D": [38.5, 24.6, 18], "GZC7-F": [30, 20, 18], "GZC9-2": [42, 29.5, 18], "GZC9-2-F": [48.5, 31, 18.5],
   "GZC8-1-A": [47.5, 30.3, 22.5], "GZC8-Y-3": [48.5, 31.5, 24], "8MPC1": [49, 36.5, 23], "GZS8-A": [40.5, 31.7, 21.5], "GZS8-B": [46, 32.5, 22.5], "GZS8-F-2": [50, 34, 23], "S8WPF": [50, 35.5, 19], "EZ-1308A": [43.5, 30, 25],
   "GZC8-1-B": [48.5, 31.5, 23.5], "GZC8-1": [42, 33.6, 23], "GZC8-NS": [58, 42, 14], S8WPI: [33, 33, 19], "PL8-3P": [31, 31, 22], "GZC4-2": [51.5, 36.5, 23], "GZS4-F": [48, 36, 22], "GZC4-2-1": [51.5, 36.5, 23], "GZC4-1": [58, 42, 15], "GZS4-2": [33, 33, 22],
-  "GZC6-2": [51.5, 36.5, 21.5], "GZC6-1": [58, 44, 15], "GZC4-3B": [111, 111, 55.5], FU50R: [49, 49, 22.5], "GZC7-C": [65, 65, 13.5], "GZS9-F2-D": [34.8, 26.7, 27], "GZC9-F-A": [35, 26.6, 29], "PLK7-E55": [30, 21.5, 66],
+  "GZC6-2": [51.5, 36.5, 21.5], "GZC6-1": [58, 44, 15], "GZC4-3B": [111, 111, 55.5], FU50R: [49, 49, 22.5], "GZC7-C": [65, 65, 13.5], "GZS9-F2-D": [34.8, 26.7, 27], "GZC9-F-A": [35, 26.6, 29], "PLK7-E55": [30, 21.5, 66], "PL10-P": [22, 22, 14], "PL31A-P": [21.7, 41.5, 15],
 };
 for (const [k, , fam] of SOCKET_KINDS) test(`toolbox: ${k} (${fam}) as in the makers' drawings, in one piece, its screw holes open`, async () => {
   const sizes = fastenerSizes(k);
@@ -60,14 +60,14 @@ test("toolbox: sockets fit their cut-out, are found by either name, and say what
   for (const [k] of SOCKET_KINDS) for (const [s, r] of Object.entries(SOCKET_TABLES[k])) {
     nr++;
     assert.ok(r.src, s);
-    assert.ok(Object.values(r.x).every(v => v > 0), `${s} ${JSON.stringify(r.x)}`);
+    assert.ok(Object.entries(r.x).every(([n, v]) => v > 0 || (v === 0 && ["EarX", "HoleX"].includes(n))), `${s} ${JSON.stringify(r.x)}`);
     const through = SOCKETS_BELOW.includes(k) ? r.x.FaceDia : r.x.BodyDia;
     if (r.D && through) assert.ok(through <= r.D, `${s}: Ø${through} goes through Ø${r.D}`);
     if (r.D && r.x.HolePitch && r.x.FlangeL) assert.ok(r.x.HolePitch - (r.x.HoleL ?? r.x.HoleDia) > r.D - 5, `${s}: screws beside the cut-out`);
   }
   // Tube Amp CAD's 93 sockets that are not for a board; two of them are the same body with other plating.
   // and 20 for indicator tubes.
-  assert.equal(nr, 91 + 20);
+  assert.equal(nr, 91 + 21);
   assert.deepEqual(searchFasteners("плк9-ф").map(f => [f.kind, sizeInSearch(f.kind, "плк9-ф")]), [["sock9", "PLK9-F"]]);
   assert.equal(sizeInSearch("sock8", "GZC8-Y-3"), "GZC8-Y-3");
   assert.equal(sizeForHole("sock9", 22, "GZC9-F"), "GZC9-F");

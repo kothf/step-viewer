@@ -13,7 +13,8 @@ const LEAD = 14;
 interface Plug { pins: { x: number; y: number; d: number }[]; key: number }
 /** A tube's pins and the thickest thing between them, or null when it is no tube or has leads. */
 export function plugOf(kind: FastenerKind, size: string): Plug | null {
-  if (!(isTubeKind(kind) || isIndicatorKind(kind)) || !isPanelKind(kind)) return null;
+  // A neon lamp's wires are soldered however short they are cut.
+  if (kind === "neon" || !(isTubeKind(kind) || isIndicatorKind(kind)) || !isPanelKind(kind)) return null;
   const x = fastenerInfo(kind).table[size]?.x;
   if (!x) return null;
   const below = panelSteps(kind, x).filter(s => !s.off && !s.neg && s.z.v < -1e-6), sets = below.filter(s => s.name === "Pins");

@@ -84,7 +84,7 @@ await pg.mouse.move(p[0], p[1]); await pg.waitForTimeout(500);
 check("IT-8", /PL31P needs a Ø26 mm hole, this one is Ø21 mm/.test(await status()), "a hole too small for the socket is named", await status(), await snap(pg, "small-hole"));
 await pg.selectOption("#asm-pm [data-a=model]", "PL31"); await pg.waitForTimeout(300);
 await pg.mouse.move(p[0] + 1, p[1]); await pg.waitForTimeout(400);
-check("IT-9", /with the socket PL31 on a Ø21 hole/.test(await status()), "the other model fits that hole", await status());
+check("IT-9", /PL31 needs a Ø25.5 mm hole, this one is Ø21 mm/.test(await status()), "the other model names its own hole", await status());
 await clickAt(pg, p);
 await built(5);
 // socket alone, then the tube into it; and a tube that does not fit it
@@ -139,5 +139,5 @@ await pick("ин-12а", "nixr");
 await pg.locator("#asm-pm .tb-sock").scrollIntoViewIfNeeded();
 const ru = await pg.innerText("#asm-pm");
 const left = ru.split("\n").filter(l => /[a-z]{4,}/.test(l) && !/^Nixie tube IN|Handbook|Katsnelson/.test(l));
-check("IT-19", /Панелька/.test(ru) && /Окно 21\.7 x 27\.4 мм/.test(ru) && !left.length, "the panel is in Russian", left, await snap(pg, "ru"));
+check("IT-19", /Панелька/.test(ru) && /Окно 21\.7 x 28\.2 мм/.test(ru) && !left.length, "the panel is in Russian", left, await snap(pg, "ru"));
 await finish(browser, pg);

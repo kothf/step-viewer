@@ -5,6 +5,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1080.0] - 2026-12-31
+
+### Added
+
+- Toolbox: the PL10-P socket for the IV-12 tube, from its drawing.
+
+### Changed
+
+- Toolbox: leads of the IN-8-2, IN-9, IN-13, IN-14, IN-16, IN-17, IV-12, 1E4A and MTX-90 tubes now stand in their measured places, so these tubes no longer ask you to measure them. IN-14 and IN-16 have 13 leads at equal steps on Ø11.5 and Ø7.5 mm.
+- Toolbox: IN-9 and IN-13 have the flat pinched foot of the real tubes, IN-9 is Ø9 x 135 mm with 55 mm leads, MTX-90 Ø12 x 37 mm, 1E4A 36 mm long.
+- Toolbox: the PL31a-p socket has its screw ears to either side of the middle line, with holes 33 mm apart along it and 12.7 mm across.
+
+### Fixed
+
+- Toolbox: the PL31-2v socket was drawn too small: Ø28.5 mm in place of Ø23. Its panel hole is Ø25.5 mm.
+- Toolbox: the figure of the IV-12 stood 3 mm too low.
+
 ## [1.1079.0] - 2026-12-31
 
 ### Added
@@ -8129,7 +8146,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1078.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1080.0...HEAD
+[1.1080.0]: https://github.com/kothf/step-viewer/compare/v1.1079.0...v1.1080.0
 [1.1079.0]: https://github.com/kothf/step-viewer/compare/v1.1078.0...v1.1079.0
 [1.1078.0]: https://github.com/kothf/step-viewer/compare/v1.1077.0...v1.1078.0
 [1.1077.0]: https://github.com/kothf/step-viewer/compare/v1.1076.0...v1.1077.0

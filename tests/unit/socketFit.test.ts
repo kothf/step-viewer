@@ -12,11 +12,11 @@ import { occ } from "./occ";
 test("socket fit: each base finds its own sockets and no others", () => {
   const first = (k: FastenerKind, s: string) => socketsFor(k, s)[0];
   for (const [k, s, want] of [["nixt", "ZM1020", "sk13"], ["nixs", "ZM1040", "sk13"], ["nixs", "IN-8", "sk27"], ["nixt", "IN-2", "sk27"], ["nixs", "IN-18", "sk31"], ["nixt", "IN-4", "sk31"], ["nixr", "IN-12A", "sk31a"], ["vfdr", "IV-22", "sk31a"], ["nixr", "ZM1162", "sk136"],
-    ["nixbt", "IN-1", "sk11m"], ["nixbt", "CD12", "sk12"], ["e1t", "E1T", "sk12"], ["nixbt", "CD11", "sk14"], ["nixt", "7009", "sk11"], ["nixs", "B-7971", "sk17"], ["nixs", "B-8971", "sk17a"], ["nixs", "CK8754", "sk10"], ["nixs", "B-5440", "sk185"], ["nixs", "B-5750S", "sk207"],
+    ["nixbt", "IN-1", "sk11m"], ["nixbt", "CD12", "sk12"], ["e1t", "E1T", "sk12"], ["nixbt", "CD11", "sk14"], ["nixt", "7009", "sk11"], ["nixs", "B-7971", "sk17"], ["nixs", "B-8971", "sk17a"], ["nixs", "CK8754", "sk10"], ["nixs", "B-5440", "sk185"], ["nixs", "B-5750S", "sk207"], ["vfd", "IV-12", "sk10p"],
     ["dekb", "A-101", "sk30"], ["dekb", "OG-4", "sock8"], ["dekg", "A-107", "sk27"], ["eye9", "EM84", "sock9"], ["eyeb", "6E5C", "sock8"], ["eyeb", "6E5", "sk6"], ["tube9", "ECC83", "sock9"], ["tubem", "6P45S", "skm"], ["tube7", "6X4", "sk7"], ["tube4", "300B", "sk4"]] as [FastenerKind, string, string][]) assert.equal(first(k, s), want, `${k} ${s}`);
   assert.ok(!socketTakes("sock8", "eye9", "EM84") && !socketTakes("sk13", "nixt", "IN-4") && !socketTakes("sk31", "nixt", "ZM1020"));
   // Leads are soldered in: no socket is offered.
-  for (const [k, s] of [["nixs", "IN-14"], ["nixbar", "IN-13"], ["neon", "NE-2"], ["vfd", "IV-11"], ["tubew8", "6N16B"]] as [FastenerKind, string][]) { assert.equal(plugOf(k, s), null, s); assert.deepEqual(socketsFor(k, s), []); }
+  for (const [k, s] of [["nixs", "IN-14"], ["nixbar", "IN-9"], ["nixbar", "IN-13"], ["neon", "NE-2"], ["neon", "MTX-90"], ["vfd", "IV-11"], ["tubew8", "6N16B"]] as [FastenerKind, string][]) { assert.equal(plugOf(k, s), null, s); assert.deepEqual(socketsFor(k, s), []); }
 });
 
 test("socket fit: in every socket offered, each pin of the tube stands in a contact and its key in the middle hole", () => {
@@ -39,7 +39,7 @@ test("socket fit: in every socket offered, each pin of the tube stands in a cont
 
 test("socket fit: a tube and its socket overlap by no more than pins and glass touching", async () => {
   const oc = await occ(), m = new Modeller(oc);
-  for (const [k, s] of [["nixt", "ZM1020"], ["nixs", "IN-18"], ["nixr", "IN-12A"], ["nixbt", "IN-1"], ["dekb", "A-101"], ["eyeb", "6E5C"], ["eye9", "EM84"], ["nixs", "B-5750S"], ["nixs", "Z568M"]] as [FastenerKind, string][]) {
+  for (const [k, s] of [["nixt", "ZM1020"], ["nixs", "IN-18"], ["nixr", "IN-12A"], ["nixbt", "IN-1"], ["dekb", "A-101"], ["eyeb", "6E5C"], ["eye9", "EM84"], ["nixs", "B-5750S"], ["nixs", "Z568M"], ["vfd", "IV-12"]] as [FastenerKind, string][]) {
     const sock = socketsFor(k, s)[0], model = fastenerInfo(sock).first ?? fastenerSizes(sock)[0], tf = tubeInSocket(sock, model, k, s);
     const tube = m.evaluate(fastenerPart(k, s)).body!.shape, base = m.evaluate(fastenerPart(sock, model)).body!.shape;
     const T = new oc.gp_Trsf_1(); T.SetValues(...(tf as unknown as [number, number, number, number, number, number, number, number, number, number, number, number]));

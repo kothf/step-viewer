@@ -57,7 +57,7 @@ test("toolbox: panel parts take their hole, and are listed", () => {
   const hole: [FastenerKind, number, string | null][] = [["fuse", 13, "FEU"], ["xlr", 23.6, "NC3FD-L-1"], ["xlr", 24, "NC3FD-L-1"], ["jack63", 11.4, "NMJ6HCD2"], ["pot", 7.2, "PDB181 20 mm"], ["toggle", 6.35, "7101"]];
   for (const [k, d, s] of hole) assert.equal(sizeForHole(k, d), s, `${k} ${d}`);
   assert.equal(FASTENERS.filter(f => f.group === "Panel parts").length, 3);
-  assert.equal(FASTENERS.filter(f => f.group === "Tube sockets").length, 47);
+  assert.equal(FASTENERS.filter(f => f.group === "Tube sockets").length, 48);
   assert.ok(FASTENERS.every(f => TOOLBOX_GROUPS.includes(f.group)));
   assert.equal(familyOf(fastenerInfo("inlet")), "IEC");
   assert.deepEqual([fastenerPart("xlr", "NC3FD-L-1").props?.partNumber, fastenerPart("xlr", "NC3FD-L-1").props?.custom?.Vendor], ["NC3FD-L-1", "Neutrik"]);
