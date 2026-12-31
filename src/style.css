@@ -2674,3 +2674,5 @@ dl.pm-kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
 .cl-dev summary { cursor: pointer; font-weight: 600; }
 .cl-foot { margin-top: 12px; }
 .cl-prog { width: 100%; accent-color: var(--accent); }
+.tb-sock select { min-width: 0; max-width: 100%; }
+.tb-sock [data-a="opensocket"] { margin: 4px 0 8px; }

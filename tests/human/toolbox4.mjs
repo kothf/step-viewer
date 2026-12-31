@@ -95,6 +95,7 @@ await search("ECC83"); await card("tube9"); await pg.waitForTimeout(200);
 await place("T4-5", "tube9", await screenOf(pg, [HOLES[0][0] + 1.9, 0, 5.6]), HOLES[0], /^Tube ECC83/, 5.6);
 await search("6S4S"); await card("tube8g"); await pg.waitForTimeout(200);
 await place("T4-6", "tube8g", await screenOf(pg, [HOLES[1][0] + 5, 0, 8.6]), HOLES[1], /^Tube 6S4S/, 8.6);
+await pg.click("#asm-pm [data-a=socket]"); // the tubes alone
 await search("");
 for (const k of await kinds()) {
   await card(k);
@@ -114,7 +115,7 @@ await pg.click('#asm-tools [data-ac="fastener"]');
 await pg.waitForTimeout(400);
 await tab("Tube sockets");
 await pg.waitForTimeout(300);
-check("T4-9", (await kinds()).length === 32, "Tube sockets lists thirty-two ways to mount one", (await kinds()).length, await snap(pg, "sockets"));
+check("T4-9", (await kinds()).length === 47, "Tube sockets lists forty-seven ways to mount one", (await kinds()).length, await snap(pg, "sockets"));
 for (const [q, k, re] of [["GZC8-Y-3", "sock8", /Ø26.5 mm, two 3.2 x 5 mm slots 38.7 mm apart/], ["GZC9-D", "sk9u", /goes in from below/], ["CMCB-8", "sk8c", /Ø27 mm, two Ø3.5 mm holes 35 mm apart/]]) {
   await search(q); await card(k); await pg.waitForTimeout(200);
   await pg.locator("#asm-pm [data-v=tbuse]").scrollIntoViewIfNeeded();

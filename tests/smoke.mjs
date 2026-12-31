@@ -25209,6 +25209,29 @@ return res.maxDisplacement;`);
     check(Math.abs(reopened - longer) <= 3 && !errs.length, `insert part 1.1072: a part opened from its file takes over what changed in the inserted part (${JSON.stringify({ reopened, longer, errs })})`);
     await ctx.close();
   }
+  // ---------- indicator tubes 1.1079: the panel names the socket that takes a tube's pins, and both go in together ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext(), pg = await ctx.newPage(), errs = [];
+    pg.on("pageerror", e => errs.push(e.message));
+    await pg.goto(`${origin}/index.html?debug`);
+    await pg.waitForFunction(() => window.__sv);
+    await pg.click("#new-more");
+    await pg.click("#new-asm");
+    await pg.waitForFunction(() => window.__sv.asm.doc);
+    await pg.click('#asm-tools [data-ac="fastener"]');
+    await pg.fill('#asm-pm [data-f="q"]', "ин-14");
+    await pg.click('#asm-pm [data-kind="nixs"]');
+    const leads = !(await pg.$("#asm-pm .tb-sock"));
+    await pg.fill('#asm-pm [data-f="q"]', "ин-12а");
+    await pg.click('#asm-pm [data-kind="nixr"]');
+    const model = await pg.inputValue("#asm-pm [data-a=model]");
+    await pg.click('#asm-pm [data-a="insert"]');
+    await pg.waitForFunction(() => window.__sv.asm.doc.components.length === 2 && window.__sv.asm.doc.mates?.length === 1 && !window.__sv.asm.building, null, { timeout: 120000 });
+    const got = await pg.evaluate(() => { const d = window.__sv.asm.doc, c = d.components; return { names: c.map(x => x.name), mate: d.mates[0].type, apart: +(c[1].tf[11] - c[0].tf[11]).toFixed(2) }; });
+    check(leads && model === "PL31A-P" && /PL31A-P/.test(got.names[0]) && /IN-12A/.test(got.names[1]) && got.mate === "lock" && !errs.length, `indicators 1.1079: a tube goes in on the socket its pins fit, one with leads needs none (${JSON.stringify({ leads, model, got, errs })})`);
+    await ctx.close();
+  }
+
   // ---------- insert open documents: a STEP file, a part and an assembly open in other tabs go into an assembly ----------
   if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

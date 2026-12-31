@@ -78,11 +78,13 @@ import { FASTENERS, STANDARD_FAMILIES, TOOLBOX_GROUPS, defaultLength, familyOf, 
 import { utsName } from "./toolboxTables";
 import { FROM_INSIDE } from "./panelParts";
 import type { PRow } from "./panelSteps";
-import { isSocketKind, socketFamily } from "./sockets";
+import { isSocketKind, socketFamily, type SocketKind } from "./sockets";
 import { isTransformerKind, transformerNeeds } from "./transformers";
 import { CHASSIS_ON_HOLE, chassisNeeds, isChassisKind } from "./chassisParts";
+import { indicatorNeeds, isIndicatorKind } from "./indicators";
+import { plugOf, socketTakes, socketsFor, tubeInSocket } from "./socketFit";
 import { ON_SCREW_HOLE, connectorNeeds, isConnectorKind } from "./connectors";
-import { fastenerShape, shapeSvg, shapeVolume, type ToolShape } from "./toolboxShape";
+import { fastenerShape, shapeSvg, shapeVolume, withTube, type ToolShape } from "./toolboxShape";
 import { fanById, fanRatings } from "../flow/fans";
 import { ASM_HOME, planeIdOf, placePlanes, stdKeyOf, STD_PLANES, usersOf, withPlanes, worldRef, type StdPlane } from "./planes";
 import { onViewItems } from "../viewItems";
@@ -360,7 +362,7 @@ export class AsmController {
   /** The last Select Other pick in the Mate panel: where, which face, and the draft before it. */
   private mateOther: { x: number; y: number; i: number; before: MateDraft; draft: MateDraft } | null = null;
   /** Toolbox panel (FR-ASM-028): the standard part a click on a hole inserts; `auto` = its size follows the hole. */
-  fastening: { kind: FastenerKind; size: string; length: number; placed: number; auto: boolean; by: "type" | "std"; cat: ToolboxGroup; std: StandardFamily; q: string } | null = null;
+  fastening: { kind: FastenerKind; size: string; length: number; placed: number; auto: boolean; by: "type" | "std"; cat: ToolboxGroup; std: StandardFamily; q: string; socket: boolean; model: string } | null = null;
   /** The see-through part shown on the hole under the pointer (or a dragged card) while the Toolbox is open. */
   private toolGhost = new THREE.Group();
   private ghostKey = "";
@@ -377,7 +379,7 @@ export class AsmController {
   /** Assembly feature results of the last build. */
   featStatus: AsmFeatureStatus[] = [];
   /** Mates to add once a just inserted component's faces are known (after its first build). */
-  private autoMates: ({ comp: string; hole: { axis: MateRef; seat: MateRef } } | { comp: string; target: string; name: string })[] = [];
+  private autoMates: ({ comp: string; on: string } | { comp: string; hole: { axis: MateRef; seat: MateRef } } | { comp: string; target: string; name: string })[] = [];
   /** Resolves when the rebuild in flight and any queued one are done (tests wait on it). */
   idle: Promise<void> = Promise.resolve();
 
@@ -1460,7 +1462,7 @@ export class AsmController {
   startFasteners() {
     if (!this.doc) return;
     this.closeTools();
-    this.fastening = { kind: "iso4762", size: "M6", length: defaultLength("iso4762", "M6"), placed: 0, auto: this.fastenAuto, by: localStorage.getItem("mc:toolboxBy") === "std" ? "std" : "type", cat: "Screws", std: "ISO", q: "" };
+    this.fastening = { kind: "iso4762", size: "M6", length: defaultLength("iso4762", "M6"), placed: 0, auto: this.fastenAuto, by: localStorage.getItem("mc:toolboxBy") === "std" ? "std" : "type", cat: "Screws", std: "ISO", q: "", socket: localStorage.getItem("mc:toolboxSocket") !== "off", model: "" };
     this.renderAll();
     // the panel takes the focus (the bar's button is redrawn), so Tab goes through the library and Esc closes it
     requestAnimationFrame(() => { const pm = document.querySelector<HTMLElement>("#asm-pm"); if (pm && !pm.hidden && !pm.contains(document.activeElement)) { focusPanel(pm); } });
@@ -1504,6 +1506,13 @@ export class AsmController {
    * seats on (the one facing out of the hole there). The fastener goes in along the axis from that face.
    */
   private pickHole(x: number, y: number) {
+    const on = this.socketAt(x, y);
+    if (on) {
+      if ("err" in on) { toast(on.err, true); return; }
+      this.hideGhost();
+      this.insertOn(on.comp, on.tf);
+      return;
+    }
     const hit = this.holeNear(x, y) ?? this.host.partAt(x, y);
     if (hit) this.fastenHole(hit.idx, hit.face, hit.point);
   }
@@ -1558,9 +1567,60 @@ export class AsmController {
     return { ...h, point: v.toWorld(part, new THREE.Vector3(cx + ax * s, cy + ay * s, cz + az * s)).toArray() as V3 };
   }
 
+  // ---------- a tube and its socket ----------
+
+  /** The socket the panel puts under its tube: the one picked, else the first that takes it; null when none does. */
+  private tubeSocket(): { kind: SocketKind; model: string } | null {
+    const f = this.fastening!, kinds = socketsFor(f.kind, f.size);
+    if (!kinds.length) return null;
+    const own = kinds.find(k => fastenerInfo(k).table[f.model]);
+    return own ? { kind: own, model: f.model } : { kind: kinds[0], model: fastenerInfo(kinds[0]).first ?? fastenerSizes(kinds[0])[0] };
+  }
+
+  /** The Toolbox socket under (x, y) with the panel's tube standing in it, or why it does not go in; null when it is no socket or the panel holds no tube. */
+  private socketAt(x: number, y: number): { comp: string; tf: Tf; name: string } | { err: string } | null {
+    const f = this.fastening, hit = f && plugOf(f.kind, f.size) ? this.host.partAt(x, y) : null;
+    const c = hit ? this.comp(this.shownIds[hit.idx]) : null, own = c && fastenerOfId(this.doc?.parts[c.part]?.doc?.id);
+    if (!f || !c || !own || !isSocketKind(own.kind)) return null;
+    const name = fastenerName(f.kind, f.size, f.length);
+    if (!socketTakes(own.kind, f.kind, f.size)) {
+      const s = this.tubeSocket();
+      return { err: s ? t("{tube} does not fit the socket {model}. It takes {right}.", { tube: name, model: own.size, right: s.model }) : t("{tube} does not fit the socket {model}.", { tube: name, model: own.size }) };
+    }
+    return { comp: c.id, tf: compose(c.tf, tubeInSocket(own.kind, own.size, f.kind, f.size)), name: own.size };
+  }
+
+  /** Puts the panel's tube in the socket `on`, held there. */
+  private insertOn(on: string, tf: Tf) {
+    this.insertFastener(tf);
+    this.autoMates.push({ comp: this.selected!, on });
+  }
+
+  /** Runs `fn` with the panel holding the tube's socket instead of the tube. */
+  private asSocket<T>(s: { kind: SocketKind; model: string }, fn: () => T): T {
+    const f = this.fastening!, was = { kind: f.kind, size: f.size, auto: f.auto };
+    Object.assign(f, { kind: s.kind, size: s.model, auto: false });
+    try { return fn(); } finally { Object.assign(f, was); }
+  }
+
+  /** The socket that goes under the tube on a plain hole, when the panel says so. */
+  private withSocket() { const f = this.fastening; return f?.socket ? this.tubeSocket() : null; }
+
   /** Inserts the panel's fastener on the hole whose cylinder is face `face` of shown part `idx`; `point` picks the end. */
   fastenHole(idx: number, faceIdx: number, point: V3) {
     if (!this.fastening) return;
+    const sock = this.withSocket(), f = this.fastening;
+    if (sock) {
+      const at = this.asSocket(sock, () => this.holeSpot(idx, faceIdx, point));
+      if ("err" in at) { toast(at.err, true); return; }
+      this.hideGhost();
+      // One undo step for the two of them.
+      this.asSocket(sock, () => this.insertFastener(at.tf, { axis: at.axis, seat: at.seat }));
+      const mark = this.undoStack.length;
+      this.insertOn(this.selected!, compose(at.tf, tubeInSocket(sock.kind, sock.model, f.kind, f.size)));
+      this.undoStack.length = Math.min(this.undoStack.length, mark);
+      return;
+    }
     const spot = this.holeSpot(idx, faceIdx, point);
     if ("err" in spot) { toast(spot.err, true); return; }
     if (spot.size !== this.fastening.size) this.setFastener({ size: spot.size });
@@ -1642,7 +1702,24 @@ export class AsmController {
   /** Shows the panel's part on the hole under (x, y), sized as it would be placed; false when there is no hole there. */
   previewAt(x: number, y: number): boolean {
     const f = this.fastening;
+    const on = this.socketAt(x, y);
+    if (f && on) {
+      if ("err" in on) { this.hideGhost(); this.fastenStatus(on.err); return false; }
+      this.showGhost(on.tf, fastenerShape(f.kind, f.size, f.length), `${f.kind}|${f.size}|${f.length}`);
+      this.fastenStatus(t("{tube} in the socket {model}: click to place it.", { tube: fastenerName(f.kind, f.size, f.length), model: on.name }));
+      return true;
+    }
+    const sock = this.withSocket();
     const hit = f && this.holeNear(x, y);
+    if (f && sock && hit) {
+      const at = this.asSocket(sock, () => this.holeSpot(hit.idx, hit.face, hit.point));
+      if (!("err" in at)) {
+        this.showGhost(at.tf, withTube(fastenerShape(sock.kind, sock.model, 0), fastenerShape(f.kind, f.size, f.length), tubeInSocket(sock.kind, sock.model, f.kind, f.size)), `${sock.kind}|${sock.model}|${f.kind}|${f.size}`);
+        const need = fastenerInfo(sock.kind).table[sock.model].D, d = +at.dia.toFixed(2), tube = fastenerName(f.kind, f.size, f.length);
+        this.fastenStatus(need && need > at.dia + 0.05 ? t("The socket {model} needs a Ø{a} mm hole, this one is Ø{b} mm.", { model: sock.model, a: need, b: d }) : t("{tube} with the socket {model} on a Ø{d} hole: click to place them.", { tube, model: sock.model, d }));
+        return true;
+      }
+    }
     const spot = hit ? this.holeSpot(hit.idx, hit.face, hit.point) : null;
     if (!f || !spot || "err" in spot) { this.hideGhost(); this.fastenStatus(); return false; }
     const L = lengthFor(f.kind, spot.size, f.length);
@@ -1661,12 +1738,17 @@ export class AsmController {
       if (fam === "square") return t("Four Ø{s} mm holes, {p} mm apart across the corners. Its contacts stand out {h} mm behind.", { ...screws, h: x.LugL });
       if (fam === "shell") return t("Panel hole Ø{d} mm for the contacts, four Ø{s} mm holes, {p} mm apart across.", screws);
       if (fam === "round") return t("Two Ø{s} mm holes {p} mm apart. It stands on the panel.", screws);
+      if (fam === "disc") return t("Panel hole Ø{d} mm, two Ø{s} mm holes {p} mm apart.", screws);
+      if (fam === "insert") return t("Panel hole Ø{d} mm. Click it from the outside: it goes in from below, a clamp ring holds it.", screws);
+      if (fam === "block") return x.HoleDia ? t("Solders into a circuit board, two Ø{s} mm holes {x} x {y} mm apart.", { ...screws, x: x.HoleX, y: x.HoleY }) : t("Solders into a circuit board.");
+      if (fam === "oval") return `${t("Opening {w} x {l} mm, two Ø{s} mm holes {p} mm apart.", { ...screws, w: x.FaceW, l: x.FaceDia })} ${t("Click the hole from the outside: it goes in from below.")}`;
       if (fam === "gu50") return t("Panel hole Ø{d} mm. Goes in from below, screws in the three slots of its edge.", screws);
       return x.HoleL > x.HoleDia ? t("Panel hole Ø{d} mm, two {s} x {l} mm slots {p} mm apart.", { ...screws, l: x.HoleL }) + (fam === "below" ? ` ${t("Click the hole from the outside: it goes in from below.")}` : "")
-        : t("Panel hole Ø{d} mm, two Ø{s} mm holes {p} mm apart.", screws) + (fam === "below" ? ` ${t("Click the hole from the outside: it goes in from below.")}` : "");
+        : t("Panel hole Ø{d} mm, two Ø{s} mm holes {p} mm apart.", screws) + (fam === "below" || fam === "saddle" ? ` ${t("Click the hole from the outside: it goes in from below.")}` : "");
     }
     if (isTransformerKind(kind)) return t(...transformerNeeds(r as PRow));
     if (isChassisKind(kind)) return chassisNeeds(kind, r as PRow, size).map(([key, p]) => t(key, p)).join(" ");
+    if (isIndicatorKind(kind)) return indicatorNeeds(kind, r as PRow).map(([key, p]) => t(key, p)).join(" ");
     if (isConnectorKind(kind)) return connectorNeeds(kind, r as PRow).map(([key, p]) => t(key, p)).join(" ");
     switch (kind) {
       case "insert": return t("Print the hole Ø{d} mm and {h} mm deep, with at least {w} mm of wall around it.", { d: r.D!, h: +(r.B! + 1).toFixed(1), w: r.wall! });
@@ -1680,7 +1762,7 @@ export class AsmController {
       case "xlr": return t("Panel hole Ø{d} mm, two Ø{s} mm holes {x} x {y} mm apart.", { d: r.D!, s: r.x!.HoleDia, x: r.x!.HoleX, y: r.x!.HoleY });
       case "fuse": case "phono": return t("Panel hole Ø{d} mm.", { d: r.D! });
       case "jack63": case "pot": case "toggle": case "toggle2": return t("Panel hole Ø{d} mm. Click the hole from the outside: the body goes behind the panel.", { d: r.D! });
-      default: return fastenerInfo(kind).group === "Tubes" ? kind === "tubew8" || kind === "tubew5" || kind === "tubenu" ? t("Soldered in by its leads: no socket.") : t("Largest size of the tube. Click the hole in the middle of its socket.") : "";
+      default: return fastenerInfo(kind).group === "Tubes" ? kind === "tubew8" || kind === "tubew5" || kind === "tubenu" ? t("Soldered in by its leads: no socket.") : t("Largest size of the tube.") : "";
     }
   }
 
@@ -1688,8 +1770,12 @@ export class AsmController {
   private fastenStatus(text?: string) {
     const f = this.fastening, el = document.querySelector<HTMLElement>("#asm-pm [data-fstatus]");
     if (!f || !el) return;
+    const sock = this.withSocket(), need = sock && fastenerInfo(sock.kind).table[sock.model].D;
     el.textContent = text ?? (f.placed ? t("{n} part placed. Click more holes, or ✓ to finish.|{n} parts placed. Click more holes, or ✓ to finish.", { n: f.placed })
-      : fastenerInfo(f.kind).fit || fastenerInfo(f.kind).group === "Tubes" || ["foot", "footw", "handle", "bracket", ...ON_SCREW_HOLE, ...CHASSIS_ON_HOLE].includes(f.kind) || isTransformerKind(f.kind) ? t("Click the cylindrical face of a hole near the end the part goes in, or drag a card onto it.") : t("Insert it without a hole, then mate it."));
+      : sock ? need ? t("Click a Ø{d} mm hole: the socket {model} goes in with the tube.", { d: need, model: sock.model }) : t("Insert it without a hole: the socket {model} goes in with it.", { model: sock.model })
+      : fastenerInfo(f.kind).fit || ["Tubes", "Indicators"].includes(fastenerInfo(f.kind).group) || ["foot", "footw", "handle", "bracket", ...ON_SCREW_HOLE, ...CHASSIS_ON_HOLE].includes(f.kind) || isTransformerKind(f.kind) ? t("Click the cylindrical face of a hole near the end the part goes in, or drag a card onto it.") : t("Insert it without a hole, then mate it."));
+    // The panel's foot is often scrolled out of sight: the status bar says the same.
+    this.host.picking?.(true);
   }
 
   private showGhost(tf: Tf, sh: ToolShape, key: string) {
@@ -1773,6 +1859,31 @@ export class AsmController {
    * side view; drag one onto a hole), then the picked standard's side view with dimensions, size chips,
    * length, designation and mass.
    */
+  /** The panel's group on the tube's socket: which one takes its pins, the hole that needs, and whether it goes in with the tube. */
+  private socketGroup(): string {
+    const f = this.fastening!, plug = plugOf(f.kind, f.size);
+    if (!plug || f.kind === "minitron") return "";
+    const head = `<fieldset class="pm-group tb-sock"><legend>${esc(t("Socket"))}</legend>`, s = this.tubeSocket();
+    if (!s) return `${head}<p class="pm-help" data-v="sockno">${esc(t("The Toolbox has no socket for this base."))}</p></fieldset>`;
+    const row = fastenerInfo(s.kind).table[s.model];
+    const groups = socketsFor(f.kind, f.size).map(k => `<optgroup label="${esc(t(fastenerInfo(k).label))}">${fastenerSizes(k).map(m => `<option value="${esc(m)}"${m === s.model ? " selected" : ""} translate="no">${esc(m)}</option>`).join("")}</optgroup>`).join("");
+    return `${head}<label class="pm-field"><span>${esc(t("Fits its {n} pins", { n: plug.pins.length }))}</span><select data-a="model">${groups}</select></label>`
+      + `<p class="pm-help" data-v="sockuse">${esc(this.fastenerUse(s.kind, row, s.model))}</p>`
+      + (row.est ? `<p class="pm-help" data-v="sockest">${esc(t("No drawing of this model found, sizes of a like one: measure yours."))}</p>` : row.half ? `<p class="pm-help" data-v="sockest">${esc(t("Cut-out and screws from the maker, the rest of the body is drawn."))}</p>` : "")
+      + `<label class="pm-field pm-check"><input type="checkbox" data-a="socket"${f.socket ? " checked" : ""} /> ${esc(t("Insert it with the tube"))}</label>`
+      + `<button class="btn small" data-a="opensocket">${esc(t("Show this socket"))}</button></fieldset>`;
+  }
+
+  /** Insert without a hole: the tube on its socket when the panel says so. */
+  private insertAlone() {
+    const s = this.withSocket(), f = this.fastening!;
+    if (!s) { this.insertFastener(); return; }
+    this.asSocket(s, () => this.insertFastener());
+    const mark = this.undoStack.length, on = this.selected!;
+    this.insertOn(on, compose(this.comp(on)!.tf, tubeInSocket(s.kind, s.model, f.kind, f.size)));
+    this.undoStack.length = Math.min(this.undoStack.length, mark);
+  }
+
   private renderFastenerPanel() {
     const pm = $("#asm-pm"), f = this.fastening!;
     const cardsAt = pm.querySelector(".tb-cards")?.scrollTop ?? 0;
@@ -1804,12 +1915,20 @@ export class AsmController {
       + (use ? `<p class="pm-help" data-v="${brass ? "inserthole" : "tbuse"}">${esc(use)}</p>` : "")
       + (row.also ? `<p class="pm-help muted" data-v="tbalso">${esc(t("Also:"))} <span translate="no">${esc(row.also)}</span></p>` : "")
       + (row.half ? `<p class="pm-help" data-v="tbhalf">${esc(t("Cut-out and screws from the maker, the rest of the body is drawn."))}</p>` : "")
-      + (row.est ? `<p class="pm-help" data-v="tbest">${esc(info.group === "Tubes" ? t("Usual size for this base, not from this tube's drawing: measure yours.") : t("No drawing of this model found, sizes of a like one: measure yours."))}</p>` : row.src ? `<p class="pm-help muted" data-v="tbsrc">${esc(t("Sizes from:"))} <span translate="no">${esc(row.src.replace("K&L", "Katsnelson & Larionov 1974,"))}</span></p>` : "") + `</fieldset>`
+      + (row.loose ? `<p class="pm-help" data-v="tbloose">${esc(t("The drawing does not place the pins or leads: measure yours."))}</p>` : "")
+      + (row.est ? `<p class="pm-help" data-v="tbest">${esc(info.group === "Tubes" ? t("Usual size for this base, not from this tube's drawing: measure yours.") : t("No drawing of this model found, sizes of a like one: measure yours."))}</p>` : row.src ? `<p class="pm-help muted" data-v="tbsrc">${esc(t("Sizes from:"))} <span translate="no">${esc(row.src.replace("K&L", "Katsnelson & Larionov 1974,").replace("Handbook 1985", info.group === "Indicators" ? t("Soviet handbook of indicator tubes, 1985") : "Handbook 1985"))}</span></p>` : "") + `</fieldset>` + this.socketGroup()
       + `<p class="pm-help" role="status" data-fstatus></p>`
       + `<button class="btn small" data-a="insert">${esc(t("Insert without a hole"))}</button>`;
     this.fastenStatus();
     pm.querySelector("[data-a=ok]")!.addEventListener("click", () => this.closeTools());
-    pm.querySelector("[data-a=insert]")!.addEventListener("click", () => this.insertFastener());
+    pm.querySelector("[data-a=insert]")!.addEventListener("click", () => this.insertAlone());
+    pm.querySelector<HTMLSelectElement>("[data-a=model]")?.addEventListener("change", e => { f.model = (e.target as HTMLSelectElement).value; this.renderPanel(); });
+    pm.querySelector<HTMLInputElement>("[data-a=socket]")?.addEventListener("change", e => {
+      f.socket = (e.target as HTMLInputElement).checked;
+      try { localStorage.setItem("mc:toolboxSocket", f.socket ? "on" : "off"); } catch { /* private window: kept until the panel closes */ }
+      this.renderPanel();
+    });
+    pm.querySelector("[data-a=opensocket]")?.addEventListener("click", () => { const s = this.tubeSocket(); if (s) { f.q = ""; this.setFastener({ kind: s.kind, size: s.model }); } });
     pm.querySelector<HTMLInputElement>("[data-a=auto]")?.addEventListener("change", e => {
       f.auto = (e.target as HTMLInputElement).checked;
       setPrefs({ toolboxAuto: f.auto });
@@ -1874,7 +1993,7 @@ export class AsmController {
       const label = t(x.label.replace(/ transformer(?=,|$)/, "")).replace(/\s*\([^)]*\)\s*$/, "");
       return `<button class="tb-card${x.kind === f.kind ? " on" : ""}" data-kind="${x.kind}" draggable="true" aria-pressed="${x.kind === f.kind}" title="${esc(t(x.label))}">`
         + `${shapeSvg(fastenerShape(x.kind, size, defaultLength(x.kind, size)), { w: 44, h: 34, cls: "tb-pic" })}`
-        + (x.label.startsWith(x.name) || x.group === "Tubes" || x.group === "Tube sockets" || x.group === "Connectors" || x.group === "Transformers" || isChassisKind(x.kind) ? "" : `<span class="tb-cn" translate="no">${esc(x.name.replace(/^(ISO|DIN) /, ""))}</span>`) + `<span class="tb-cl">${esc(label)}</span></button>`;
+        + (x.label.startsWith(x.name) || x.group === "Tubes" || x.group === "Indicators" || x.group === "Tube sockets" || x.group === "Connectors" || x.group === "Transformers" || isChassisKind(x.kind) ? "" : `<span class="tb-cn" translate="no">${esc(x.name.replace(/^(ISO|DIN) /, ""))}</span>`) + `<span class="tb-cl">${esc(label)}</span></button>`;
     }).join("");
   }
 
@@ -1999,6 +2118,15 @@ export class AsmController {
       const c = this.comp(q.comp), geo = c && this.geo.get(c.part);
       if (!c) continue;
       if (!geo) { left.push(q); continue; }
+      if ("on" in q) {
+        // A tube stands in its socket: locked where it was put, by its seat and the socket's own.
+        const base = this.comp(q.on), flat = (m: Map<string, Geo>) => [...m].find(([, g]) => g.k === "plane" && Math.abs(g.n[2]) > 0.999 && Math.abs(g.p[2]) < 1e-6)?.[0];
+        const bg = base && this.geo.get(base.part);
+        if (base && !bg) { left.push(q); continue; }
+        const a = bg && flat(bg), b = flat(geo);
+        if (base && a && b) mates.push({ id: uid("m_"), name: named("lock"), type: "lock", a: { comp: base.id, face: a }, b: { comp: c.id, face: b }, rel: compose(invert(base.tf), c.tf) });
+        continue;
+      }
       if ("hole" in q) {
         // The part's axis (its smallest cylinder on Z) and its seat: the flat face on z = 0 facing -Z, or,
         // for parts that go in flush, the top face on z = 0 facing +Z (aligned with the hole's face).
@@ -6426,6 +6554,8 @@ export class AsmController {
   private wasPicking = false;
   /** What the status bar says while a panel picks in the view (FR-UI: the prompt sits where the user looks for it). */
   pickHint(): string {
+    const step = this.fastening && document.querySelector("#asm-pm [data-fstatus]")?.textContent;
+    if (step) return t("Toolbox") + ": " + step;
     const m = this.mating;
     if (m) {
       if (!m.a) return t("Mate") + ": " + t("click a face, edge or vertex on the first component");
