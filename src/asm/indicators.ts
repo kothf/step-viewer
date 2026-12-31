@@ -4,7 +4,8 @@
 // The figure is a shallow coloured mark on the glass that shows where the tube lights up: its height and place are the
 // drawing's, its width where the drawing gives none, the glass's shoulders and the bases' heights are drawn. Pure.
 // Sources: "Handbook 1985" = the Soviet handbooks of gas-discharge and vacuum fluorescent indicators (outline drawings and the
-// bases РШ5-1 … РШ31а); "K&L" as in tubes.ts; the makers' data sheets and catalogues by name.
+// bases РШ5-1 … РШ31а); "footprints" = circuit board libraries of clock builders, where two or more agree on a tube's leads;
+// "K&L" as in tubes.ts; the makers' data sheets and catalogues by name.
 import { add, down, k as K, mul, n, sub, type E, type PRow, type Step, type Tone } from "./panelSteps";
 
 export type IndicatorKind = "nixs" | "nixt" | "nixr" | "nixbt" | "nixbs" | "nixbar" | "nixbox" | "numit" | "minitron" | "vfd" | "vfdm" | "vfdr" | "dekb" | "dekg" | "e1t" | "eyeb" | "eye9" | "eyes" | "neon";
@@ -29,7 +30,7 @@ export const BASES: Record<string, Pins> = {
   b13b: { at: ring(13, 16.65, -90, 360 / 14), d: 1 }, b17: { at: ring(17, 34.93, -90, 20), d: 1.02 }, b17a: { at: ring(17, 18.2, -90, 20), d: 1.02 },
   // Rodan CD11: 14 pins on Ø20 in 16 places, seven either side of the key's cross line.
   cd14: { at: [...ring(7, 20, -157.5, 22.5), ...ring(7, 20, 22.5, 22.5)], d: 1.02 },
-  noval: { at: ring(9, 11.89, -54, 36), d: 1.02 }, b10: { at: ring(10, 12, -72, 36), d: 1 },
+  noval: { at: ring(9, 11.89, -54, 36), d: 1.02 }, iv12: { at: ring(10, 11.9, -63, 34), d: 1 },
   // Small 6-pin base: the two heater pins are thicker (.156 in) than the others (.125 in).
   ux6: { at: ring(6, 19.05, -60, 60), d: 3.18 },
   // Turned the way their data sheets show the front: DR2000 with pin 3 there, EM80 with pin 1, EM84 with pin 7, ZM1030 and ZM1040 with pin 8.
@@ -45,8 +46,12 @@ export const BASES: Record<string, Pins> = {
   b5855: { at: [...[-1.143, 1.143].flatMap(x => [0, 1, 2, 3, 4, 5].filter(i => x > 0 || i !== 2).map((i): Pt => [x, +(5.715 - 2.286 * i).toFixed(3)])), [-3.607, -1.6], [3.607, -1.6]], d: 0.39 },
   // B-5440: 14 pins 21.5° apart on Ø.450 in; Raytheon CK8754: ten on Ø.500 in round four on Ø.212 in.
   b5440: { at: ring(14, 11.43, -90 + 40.25, 21.5), d: 0.76 }, ck8754: { at: [...ring(10, 12.7, -72, 36), ...ring(4, 5.38, 45, 90)], d: 1.02 },
-  // ИН-17: twelve places, one lead cut off.
-  in17: { at: mirror([[3.5, 1.85], [3.5, 4.05], [1.35, 5.7]]).slice(1), d: 0.45 },
+  // ИН-17: twelve places 2.5 mm apart, one lead cut off.
+  in17: { at: mirror([[2.75, 1.25], [2.75, 3.75], [1.25, 5.5]]).slice(1), d: 0.45 },
+  // ИН-9 (cathode in the middle) and ИН-13: leads in line along the pinched foot; МТХ-90: across its pinched end.
+  in9: { at: [[0, 0], [2.4, 0]], d: 0.5 }, in13: { at: [[-2.4, 0], [0, 0], [2.4, 0]], d: 0.5 }, mtx90: { at: [[-3, 0], [0, 0], [3, 0]], d: 0.5 },
+  // 1Е4А-В: eight places on Ø4.75 with the gap in front; leads 1, 3 and 4 are cut off at the glass.
+  e4a: { at: [0, 135, 180, 225].map(a => ring(1, 4.75, a, 0)[0]), d: 0.4 },
   iv21: { at: ring(19, 8.8, -90 + 9.6, 340.8 / 18), d: 0.4 },
   in20: { at: [[-2.5, 6], [2.5, 6], [-2.5, 0], [2.5, 1.5], [-2.5, -3], [2.5, -3], [0, -6]], d: 0.5 }, in26: { at: [[-5.4, 0], [-2.5, 0], [0.8, 0], [0.8, 2.2], [3.4, 0]], d: 0.5 },
   dip16: { at: [-3.81, 3.81].flatMap(x => Array.from({ length: 8 }, (_, i): Pt => [x, +(8.89 - 2.54 * i).toFixed(2)])), d: 0.5 },
@@ -93,14 +98,14 @@ export const INDICATOR_TABLES: Record<IndicatorKind, Record<string, PRow>> = {
   // Tubes read from the side: glass up to its shoulder, tip; the figure's width, height and lower edge.
   nixs: rows([...SIDE, "StubDia", "StubL"], "front", `
     IN-8 | ИН-8 | Handbook 1985 | 19 | 45 | 55 | 7 | 10 | 18 | 14 | 0 | 0 | rsh27
-    IN-8-2 | ИН-8-2 | Handbook 1985~ | 19 | 45 | 55 | 35 | 10 | 18 | 14 | 0 | 0 | 1,2,3,5,6,7,8,9,10,11,12,13/14@11.8*0.5
-    IN-14 | ИН-14 | Handbook 1985~ | 19 | 45 | 54.5 | 35 | 10 | 18 | 14.5 | 0 | 0 | 13/14@11.8*0.5
-    IN-16 | ИН-16 | Handbook 1985~ | 13 | 37 | 45 | 35 | 7.5 | 13 | 11 | 0 | 0 | 13/14@7.7*0.5
+    IN-8-2 | ИН-8-2 | Handbook 1985, footprints | 19 | 45 | 55 | 35 | 10 | 18 | 14 | 0 | 0 | 12/13@9.5*0.5
+    IN-14 | ИН-14 | Handbook 1985, footprints | 19 | 45 | 54.5 | 35 | 10 | 18 | 14.5 | 0 | 0 | 13/13@11.5*0.5
+    IN-16 | ИН-16 | Handbook 1985, footprints | 13 | 37 | 45 | 35 | 7.5 | 13 | 11 | 0 | 0 | 13/13@7.5*0.5
     IN-18 | ИН-18 | Handbook 1985 | 32 | 75 | 75 | 7 | 20 | 40 | 13 | 7.5 | 11 | rsh31
-    IN-19A | ИН-19А | Handbook 1985~ | 19 | 45 | 55 | 35 | 10 | 18 | 14.5 | 0 | 0 | 1,3,5,6,7,8,9,10,12/14@11.8*0.5
-    IN-19B | ИН-19Б | Handbook 1985~ | 19 | 45 | 55 | 35 | 10 | 18 | 14.5 | 0 | 0 | 1,3,5,6,7,8,9,10,12/14@11.8*0.5
-    IN-19V | ИН-19В | Handbook 1985~ | 19 | 45 | 55 | 35 | 10 | 18 | 14.5 | 0 | 0 | 1,3,5,6,7,8,9,10,12/14@11.8*0.5
-    IN-23 | ИН-23 | Handbook 1985~ | 19 | 44.5 | 54.5 | 35 | 12 | 18 | 17 | 0 | 0 | 14/14@11.8*0.5
+    IN-19A | ИН-19А | Handbook 1985~ | 19 | 45 | 55 | 35 | 10 | 18 | 14.5 | 0 | 0 | 1,3,4,5,7,9,10,11,13/14@11.5*0.5
+    IN-19B | ИН-19Б | Handbook 1985~ | 19 | 45 | 55 | 35 | 10 | 18 | 14.5 | 0 | 0 | 1,3,4,5,7,9,10,11,13/14@11.5*0.5
+    IN-19V | ИН-19В | Handbook 1985~ | 19 | 45 | 55 | 35 | 10 | 18 | 14.5 | 0 | 0 | 1,3,4,5,7,9,10,11,13/14@11.5*0.5
+    IN-23 | ИН-23 | Handbook 1985~ | 19 | 44.5 | 54.5 | 35 | 12 | 18 | 17 | 0 | 0 | 14/14@11.5*0.5
     ZM1000 | | Philips ZM1000 | 19 | 35.5 | 42.5 | 7 | 8.5 | 14 | 12.8 | 0 | 0 | zm10
     ZM1010 | | Philips ZM1010 | 19 | 32 | 38.1 | 7 | 8.5 | 14 | 12.8 | 0 | 0 | zm10
     ZM1030 | ZM1032 | Philips ZM1030 | 22.2 | 42 | 49.2 | 6.4 | 8 | 15.5 | 13.5 | 0 | 0 | nov8
@@ -161,7 +166,7 @@ export const INDICATOR_TABLES: Record<IndicatorKind, Record<string, PRow>> = {
     IN-12B | ИН-12Б | Handbook 1985 | 31 | 21 | 28 | 7 | 10.5 | 18 | 4.5 | 6.5 | rsh31a
     IN-15A | ИН-15А | Handbook 1985 | 31 | 21 | 28 | 7 | 10.5 | 18 | 4.5 | 6.5 | rsh31a
     IN-15B | ИН-15Б | Handbook 1985 | 31 | 21 | 28 | 7 | 10.5 | 18 | 4.5 | 6.5 | rsh31a
-    IN-17 | ИН-17 | Handbook 1985~ | 20 | 14 | 22 | 35 | 5.5 | 9 | 4 | 5 | in17
+    IN-17 | ИН-17 | Handbook 1985, footprints | 20 | 14 | 22 | 35 | 5.5 | 9 | 4 | 5 | in17
     ZM1162 | | Philips ZM1162~ | 25.9 | 20 | 22.9 | 6.1 | 9.5 | 15.5 | 0 | 0 | zm1162
     CD25 | | Rodan catalogue~ | 30 | 22 | 31 | 7 | 11.5 | 19 | 0 | 0 | zm1162
     CD43 | | Rodan catalogue~ | 27.5 | 20.5 | 24.5 | 7.5 | 10 | 16 | 0 | 0 | zm1162`),
@@ -176,9 +181,9 @@ export const INDICATOR_TABLES: Record<IndicatorKind, Record<string, PRow>> = {
     CD94 | GR-211 | Rodan catalogue | 30 | 32 | 15 | 66 | 11 | 10 | 13 | 20 | 35 | 24 | cd14
     CD95 | GR-311 | Rodan catalogue | 51 | 55 | 28 | 130 | 12 | 14 | 15 | 32 | 70 | 41 | duodecal`),
   // A glowing column along the tube: its length and lower end.
-  nixbar: rows(["Dia", "FootDia", "FootH", "BodyH", "SeatedH", "PinL", "ShowW", "ShowH", "ShowZ"], "front", `
-    IN-9 | ИН-9 | Handbook 1985~ | 10 | 10 | 7 | 126 | 133 | 7 | 1.5 | 100 | 14 | 2/2@5*1
-    IN-13 | ИН-13 | Handbook 1985~ | 9.5 | 11 | 7 | 155 | 160 | 65 | 1.5 | 100 | 28 | 3/3@5*0.5`),
+  nixbar: rows(["Dia", "FootDia", "FootT", "FootH", "BodyH", "SeatedH", "PinL", "ShowW", "ShowH", "ShowZ"], "front", `
+    IN-9 | ИН-9 | TEC, IN-9 drawing | 9 | 11 | 3.5 | 7 | 128 | 135 | 55 | 1.5 | 100 | 14 | in9
+    IN-13 | ИН-13 | Handbook 1985 | 9.5 | 11 | 3.5 | 7 | 155 | 160 | 65 | 1.5 | 100 | 28 | in13`),
   nixbox: { ...rows(["BodyW", "BodyT", "BodyH", "SeatedH", "PinL", "TopPins", "SideTip", "TipZ", "ShowW", "ShowH", "ShowZ"], "none", `
     IN-20 | ИН-20 | Handbook 1985~ | 16 | 25 | 188 | 200 | 35 | 0 | 0 | 0 | 2 | 140 | 24 | in20
     IN-26 | ИН-26 | Handbook 1985~ | 16 | 11 | 145 | 145 | 32 | 32 | 9 | 72.5 | 2 | 100 | 22.5 | in26`) },
@@ -199,7 +204,7 @@ export const INDICATOR_TABLES: Record<IndicatorKind, Record<string, PRow>> = {
     IV-4 | ИВ-4 | Handbook 1985 | 19 | 42 | 50 | 35 | 12 | 18 | 13 | 21/22@11.8*0.5
     IV-6 | ИВ-6 | Handbook 1985 | 13 | 34.5 | 42.5 | 35 | 6.9 | 11.2 | 12 | 12/12@7.7*0.5
     IV-11 | ИВ-11 | Handbook 1985 | 22.5 | 50 | 60 | 35 | 14.6 | 21 | 14.2 | 11/12@12*0.5
-    IV-12 | ИВ-12 | Handbook 1985~ | 22.5 | 50 | 60 | 7 | 14.6 | 21 | 14.2 | b10
+    IV-12 | ИВ-12 | Handbook 1985 | 22.5 | 50 | 60 | 7 | 14.6 | 21 | 17.2 | iv12
     IV-17 | ИВ-17 | Handbook 1985 | 19 | 42 | 50 | 35 | 12 | 18 | 13 | 21/22@11.8*0.5
     LD8035 | D-8035-E | NEC LD8035 | 8 | 23.5 | 32 | 28 | 2.7 | 5 | 9.7 | 12/12@4*0.35`),
   vfdm: rows(SIDE, "front", `
@@ -257,10 +262,10 @@ export const INDICATOR_TABLES: Record<IndicatorKind, Record<string, PRow>> = {
     DM71 | | Philips DM71 | 10.15 | 36.8 | 44.5 | 5 | 1.5 | 17 | 8.5 | 8/9@6*0.45
     DM160 | | Philips DM160~ | 5.5 | 23 | 28 | 38 | 2.5 | 10 | 6.5 | 4/4@2.8*0.4
     6977 | | Tung-Sol 6977~ | .22" | 23.5 | 1.1" | 1.5" | 2.5 | .4" | .25" | 4/4@2.8*0.41
-    1E4A | 1Е4А, 1Е4А-В, 1E4A-V | K&L fig. 7Б~ | 7.2 | 26 | 30 | 30 | 3 | 12 | 7 | 8/8@4.6*0.4`),
+    1E4A | 1Е4А, 1Е4А-В, 1E4A-V | 1E4A-V passport | 7.2 | 33.5 | 36 | 95 | 3 | 12 | 7 | e4a`),
   neon: rows(SIDE, "front", `
     IN-3 | ИН-3 | IN-3 passport 1972~ | 6.8 | 24 | 27 | 35 | 2 | 6 | 9 | 2/2@3*0.5
-    MTX-90 | МТХ-90, MTH-90 | lampes-et-tubes.info~ | 11 | 29 | 33 | 35 | 4 | 8 | 12 | 3/3@5*0.5
+    MTX-90 | МТХ-90, MTH-90 | TEC, MTX-90 drawing | 12 | 37 | 37 | 5 | 4 | 8 | 12 | mtx90
     NE-2 | A1A | CML catalogue~ | .244" | 23 | 1" | 1" | 2 | 6 | 6 | 2/2@2.5*0.5
     NE-2E | A9A, NE-2V, A2B | CML catalogue~ | .244" | 17 | .75" | 1" | 2 | 6 | 5 | 2/2@2.5*0.5
     NE-2H | C2A, NE-2U, A3C | CML catalogue~ | .244" | 17 | .75" | 1" | 2 | 6 | 5 | 2/2@2.5*0.5
@@ -294,7 +299,7 @@ export function indicatorNeeds(kind: IndicatorKind, r: PRow): [string, Record<st
   if (TOP.includes(kind)) out.push(FIGURE.includes(kind) ? ["Read from the end: figure {h} mm high.", { h: mm(x.ShowH) }] : ["Read from the end.", {}]);
   else if (FIGURE.includes(kind)) out.push(["Read from the side: figure {h} mm high, its middle {z} mm above the base.", { h: mm(x.ShowH), z: mm(x.ShowZ + x.ShowH / 2) }]);
   else out.push(["Read from the side: lit area {h} mm long, from {z} mm above the base.", { h: mm(x.ShowH), z: mm(x.ShowZ) }]);
-  if (x.PinL >= 14 && !x.BaseDia) out.push(["Leads: {n}, soldered in, no socket.", { n: pins.at.length + (x.TopPins ? pins.at.length : 0) }]);
+  if ((x.PinL >= 14 || kind === "neon") && !x.BaseDia) out.push(["Leads: {n}, soldered in, no socket.", { n: pins.at.length + (x.TopPins ? pins.at.length : 0) }]);
   return out;
 }
 
@@ -341,7 +346,8 @@ export function indicatorSteps(kind: IndicatorKind, x: Record<string, number>): 
     }
     case "nixbt": return [base(), domed(sub(k("BaseH"), n(1))), key(), ...pins(), topFive()];
     case "nixbs": case "e1t": return [base(), domed(sub(k("BaseH"), n(1))), key(), ...pins(), kind === "e1t" ? frontBar() : frontFive()];
-    case "nixbar": return [...drawnOff(), cyl("Foot", Z, k("FootH"), k("FootDia"), "glass"), ...pins(), frontBar()];
+    // The foot is pinched flat round the leads.
+    case "nixbar": return [...drawnOff(half(k("FootH"))), { name: "Foot", z: Z, l: k("FootH"), oval: [k("FootDia"), k("FootT"), mul(k("FootT"), 0.4)], tone: "glass" }, ...pins(), frontBar()];
     case "nixbox": return [{ name: "Glass", z: Z, l: k("BodyH"), r: [k("BodyW"), k("BodyT")], bevel: mul(k("BodyW"), 0.12), tone: "glass" }, { name: "Tips", z: sub(k("BodyH"), n(5)), l: add(sub(top, k("BodyH")), n(5)), pins: { at: [[0, -6], [0, 6]], d: 5 }, tone: "glass", ...(x.SeatedH > x.BodyH ? {} : { off: true }) }, ...sideTip(6), ...pins(),
       { name: "Upper leads", z: k("BodyH"), l: k("TopPins"), pins: BASES.in26, tone: "metal", ...has("TopPins") }, { name: "Display", neg: true, front: true, z: sub(half(k("BodyT")), n(0.3)), l: n(1), r: [k("ShowW"), k("ShowH")], at: [Z, add(k("ShowZ"), half(k("ShowH")))], tone: glow }];
     case "minitron": return [{ name: "Case", z: Z, l: k("BodyT"), r: [k("BodyW"), k("BodyL")], tone: "dark" }, ...pins(), { name: "Display", neg: true, z: sub(k("BodyT"), n(0.3)), l: n(1.3), poly: five(mul(k("ShowH"), -0.5)), tone: glow }];

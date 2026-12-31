@@ -7,12 +7,12 @@ import { add, k as K, mul, n, neg, sub, type E, type PRow, type Step } from "./p
 
 export type SocketKind = "sock9" | "sk9u" | "sk9c" | "sk9e" | "sk9p" | "sk7" | "sk7u" | "sk7c" | "sk7e" | "sk7p" | "skm" | "skmf" | "skmu" | "sock8" | "sk8u" | "sk8c" | "sk8n" | "sk8r"
   | "sk4" | "sk4u" | "sk4c" | "sk4n" | "sk4r" | "sk4g" | "sk6" | "sk6u" | "sk6n" | "skj" | "skjg" | "skgu50" | "sk33" | "skgm70"
-  | "sk13" | "sk12" | "sk14" | "sk11" | "sk11m" | "sk30" | "sk10" | "sk17" | "sk17a" | "sk27" | "sk31" | "sk31a" | "sk136" | "sk185" | "sk207";
+  | "sk13" | "sk12" | "sk14" | "sk11" | "sk11m" | "sk30" | "sk10" | "sk17" | "sk17a" | "sk27" | "sk31" | "sk31a" | "sk136" | "sk185" | "sk207" | "sk10p";
 type Base = "noval" | "b7g" | "magnoval" | "octal" | "ux4" | "ux6" | "jumbo" | "gu50" | "b7a" | "gm70"
-  | "b13b" | "duodecal" | "cd14" | "b11" | "rsh19" | "rsh30" | "ck8754" | "b17" | "b17a" | "rsh27c" | "rsh31" | "rsh31a" | "zm1162" | "b5440" | "b5750";
+  | "b13b" | "duodecal" | "cd14" | "b11" | "rsh19" | "rsh30" | "ck8754" | "b17" | "b17a" | "rsh27c" | "rsh31" | "rsh31a" | "zm1162" | "b5440" | "b5750" | "iv12";
 /** How it is held: a flange with two holes on top, the same from below, a clamp ring with ears, a shield, a spring over the tube, a ceramic plate, a retaining ring, a round flange, a square plate;
- * for indicator tubes: a saddle against the panel from below, a disc on it, a body held by a clamp ring, an oval body with ears, a block on a board. */
-type Family = "saddle" | "disc" | "insert" | "oval" | "block" | "flange" | "below" | "clip" | "shield" | "spring" | "plate" | "ring" | "round" | "shell" | "gu50" | "square";
+ * for indicator tubes: a saddle against the panel from below, a disc on it, a body held by a clamp ring, an oval body with ears, a block on a board, a round one on a board. */
+type Family = "board" | "saddle" | "disc" | "insert" | "oval" | "block" | "flange" | "below" | "clip" | "shield" | "spring" | "plate" | "ring" | "round" | "shell" | "gu50" | "square";
 
 const ring = (count: number, dia: number, a0 = 0, all = count): [number, number][] =>
   Array.from({ length: count }, (_, i) => { const a = ((a0 + (360 / all) * i) * Math.PI) / 180; return [+((dia / 2) * Math.cos(a)).toFixed(4), +((dia / 2) * Math.sin(a)).toFixed(4)]; });
@@ -21,7 +21,7 @@ const of = (name: string, lug: number, mid: number) => ({ at: PINS[name].at, d: 
 /** Contact places seen from the tube, their Ø, the lugs' Ø, the middle hole's Ø (0 = none) and the pins' Ø. */
 const BASES: Record<Base, { at: [number, number][]; d: number; lug: number; mid: number; pin: number }> = {
   b13b: of("b13b", 1.8, 9.5), duodecal: of("duodecal", 2.6, 18), cd14: of("cd14", 1.8, 10.8), b11: of("b11", 0.8, 4.75), rsh19: of("rsh19", 2.6, 8.7), rsh30: of("rsh30", 2.6, 14.6), ck8754: of("ck8754", 1.4, 0), b17: of("b17", 1.8, 15.9), b17a: of("b17a", 1.6, 11),
-  rsh27c: of("rsh27c", 1.6, 0), rsh31: of("rsh31", 1.8, 8.3), rsh31a: of("rsh31a", 1.2, 5), zm1162: of("zm1162", 1.6, 6), b5440: of("b5440", 0.8, 3), b5750: of("b5750", 0.6, 0),
+  rsh27c: of("rsh27c", 1.6, 0), iv12: of("iv12", 1, 3), rsh31: of("rsh31", 1.8, 8.3), rsh31a: of("rsh31a", 1.2, 5), zm1162: of("zm1162", 1.6, 6), b5440: of("b5440", 0.8, 3), b5750: of("b5750", 0.6, 0),
   noval: { at: ring(9, 11.89, -54, 10), d: 1.4, lug: 1.6, mid: 3, pin: 1.02 }, b7g: { at: ring(7, 9.53, -45, 8), d: 1.4, lug: 1.6, mid: 2.5, pin: 1.02 },
   magnoval: { at: ring(9, 17.45, -54, 10), d: 1.7, lug: 2.2, mid: 9, pin: 1.27 }, octal: { at: ring(8, 17.45, 22.5), d: 2.8, lug: 2.6, mid: 8.5, pin: 2.36 },
   ux4: { at: ring(4, 16.3, 45), d: 4.2, lug: 2.6, mid: 6, pin: 3.96 }, ux6: { at: ring(6, 19, 0), d: 3.4, lug: 2.6, mid: 8, pin: 3.18 }, jumbo: { at: ring(4, 32, 45), d: 5, lug: 3, mid: 8, pin: 4.8 },
@@ -42,7 +42,8 @@ const SHIELD = [...FLANGE, "ShieldDia", "ShieldH", "OpenDia"], SPRING = [...FLAN
 const PLATE = ["FlangeL", "FlangeW", "FlangeR", "FlangeT", "HolePitch", "HoleDia", "HoleL", "LugRing", "LugL"];
 // Against the panel from below, its face up through the hole: flange, collar (the saddle's bulge) and body measured down from the panel.
 const SADDLE = ["D", "FlangeL", "FlangeW", "FlangeR", "FlangeT", "HolePitch", "HoleDia", "FaceDia", "FaceH", "CollarDia", "CollarH", "BodyDia", "BodyH", "LugL"];
-const OVAL = ["D", "FaceDia", "FaceW", "FaceH", "EarL", "EarW", "EarT", "HolePitch", "HoleDia", "BodyH", "LugL"];
+// Its ears may stand off the middle line, one to either side: `EarX`, and `HoleX` for their holes.
+const OVAL = ["D", "FaceDia", "FaceW", "FaceH", "EarL", "EarW", "EarT", "EarX", "HolePitch", "HoleX", "HoleDia", "BodyH", "LugL"];
 const INSERT = ["D", "FaceDia", "FaceH", "RimDia", "RimH", "BodyDia", "BodyH", "LugL"];
 const RING = ["D", "RimDia", "RimH", "BodyDia", "BodyH", "LugL"];
 
@@ -193,20 +194,22 @@ export const SOCKET_TABLES: Record<SocketKind, Record<string, PRow>> = {
   sk17a: rows(SADDLE, `
     B17A | | AEI B17A* | 24.5 | 36.7 | 26 | 3.5 | 0.8 | 30.9 | 3.6 | 24 | 2.5 | 26 | 2 | 24 | 6 | 6`),
   sk27: rows(INSERT, `
-    PL27-1PD | ПЛ27-1пд | ПЛ27-1пд* | 15 | 14.6 | 2.9 | 17.6 | 3 | 14.6 | 6.9 | 4.5`),
+    PL27-1PD | ПЛ27-1пд | ПЛ27-1пд* | 15 | 14.6 | 2.9 | 18.5 | 3 | 14.6 | 6.9 | 4.5`),
   sk31: rows(INSERT, `
-    PL31 | ПЛ31, ПЛ31-2в, PL31-2V | ПЛ31* | 21 | 20.8 | 2.5 | 23 | 4 | 20.8 | 8 | 3.5
+    PL31 | ПЛ31, ПЛ31-2в, PL31-2V | ПЛ31* | 25.5 | 25 | 1 | 28.5 | 4.5 | 25.3 | 13.3 | 1
     PL31P | ПЛ31п | ПЛ31п* | 26 | 25 | 1.5 | 30 | 6 | 26.4 | 16 | 1`),
   sk31a: rows(OVAL, `
-    PL31A-P | ПЛ31а-п, ПЛ31а-псв, PL31A-PSV | АГО.481.005 ТУ~ | 28 | 27.4 | 21.7 | 3 | 41.5 | 14 | 4 | 33 | 3.2 | 7 | 5`),
+    PL31A-P | ПЛ31а-п, ПЛ31а-псв, PL31A-PSV | АГО.481.005 ТУ | 28.5 | 28.2 | 21.7 | 3 | 41.5 | 11.8 | 3.9 | 4.9 | 33 | 6.35 | 3.2 | 7 | 5`),
   sk136: rows(OVAL, `
-    RoFsg 1014 | RöFsg1014, SK-136 | Siemens Q81-X114 | 25.5 | 25 | 17 | 3 | 40 | 19 | 4 | 31.5 | 3.7 | 7 | 7.5
-    RoFsg 1017 | RöFsg1017 | Siemens Q81-X117 | 25.5 | 25 | 17 | 3 | 40 | 19 | 4 | 31.5 | 3.7 | 7 | 6
-    TSR-11P | | Rodan catalogue | 25.5 | 25 | 19 | 2.4 | 39.6 | 19 | 3.5 | 31.8 | 3.2 | 6.3 | 7.8`),
+    RoFsg 1014 | RöFsg1014, SK-136 | Siemens Q81-X114 | 25.5 | 25 | 17 | 3 | 40 | 19 | 4 | 0 | 31.5 | 0 | 3.7 | 7 | 7.5
+    RoFsg 1017 | RöFsg1017 | Siemens Q81-X117 | 25.5 | 25 | 17 | 3 | 40 | 19 | 4 | 0 | 31.5 | 0 | 3.7 | 7 | 6
+    TSR-11P | | Rodan catalogue | 25.5 | 25 | 19 | 2.4 | 39.6 | 19 | 3.5 | 0 | 31.8 | 0 | 3.2 | 6.3 | 7.8`),
   sk185: rows(["BodyW", "BodyL", "BodyH", "HoleX", "HoleY", "HoleDia", "LugL"], `
     SK-185 | | Burroughs SK-185 | 25.4 | 19.05 | 9.73 | 19.05 | 12.7 | 3.56 | 4.75`),
   sk207: rows(["BodyW", "BodyL", "BodyH", "LugL"], `
     SK-207 | | Burroughs bulletin 1138 | 11.53 | 14.99 | 3.18 | 3.18`),
+  sk10p: rows(["RimDia", "RimH", "BodyDia", "BodyH", "PinRing", "LugL"], `
+    PL10-P | ПЛ10-П | ПЛ10-П, чертёж ТЭК | 22 | 4 | 18 | 10 | 19 | 4`),
 };
 /** Base, way of mounting, the card's title, the model it starts with. */
 export const SOCKET_KINDS: [SocketKind, Base, Family, string, string?][] = [
@@ -219,7 +222,7 @@ export const SOCKET_KINDS: [SocketKind, Base, Family, string, string?][] = [
   ["skj", "jumbo", "round", "Jumbo socket, ceramic"], ["skjg", "jumbo", "shell", "Jumbo socket, bayonet shell"], ["skgu50", "gu50", "gu50", "GU-50 socket"], ["sk33", "b7a", "square", "6S33S socket"], ["skgm70", "gm70", "square", "GM-70 socket"],
   ["sk13", "b13b", "saddle", "B13B socket", "HSK-106"], ["sk27", "rsh27c", "insert", "PL27 socket"], ["sk31", "rsh31", "insert", "PL31 socket", "PL31P"], ["sk31a", "rsh31a", "oval", "PL31a socket"], ["sk136", "zm1162", "oval", "SK-136 socket"],
   ["sk12", "duodecal", "saddle", "Duodecal socket"], ["sk11m", "rsh19", "saddle", "Magnal socket"], ["sk30", "rsh30", "saddle", "PL30 socket"], ["sk14", "cd14", "saddle", "TSB-14P socket"], ["sk11", "b11", "saddle", "SK-116 socket", "SK-116A"], ["sk10", "ck8754", "saddle", "RTS-11 socket"],
-  ["sk17", "b17", "disc", "SK-137 socket"], ["sk17a", "b17a", "saddle", "B17A socket"], ["sk185", "b5440", "block", "SK-185 socket"], ["sk207", "b5750", "block", "SK-207 socket"],
+  ["sk17", "b17", "disc", "SK-137 socket"], ["sk17a", "b17a", "saddle", "B17A socket"], ["sk185", "b5440", "block", "SK-185 socket"], ["sk207", "b5750", "block", "SK-207 socket"], ["sk10p", "iv12", "board", "PL10 socket"],
 ];
 const BY = new Map(SOCKET_KINDS.map(k => [k[0], k]));
 export const isSocketKind = (k: string): k is SocketKind => k in SOCKET_TABLES;
@@ -232,7 +235,7 @@ const cyl = (name: string, z: E, l: E, c: E, extra: Partial<Step> = {}): Step =>
 /** Where a tube sits: the height of the socket's face over its panel, out of the side the tube goes in. */
 export function socketFace(kind: SocketKind, x: Record<string, number>): number {
   const fam = socketFamily(kind);
-  return fam === "plate" || fam === "disc" || fam === "shell" ? x.FlangeT : fam === "ring" ? x.RimH : fam === "round" ? 8 : fam === "square" ? x.PlateT : fam === "block" ? x.BodyH : x.FaceH;
+  return fam === "plate" || fam === "disc" || fam === "shell" ? x.FlangeT : fam === "ring" ? x.RimH : fam === "round" ? 8 : fam === "square" ? x.PlateT : fam === "block" || fam === "board" ? x.BodyH : x.FaceH;
 }
 /** The contacts a socket takes a tube's pins with: places (as the tube sees them), the pins' Ø and the Ø left for its key. */
 export const socketBase = (kind: SocketKind) => BASES[BY.get(kind)![1]];
@@ -303,13 +306,20 @@ export function socketSteps(kind: SocketKind, x: Record<string, number>): Step[]
     case "oval": {
       // Its ears stand at the figure's top and foot, so that sockets go close together.
       const F = k("FaceH"), G = k("BodyH"), w = half(sub(k("FaceDia"), k("FaceW"))), at = mul(add(k("FaceDia"), k("FaceW")), 0.25);
-      return [cyl("Body", neg(F), add(F, G), k("FaceDia")), ...[at, neg(at)].map((p): Step => ({ name: "Flat side", neg: true, z: neg(F), l: add(F, G), r: [w, add(k("FaceDia"), n(2))], at: [p, Z] })), { name: "Ears", z: Z, l: k("EarT"), r: [k("EarW"), k("EarL")], bevel: mul(k("EarW"), 0.25) },
-        pins("Lugs", sub(G, n(1)), add(k("LugL"), n(1)), B.at, B.lug), pins("Contacts", neg(F), n(5), B.at, B.d, true), cyl("Centre", neg(F), add(F, G), n(B.mid), { neg: true }), ...[half(k("HolePitch")), neg(half(k("HolePitch")))].map(p => cyl("Screw hole", Z, k("EarT"), k("HoleDia"), { neg: true, at: [Z, p] }))];
+      // One outline for both ears, their corners cut off, crossing over inside the body.
+      const X = k("EarX"), W = half(k("EarW")), L = half(k("EarL")), c = half(W), q = mul(k("EarL"), 0.15);
+      const one: [E, E][] = [[neg(add(X, W)), q], [neg(add(X, W)), sub(L, c)], [neg(add(X, c)), L], [sub(c, X), L], [sub(W, X), sub(L, c)], [sub(W, X), q]], ears = [...one, ...one.map(([a, b]): [E, E] => [neg(a), neg(b)])];
+      return [cyl("Body", neg(F), add(F, G), k("FaceDia")), ...[at, neg(at)].map((p): Step => ({ name: "Flat side", neg: true, z: neg(F), l: add(F, G), r: [w, add(k("FaceDia"), n(2))], at: [p, Z] })), { name: "Ears", z: Z, l: k("EarT"), poly: ears },
+        pins("Lugs", sub(G, n(1)), add(k("LugL"), n(1)), B.at, B.lug), pins("Contacts", neg(F), n(5), B.at, B.d, true), cyl("Centre", neg(F), add(F, G), n(B.mid), { neg: true }), ...[1, -1].map(g => cyl("Screw hole", Z, k("EarT"), k("HoleDia"), { neg: true, at: [mul(k("HoleX"), -g), mul(k("HolePitch"), g / 2)] }))];
     }
     case "block": {
       const H = k("BodyH"), deep = Math.min(5, x.BodyH - 0.6);
       return [{ name: "Body", z: Z, l: H, r: [k("BodyW"), k("BodyL")], bevel: mul(k("BodyW"), 0.1) }, pins("Lugs", neg(k("LugL")), add(k("LugL"), n(0.5)), B.at, B.lug), pins("Contacts", sub(H, n(deep)), n(deep), B.at, B.d, true), ...(B.mid ? [cyl("Centre", Z, H, n(B.mid), { neg: true })] : []),
         ...(x.HoleDia ? [1, -1].map(q => cyl("Screw hole", Z, H, k("HoleDia"), { neg: true, at: [mul(k("HoleX"), q / 2), mul(k("HoleY"), q / 2)] })) : [])];
+    }
+    case "board": {
+      const H = k("BodyH");
+      return [cyl("Rim", Z, k("RimH"), k("RimDia")), cyl("Body", Z, H, k("BodyDia")), pins("Lugs", neg(k("LugL")), add(k("LugL"), n(1)), ring(B.at.length, x.PinRing, -63, 360 / 34), B.lug), pins("Contacts", sub(H, n(6)), n(6), B.at, B.d, true), cyl("Centre", Z, H, n(B.mid), { neg: true })];
     }
     case "gu50": {
       // From below: the face goes down through the hole in this frame, three open slots in the flange's edge.
