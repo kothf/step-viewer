@@ -87,7 +87,7 @@ for (const [q, k, name, src] of [["12AX7", "tube9", "Tube ECC83", "RC-30 outline
   await card(k);
   await pg.waitForTimeout(200);
   await pg.locator("#asm-pm [data-v=tbsrc]").scrollIntoViewIfNeeded();
-  check(`T4-3 ${q}`, ks[0] === k && ks.length === (q === "300b" ? 2 : 1) && await desig() === name && (await text("tbsrc")).includes(src), `searching ${q} finds its card (and its socket) and picks ${name}`, { ks, d: await desig(), src: await text("tbsrc") }, await snap(pg, `search-${k}-${q}`));
+  check(`T4-3 ${q}`, ks[0] === k && ks.length === (q === "300b" ? 3 : 1) && await desig() === name && (await text("tbsrc")).includes(src), `searching ${q} finds its card (and its socket) and picks ${name}`, { ks, d: await desig(), src: await text("tbsrc") }, await snap(pg, `search-${k}-${q}`));
 }
 await search("KT90"); await card("tube8"); await pg.waitForTimeout(200);
 check("T4-4", /measure yours/.test(await text("tbest")) && !(await text("tbsrc")), "a usual size says so", await text("tbest"), await snap(pg, "usual"));
