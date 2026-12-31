@@ -5,6 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1079.0] - 2026-12-31
+
+### Added
+
+- Toolbox: 150 indicator tubes in a new category, from their data sheets and handbooks. Nixies IN-1 to IN-23, ZM1000 to ZM1230, Z560M to Z870M, Burroughs B-5440 to B-8971 and Rodan CD11 to CD95; bargraphs IN-9, IN-13, IN-20 and IN-26; fluorescent and filament digits IV-1 to IV-22, DR2000, DR2100 and 3015F; dekatrons A-101 to A-201, OG-3 to OG-9, GC10B and GS10C; tuning eyes 6E5C, EM34, EM80 to EM87 and DM160; neon lamps. A coloured mark shows where each one lights up, and its pins stand where the drawing has them.
+- Toolbox: 20 sockets for them, among them HSK-106, SK-116A, SK-136, SK-137, SK-185, SK-207, RTS-11, Rodan TSB-12P and the Soviet PL27, PL30, PL31 and PL31a.
+- Toolbox: a tube with pins names the sockets it fits and the hole they need. One click on a hole puts in the socket with the tube on it; a click on a socket in the assembly puts the tube in it, and a tube that does not fit is told which socket it needs.
+
+### Changed
+
+- The status bar shows the Toolbox's next step, so it stays in sight when the panel is scrolled.
+
+### Fixed
+
+- Toolbox: sockets put in from below had their contacts the wrong way round.
+
 ## [1.1078.0] - 2026-12-29
 
 ### Added
@@ -8114,6 +8130,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1078.0...HEAD
+[1.1079.0]: https://github.com/kothf/step-viewer/compare/v1.1078.0...v1.1079.0
 [1.1078.0]: https://github.com/kothf/step-viewer/compare/v1.1077.0...v1.1078.0
 [1.1077.0]: https://github.com/kothf/step-viewer/compare/v1.1076.0...v1.1077.0
 [1.1076.0]: https://github.com/kothf/step-viewer/compare/v1.1075.0...v1.1076.0

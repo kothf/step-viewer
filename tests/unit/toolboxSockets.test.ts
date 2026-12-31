@@ -66,7 +66,8 @@ test("toolbox: sockets fit their cut-out, are found by either name, and say what
     if (r.D && r.x.HolePitch && r.x.FlangeL) assert.ok(r.x.HolePitch - (r.x.HoleL ?? r.x.HoleDia) > r.D - 5, `${s}: screws beside the cut-out`);
   }
   // Tube Amp CAD's 93 sockets that are not for a board; two of them are the same body with other plating.
-  assert.equal(nr, 91);
+  // and 20 for indicator tubes.
+  assert.equal(nr, 91 + 20);
   assert.deepEqual(searchFasteners("плк9-ф").map(f => [f.kind, sizeInSearch(f.kind, "плк9-ф")]), [["sock9", "PLK9-F"]]);
   assert.equal(sizeInSearch("sock8", "GZC8-Y-3"), "GZC8-Y-3");
   assert.equal(sizeForHole("sock9", 22, "GZC9-F"), "GZC9-F");

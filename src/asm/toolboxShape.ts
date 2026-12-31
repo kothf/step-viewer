@@ -43,6 +43,13 @@ export function torxArea(a: number, b: number): number {
 }
 const torxRadius = (a: number, b: number) => Math.sqrt(torxArea(a, b) / Math.PI);
 
+/** A socket's shape with the tube standing in it at `tf` (upright or turned over), for the preview on a hole. */
+export function withTube(socket: ToolShape, tube: ToolShape, tf: ArrayLike<number>): ToolShape {
+  const s = tf[10] < 0 ? -1 : 1, z = (v: number) => s * v + tf[11], span = (q: { z0: number; z1: number }) => ({ z0: Math.min(z(q.z0), z(q.z1)), z1: Math.max(z(q.z0), z(q.z1)) });
+  const moved = tube.solids.map((q): ShapeSolid => (q.t === "rev" || q.t === "plate" ? { ...q, pts: q.pts.map(([x, v]): [number, number] => [x, z(v)]) } : { ...q, ...span(q) }));
+  return { solids: [...socket.solids, ...moved], dims: [] };
+}
+
 /** The part of `kind`, size row `size`, length `L` (screws, pins, keys) as simple solids plus its main dimensions. */
 export function fastenerShape(kind: FastenerKind, size: string, L = 0): ToolShape {
   const info = fastenerInfo(kind), r = info.table[size];
@@ -73,7 +80,9 @@ export function fastenerShape(kind: FastenerKind, size: string, L = 0): ToolShap
       if (st.off) continue;
       const x = st.at?.[0].v ?? 0, a = st.z.v, b = a + st.l.v, neg = st.neg || undefined;
       const slab = (cx: number, w: number, y: number) => s.push({ t: "plate", y, neg, pts: [[cx - w / 2, a], [cx + w / 2, a], [cx + w / 2, b], [cx - w / 2, b]] });
-      if (st.cross) continue;
+      // What is cut from above or in front shows from the side only as an outline.
+      if (st.cross || (st.front && !st.neg)) continue;
+      if (st.poly || st.front) { if (st.front) s.push({ t: "plate", y: 0.1, neg, pts: st.poly ? st.poly.map(([p, z]) => [p.v, z.v]) : [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [st.at![0].v + (i * st.r![0].v) / 2, st.at![1].v + (j * st.r![1].v) / 2]) }); continue; }
       if (st.side) s.push({ t: "plate", y: st.l.v, neg, pts: st.side.map(([p, z]) => [p.v, z.v]) });
       else if (st.pins) { const pd = pinDia(st.pins.d).v; for (const [px] of st.pins.at) slab(px, pd, (Math.PI * pd) / 4); }
       else if (st.rev) s.push({ t: "rev", neg, pts: roundedProfile(st.rev.map(([r, z]) => [r.v, z.v]), st.radii?.map(r => r?.v ?? 0)) });

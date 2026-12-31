@@ -19,6 +19,12 @@ export interface Step {
   oval?: [E, E, E];
   /** A profile in the XZ plane (x, z), `l` wide, its middle on Y = 0. */
   side?: [E, E][];
+  /** A closed outline of corners, on the step's own plane. */
+  poly?: [E, E][];
+  /** Sketched as seen from the front (X, Z): `z` and `l` then run towards the viewer (-Y) from the axis. */
+  front?: true;
+  /** The colour its faces get. */
+  tone?: Tone;
   /** A round hole Ø `c` along Y at height `z`, through everything. */
   cross?: true;
   /** Not in this size (its features are suppressed, so all sizes of a kind have the same ones). */
@@ -30,9 +36,11 @@ export interface Step {
   /** Cosmetic thread from the free end of a circle: the lower one below the panel, the upper one above it. */
   thread?: { size: string; p: number };
 }
+export type Tone = "glass" | "base" | "metal" | "neon" | "green" | "lamp" | "dark";
 /** One size: `d` its nominal size, `D` its round panel hole, `x` the part's own named variables; its other names, where the
- * sizes come from, `est` when they are the usual ones and not from that part's drawing, `half` when only the holes are the maker's. */
-export interface PRow { d: number; D?: number; x: Record<string, number>; also?: string; src?: string; est?: true; half?: true }
+ * sizes come from, `est` when they are the usual ones and not from that part's drawing, `half` when only the holes are the maker's, `loose` when
+ * the drawing leaves out where the pins or leads stand. */
+export interface PRow { d: number; D?: number; x: Record<string, number>; also?: string; src?: string; est?: true; half?: true; loose?: true }
 /** The variable `name` of a part. */
 export const k = (x: Record<string, number>, name: string): E => ({ v: x[name], e: name });
 /** Down from z = 0 by `l`. */
