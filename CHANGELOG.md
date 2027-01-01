@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1081.0] - 2027-01-01
+
+### Changed
+
+- Toolbox: the PL30-2p socket is made from a measured drawing: Ø36 mm panel hole, Ø42 mm rim, 21.1 mm high, with its clamp for two M3 screws 44 to 49 mm apart.
+- Toolbox: the PL27-1pd socket comes with its steel clamp, for two M3 screws 21.7 to 24.3 mm apart.
+
+### Fixed
+
+- Toolbox: the PL31, PL31-2v and PL31p sockets have the collar that goes through the panel, Ø27.9 x 3.3 mm, and four notches in the rim. Their panel hole is Ø28.5 mm.
+
 ## [1.1080.0] - 2026-12-31
 
 ### Added
@@ -8146,7 +8157,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1080.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1081.0...HEAD
+[1.1081.0]: https://github.com/kothf/step-viewer/compare/v1.1080.0...v1.1081.0
 [1.1080.0]: https://github.com/kothf/step-viewer/compare/v1.1079.0...v1.1080.0
 [1.1079.0]: https://github.com/kothf/step-viewer/compare/v1.1078.0...v1.1079.0
 [1.1078.0]: https://github.com/kothf/step-viewer/compare/v1.1077.0...v1.1078.0

@@ -1740,6 +1740,7 @@ export class AsmController {
       if (fam === "round") return t("Two Ø{s} mm holes {p} mm apart. It stands on the panel.", screws);
       if (fam === "disc") return t("Panel hole Ø{d} mm, two Ø{s} mm holes {p} mm apart.", screws);
       if (fam === "insert") return t("Panel hole Ø{d} mm. Click it from the outside: it goes in from below, a clamp ring holds it.", screws);
+      if (fam === "clamp") return `${t("Panel hole Ø{d} mm, two M3 screws {a} to {b} mm apart through its clamp.", { ...screws, a: x.PitchMin, b: x.PitchMax })} ${t("Click the hole from the outside: it goes in from below.")}`;
       if (fam === "block" || fam === "board") return x.HoleDia ? t("Solders into a circuit board, two Ø{s} mm holes {x} x {y} mm apart.", { ...screws, x: x.HoleX, y: x.HoleY }) : t("Solders into a circuit board.");
       if (fam === "oval") return `${x.HoleX ? t("Opening {w} x {l} mm, two Ø{s} mm holes {p} mm apart along it and {q} mm across.", { ...screws, w: x.FaceW, l: x.FaceDia, q: 2 * x.HoleX }) : t("Opening {w} x {l} mm, two Ø{s} mm holes {p} mm apart.", { ...screws, w: x.FaceW, l: x.FaceDia })} ${t("Click the hole from the outside: it goes in from below.")}`;
       if (fam === "gu50") return t("Panel hole Ø{d} mm. Goes in from below, screws in the three slots of its edge.", screws);

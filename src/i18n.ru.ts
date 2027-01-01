@@ -5132,6 +5132,7 @@ export const RU: Record<string, string> = {
   "{tube} in the socket {model}: click to place it.": "{tube} в панельке {model}: щёлкните, чтобы поставить.",
   "The socket {model} needs a Ø{a} mm hole, this one is Ø{b} mm.": "Панельке {model} нужно отверстие Ø{a} мм, а это Ø{b} мм.",
   "{tube} with the socket {model} on a Ø{d} hole: click to place them.": "{tube} с панелькой {model} на отверстии Ø{d}: щёлкните, чтобы поставить.",
+  "Panel hole Ø{d} mm, two M3 screws {a} to {b} mm apart through its clamp.": "Отверстие Ø{d} мм, два винта М3 на расстоянии от {a} до {b} мм через её хомут.",
   "Panel hole Ø{d} mm. Click it from the outside: it goes in from below, a clamp ring holds it.": "Отверстие Ø{d} мм. Щёлкните его снаружи: панелька ставится снизу и крепится хомутом.",
   "Solders into a circuit board, two Ø{s} mm holes {x} x {y} mm apart.": "Впаивается в плату, два отверстия Ø{s} мм на {x} x {y} мм.",
   "Solders into a circuit board.": "Впаивается в плату.",

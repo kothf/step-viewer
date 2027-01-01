@@ -11,8 +11,8 @@ export type SocketKind = "sock9" | "sk9u" | "sk9c" | "sk9e" | "sk9p" | "sk7" | "
 type Base = "noval" | "b7g" | "magnoval" | "octal" | "ux4" | "ux6" | "jumbo" | "gu50" | "b7a" | "gm70"
   | "b13b" | "duodecal" | "cd14" | "b11" | "rsh19" | "rsh30" | "ck8754" | "b17" | "b17a" | "rsh27c" | "rsh31" | "rsh31a" | "zm1162" | "b5440" | "b5750" | "iv12";
 /** How it is held: a flange with two holes on top, the same from below, a clamp ring with ears, a shield, a spring over the tube, a ceramic plate, a retaining ring, a round flange, a square plate;
- * for indicator tubes: a saddle against the panel from below, a disc on it, a body held by a clamp ring, an oval body with ears, a block on a board, a round one on a board. */
-type Family = "board" | "saddle" | "disc" | "insert" | "oval" | "block" | "flange" | "below" | "clip" | "shield" | "spring" | "plate" | "ring" | "round" | "shell" | "gu50" | "square";
+ * for indicator tubes: a rim under the panel in a steel clamp with two ears, a saddle against the panel from below, a disc on it, a body held by a clamp ring, an oval body with ears, a block on a board, a round one on a board. */
+type Family = "board" | "clamp" | "saddle" | "disc" | "insert" | "oval" | "block" | "flange" | "below" | "clip" | "shield" | "spring" | "plate" | "ring" | "round" | "shell" | "gu50" | "square";
 
 const ring = (count: number, dia: number, a0 = 0, all = count): [number, number][] =>
   Array.from({ length: count }, (_, i) => { const a = ((a0 + (360 / all) * i) * Math.PI) / 180; return [+((dia / 2) * Math.cos(a)).toFixed(4), +((dia / 2) * Math.sin(a)).toFixed(4)]; });
@@ -20,7 +20,7 @@ const ring = (count: number, dia: number, a0 = 0, all = count): [number, number]
 const of = (name: string, lug: number, mid: number) => ({ at: PINS[name].at, d: +(PINS[name].d * 1.2 + 0.2).toFixed(2), lug, mid, pin: PINS[name].d });
 /** Contact places seen from the tube, their Ø, the lugs' Ø, the middle hole's Ø (0 = none) and the pins' Ø. */
 const BASES: Record<Base, { at: [number, number][]; d: number; lug: number; mid: number; pin: number }> = {
-  b13b: of("b13b", 1.8, 9.5), duodecal: of("duodecal", 2.6, 18), cd14: of("cd14", 1.8, 10.8), b11: of("b11", 0.8, 4.75), rsh19: of("rsh19", 2.6, 8.7), rsh30: of("rsh30", 2.6, 14.6), ck8754: of("ck8754", 1.4, 0), b17: of("b17", 1.8, 15.9), b17a: of("b17a", 1.6, 11),
+  b13b: of("b13b", 1.8, 9.5), duodecal: of("duodecal", 2.6, 18), cd14: of("cd14", 1.8, 10.8), b11: of("b11", 0.8, 4.75), rsh19: of("rsh19", 2.6, 8.7), rsh30: of("rsh30", 2.6, 15.5), ck8754: of("ck8754", 1.4, 0), b17: of("b17", 1.8, 15.9), b17a: of("b17a", 1.6, 11),
   rsh27c: of("rsh27c", 1.6, 0), iv12: of("iv12", 1, 3), rsh31: of("rsh31", 1.8, 8.3), rsh31a: of("rsh31a", 1.2, 5), zm1162: of("zm1162", 1.6, 6), b5440: of("b5440", 0.8, 3), b5750: of("b5750", 0.6, 0),
   noval: { at: ring(9, 11.89, -54, 10), d: 1.4, lug: 1.6, mid: 3, pin: 1.02 }, b7g: { at: ring(7, 9.53, -45, 8), d: 1.4, lug: 1.6, mid: 2.5, pin: 1.02 },
   magnoval: { at: ring(9, 17.45, -54, 10), d: 1.7, lug: 2.2, mid: 9, pin: 1.27 }, octal: { at: ring(8, 17.45, 22.5), d: 2.8, lug: 2.6, mid: 8.5, pin: 2.36 },
@@ -44,7 +44,10 @@ const PLATE = ["FlangeL", "FlangeW", "FlangeR", "FlangeT", "HolePitch", "HoleDia
 const SADDLE = ["D", "FlangeL", "FlangeW", "FlangeR", "FlangeT", "HolePitch", "HoleDia", "FaceDia", "FaceH", "CollarDia", "CollarH", "BodyDia", "BodyH", "LugL"];
 // Its ears may stand off the middle line, one to either side: `EarX`, and `HoleX` for their holes.
 const OVAL = ["D", "FaceDia", "FaceW", "FaceH", "EarL", "EarW", "EarT", "EarX", "HolePitch", "HoleX", "HoleDia", "BodyH", "LugL"];
-const INSERT = ["D", "FaceDia", "FaceH", "RimDia", "RimH", "BodyDia", "BodyH", "LugL"];
+// Four notches `NotchW` wide go through its rim, for the clamp.
+const INSERT = ["D", "FaceDia", "FaceH", "RimDia", "RimH", "BodyDia", "BodyH", "LugL", "NotchW"];
+// The same with its own clamp: a plate under the rim, its two ears stepped up to the panel where the rim is cut back to `RimW`; screws anywhere from `PitchMin` to `PitchMax`.
+const CLAMP = ["D", "FaceDia", "FaceH", "RimDia", "RimW", "RimH", "BodyDia", "BodyH", "LugL", "ClampDia", "ClampL", "EarW", "EarR", "PitchMin", "PitchMax", "SlotW"];
 const RING = ["D", "RimDia", "RimH", "BodyDia", "BodyH", "LugL"];
 
 const GD = "EIZZ / GD-Parts";
@@ -172,7 +175,7 @@ export const SOCKET_TABLES: Record<SocketKind, Record<string, PRow>> = {
     PLK-6S33S | ПЛК-6С33С | ПЛК-6С33С* | 65 | 7.3 | 68 | 4.8 | 41 | 6.2`),
   skgm70: rows(["Side", "PlateT", "HoleDiag", "HoleDia", "LugRing", "LugL"], `
     GZC7-4 | | ${GD} GZC7-4 | 65 | 7.5 | 70.5 | 5 | 41 | 6.5`),
-  // Sockets for indicator tubes. No drawings of the Soviet ones were found: sizes taken off photos by their pin circles.
+  // Sockets for indicator tubes. PL27 and PL31 have no drawing anywhere: sizes taken off photos by their pin circles.
   sk13: rows(SADDLE, `
     HSK-106 | HSK-112 | Burroughs catalogue 918A | 25.5 | 40.5 | 30.2 | 4 | 0.8 | 33.3 | 3.7 | 25 | 2.4 | 30 | 2.4 | 25 | 6.3 | 8.7
     TSB-13P | | Rodan catalogue | 25.5 | 41 | 29.4 | 3.8 | 0.4 | 33.4 | 3.2 | 24.9 | 2.7 | 29.2 | 2.6 | 24.9 | 6.05 | 8`),
@@ -185,19 +188,19 @@ export const SOCKET_TABLES: Record<SocketKind, Record<string, PRow>> = {
     TSM-11P | | Rodan catalogue | 15.9 | 28.3 | 18.5 | 2.95 | 0.75 | 22.4 | 3.2 | 15.6 | 1.6 | 18 | 2 | 15.6 | 5.6 | 6.8`),
   sk11m: rows(SADDLE, `
     U11 | | U11* | 33 | 46 | 33.5 | 3.5 | 5 | 40 | 3.8 | 32.6 | 5 | 33 | 5 | 32 | 7 | 7`),
-  sk30: rows(SADDLE, `
-    PL30-2P | ПЛ30-2п | ПЛ30-2п* | 33 | 46 | 33.5 | 3.5 | 5 | 40 | 3.8 | 32.6 | 5 | 33 | 5 | 32 | 7 | 7`),
+  sk30: rows(CLAMP, `
+    PL30-2P | ПЛ30-2п | threeneurons, PL30-2p | 36 | 35.7 | 4.3 | 42 | 35.7 | 3.4 | 35.7 | 6.8 | 10 | 40 | 54 | 8 | 1 | 44 | 49 | 3.2`),
   sk10: rows(SADDLE, `
     RTS-11 | | National RTS-11 | 18.8 | 34.9 | 23.6 | 3.2 | 0.8 | 28.6 | 3.2 | 18.6 | 4 | 19.5 | 1.5 | 18.6 | 8.3 | 5.2`),
   sk17: rows(["D", "FlangeDia", "FlangeT", "HolePitch", "HoleDia", "BodyDia", "BodyH", "LugL"], `
     SK-137 | RTS-5 | Cinch SK-137 | 41 | 52.32 | 5.54 | 47 | 3.2 | 40.64 | 3.48 | 7.92`),
   sk17a: rows(SADDLE, `
     B17A | | AEI B17A* | 24.5 | 36.7 | 26 | 3.5 | 0.8 | 30.9 | 3.6 | 24 | 2.5 | 26 | 2 | 24 | 6 | 6`),
-  sk27: rows(INSERT, `
-    PL27-1PD | ПЛ27-1пд | ПЛ27-1пд* | 15 | 14.6 | 2.9 | 18.5 | 3 | 14.6 | 6.9 | 4.5`),
+  sk27: rows(CLAMP, `
+    PL27-1PD | ПЛ27-1пд | ПЛ27-1пд* | 15 | 14.6 | 2.9 | 18.5 | 15.2 | 3 | 14.6 | 6.9 | 4.5 | 20 | 30.8 | 7.8 | 3.9 | 21.7 | 24.3 | 3.2`),
   sk31: rows(INSERT, `
-    PL31 | ПЛ31, ПЛ31-2в, PL31-2V | ПЛ31* | 25.5 | 25 | 1 | 28.5 | 4.5 | 25.3 | 13.3 | 1
-    PL31P | ПЛ31п | ПЛ31п* | 26 | 25 | 1.5 | 30 | 6 | 26.4 | 16 | 1`),
+    PL31 | ПЛ31, ПЛ31-2в, PL31-2V | ПЛ31* | 28.5 | 27.8 | 3.3 | 29.8 | 2.8 | 26.4 | 12.8 | 1 | 5.7
+    PL31P | ПЛ31п | ПЛ31п* | 28.5 | 27.9 | 3.3 | 29.8 | 2.8 | 26.4 | 12.8 | 1 | 4.2`),
   sk31a: rows(OVAL, `
     PL31A-P | ПЛ31а-п, ПЛ31а-псв, PL31A-PSV | АГО.481.005 ТУ | 28.5 | 28.2 | 21.7 | 3 | 41.5 | 11.8 | 3.9 | 4.9 | 33 | 6.35 | 3.2 | 7 | 5`),
   sk136: rows(OVAL, `
@@ -220,15 +223,15 @@ export const SOCKET_KINDS: [SocketKind, Base, Family, string, string?][] = [
   ["sk4", "ux4", "flange", "UX4 socket"], ["sk4u", "ux4", "below", "UX4 socket, from below"], ["sk4c", "ux4", "clip", "UX4 socket, clamp ring"], ["sk4n", "ux4", "plate", "UX4 socket, ceramic plate"], ["sk4r", "ux4", "ring", "UX4 socket, retaining ring"], ["sk4g", "ux4", "shell", "UX4 socket, bayonet shell"],
   ["sk6", "ux6", "flange", "UX6 socket"], ["sk6u", "ux6", "below", "UX6 socket, from below"], ["sk6n", "ux6", "plate", "UX6 socket, ceramic plate"],
   ["skj", "jumbo", "round", "Jumbo socket, ceramic"], ["skjg", "jumbo", "shell", "Jumbo socket, bayonet shell"], ["skgu50", "gu50", "gu50", "GU-50 socket"], ["sk33", "b7a", "square", "6S33S socket"], ["skgm70", "gm70", "square", "GM-70 socket"],
-  ["sk13", "b13b", "saddle", "B13B socket", "HSK-106"], ["sk27", "rsh27c", "insert", "PL27 socket"], ["sk31", "rsh31", "insert", "PL31 socket", "PL31P"], ["sk31a", "rsh31a", "oval", "PL31a socket"], ["sk136", "zm1162", "oval", "SK-136 socket"],
-  ["sk12", "duodecal", "saddle", "Duodecal socket"], ["sk11m", "rsh19", "saddle", "Magnal socket"], ["sk30", "rsh30", "saddle", "PL30 socket"], ["sk14", "cd14", "saddle", "TSB-14P socket"], ["sk11", "b11", "saddle", "SK-116 socket", "SK-116A"], ["sk10", "ck8754", "saddle", "RTS-11 socket"],
+  ["sk13", "b13b", "saddle", "B13B socket", "HSK-106"], ["sk27", "rsh27c", "clamp", "PL27 socket"], ["sk31", "rsh31", "insert", "PL31 socket", "PL31P"], ["sk31a", "rsh31a", "oval", "PL31a socket"], ["sk136", "zm1162", "oval", "SK-136 socket"],
+  ["sk12", "duodecal", "saddle", "Duodecal socket"], ["sk11m", "rsh19", "saddle", "Magnal socket"], ["sk30", "rsh30", "clamp", "PL30 socket"], ["sk14", "cd14", "saddle", "TSB-14P socket"], ["sk11", "b11", "saddle", "SK-116 socket", "SK-116A"], ["sk10", "ck8754", "saddle", "RTS-11 socket"],
   ["sk17", "b17", "disc", "SK-137 socket"], ["sk17a", "b17a", "saddle", "B17A socket"], ["sk185", "b5440", "block", "SK-185 socket"], ["sk207", "b5750", "block", "SK-207 socket"], ["sk10p", "iv12", "board", "PL10 socket"],
 ];
 const BY = new Map(SOCKET_KINDS.map(k => [k[0], k]));
 export const isSocketKind = (k: string): k is SocketKind => k in SOCKET_TABLES;
 export const socketFamily = (k: SocketKind) => BY.get(k)![2];
 /** Sockets put in from under the panel, their face going up through its hole. */
-export const SOCKETS_BELOW: string[] = SOCKET_KINDS.filter(k => ["below", "gu50", "saddle", "insert", "oval"].includes(k[2])).map(k => k[0]);
+export const SOCKETS_BELOW: string[] = SOCKET_KINDS.filter(k => ["below", "gu50", "saddle", "insert", "clamp", "oval"].includes(k[2])).map(k => k[0]);
 
 const cyl = (name: string, z: E, l: E, c: E, extra: Partial<Step> = {}): Step => ({ name, z, l, c, ...extra });
 
@@ -300,8 +303,27 @@ export function socketSteps(kind: SocketKind, x: Record<string, number>): Step[]
         ...[half(k("HolePitch")), neg(half(k("HolePitch")))].map(p => cyl("Screw hole", Z, T, k("HoleDia"), { neg: true, at: [Z, p] }))];
     }
     case "insert": {
-      const F = k("FaceH"), G = k("BodyH");
-      return [cyl("Rim", Z, k("RimH"), k("RimDia"), { round: n(0.5) }), cyl("Face", neg(F), add(F, n(1)), k("FaceDia")), cyl("Body", Z, G, k("BodyDia")), pins("Lugs", sub(G, n(1)), add(k("LugL"), n(1)), B.at, B.lug), pins("Contacts", neg(F), n(5), B.at, B.d, true), ...(B.mid ? [cyl("Centre", neg(F), add(F, G), n(B.mid), { neg: true })] : [])];
+      const F = k("FaceH"), G = k("BodyH"), deep = sub(k("RimDia"), k("FaceDia"));
+      return [cyl("Rim", Z, k("RimH"), k("RimDia")), ...[1, -1].flatMap((g): Step[] => [[mul(k("RimDia"), g / 2), Z, deep, k("NotchW")], [Z, mul(k("RimDia"), g / 2), k("NotchW"), deep]].map(([a, b, w, h]) => ({ name: "Notch", neg: true, z: Z, l: k("RimH"), r: [w, h], at: [a, b] }))),
+        cyl("Face", neg(F), add(F, n(1)), k("FaceDia")), cyl("Body", Z, G, k("BodyDia")), pins("Lugs", sub(G, n(1)), add(k("LugL"), n(1)), B.at, B.lug), pins("Contacts", neg(F), n(5), B.at, B.d, true), ...(B.mid ? [cyl("Centre", neg(F), add(F, G), n(B.mid), { neg: true })] : [])];
+    }
+    case "clamp": {
+      const F = k("FaceH"), G = k("BodyH"), H = k("RimH"), T = n(0.8), W = k("RimW"), big = kind === "sk30", pitch = half(add(k("PitchMin"), k("PitchMax"))), end = half(k("ClampL"));
+      // The rim's sides cut back: four round bays on the big one (the clamp goes either way round), two flats on the small one.
+      const bay = (x.RimDia - x.RimW) / 2, c = 6.45, R = (c * c + bay * bay) / (2 * bay), off = n(x.RimW / 2 + R);
+      const cut: Step[] = big ? [[off, Z], [neg(off), Z], [Z, off], [Z, neg(off)]].map(at => cyl("Bay", Z, H, n(2 * R), { neg: true, at: at as [E, E] }))
+        : [1, -1].map((g): Step => ({ name: "Flat", neg: true, z: Z, l: H, r: [sub(k("RimDia"), W), k("RimDia")], at: [mul(k("RimDia"), g / 2), Z] }));
+      // One strip for both ears, its corners cut off.
+      const e = half(k("EarW")), q = mul(k("EarR"), 0.55), ears = ([[end, sub(e, q)], [sub(end, q), e], [neg(sub(end, q)), e], [neg(end), sub(e, q)], [neg(end), neg(sub(e, q))], [neg(sub(end, q)), neg(e)], [sub(end, q), neg(e)], [end, neg(sub(e, q))]] as [E, E][]);
+      // A screw slot each: open to the end on the big one, closed on the small one.
+      const slot = (g: 1 | -1): Step[] => {
+        const a = half(k("PitchMin")), b = big ? end : half(k("PitchMax")), l = big ? sub(end, a) : sub(b, a);
+        return [cyl("Screw slot", Z, T, k("SlotW"), { neg: true, at: [mul(a, g), Z] }), ...(big ? [] : [cyl("Screw slot", Z, T, k("SlotW"), { neg: true, at: [mul(b, g), Z] })]), { name: "Screw slot", neg: true, z: Z, l: T, r: [big ? mul(l, 2) : l, k("SlotW")], at: [mul(big ? end : half(pitch), g), Z] }];
+      };
+      return [cyl("Rim", Z, H, k("RimDia")), ...cut, cyl("Face", neg(F), add(F, n(0.5)), k("FaceDia")), cyl("Body", Z, G, k("BodyDia")), pins("Lugs", sub(G, n(1)), add(k("LugL"), n(1)), B.at, B.lug),
+        { name: "Ears", z: Z, l: T, poly: ears, tone: "metal" }, ...[1, -1].map((g): Step => ({ name: "Step", z: Z, l: add(H, T), r: [n(1), k("EarW")], at: [mul(add(W, n(1)), g / 2), Z], tone: "metal" })),
+        cyl("Clamp", H, T, k("ClampDia"), { tone: "metal" }), ...[1, -1].flatMap(g => slot(g as 1 | -1)),
+        pins("Contacts", neg(F), n(5), B.at, B.d, true), ...(B.mid ? [cyl("Centre", neg(F), add(F, G), n(B.mid), { neg: true })] : [])];
     }
     case "oval": {
       // Its ears stand at the figure's top and foot, so that sockets go close together.
